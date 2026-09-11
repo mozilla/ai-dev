@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionsRecorder, phabricator
 
 
@@ -16,7 +17,7 @@ async def test_submit_records_test_plan():
         summary="Details",
     )
     action = rec.actions[0]
-    assert action["type"] == "phabricator.submit_patch"
+    assert action["type"] == ActionType.PHABRICATOR_SUBMIT_PATCH
     assert action["params"] == {
         "bug_id": 1,
         "title": "Fix the thing",
@@ -96,7 +97,7 @@ async def test_update_records_only_the_revision_id():
     rec = ActionsRecorder()
     await phabricator.update_patch(rec, revision_id=12345, reasoning="r")
     action = rec.actions[0]
-    assert action["type"] == "phabricator.update_patch"
+    assert action["type"] == ActionType.PHABRICATOR_UPDATE_PATCH
     # Without new fields, nothing about the revision itself changes.
     assert action["params"] == {"revision_id": 12345}
 
@@ -168,6 +169,6 @@ async def test_add_comment_records_revision_and_text():
         rec, revision_id=42, text="Here is the answer.", reasoning="r"
     )
     action = rec.actions[0]
-    assert action["type"] == "phabricator.add_comment"
+    assert action["type"] == ActionType.PHABRICATOR_ADD_COMMENT
     assert action["params"]["revision_id"] == 42
     assert action["params"]["text"].startswith("Here is the answer.")

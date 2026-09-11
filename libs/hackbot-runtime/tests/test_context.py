@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from hackbot_runtime import HackbotContext
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.changes import ChangeSet
 from hackbot_runtime.config import FirefoxConfig, HackbotConfig, SourceConfig
 
@@ -165,8 +166,8 @@ def test_results_plumbing(tmp_path):
     written = tmp_path / "artifacts" / "local-test" / "logs" / "agent.log"
     assert written.read_text() == "hello"
 
-    hb.actions.record("bugzilla.update_bug", {"bug_id": 1}, reasoning="r")
-    assert hb.actions.actions[0]["type"] == "bugzilla.update_bug"
+    hb.actions.record(ActionType.BUGZILLA_UPDATE_BUG, {"bug_id": 1}, reasoning="r")
+    assert hb.actions.actions[0]["type"] == ActionType.BUGZILLA_UPDATE_BUG
 
 
 def _hb_with_source(tmp_path, monkeypatch):
@@ -197,20 +198,29 @@ def _hb_with_source(tmp_path, monkeypatch):
         # The try push is recorded first, as in mozilla/ai-dev#6773.
         (
             [
-                ("try_server.push", {"tasks": ["t"], "title": "Bug 1 - verify"}),
-                ("phabricator.submit_patch", {"bug_id": 1, "title": "Bug 1 - Fix"}),
+                (
+                    ActionType.TRY_SERVER_PUSH,
+                    {"tasks": ["t"], "title": "Bug 1 - verify"},
+                ),
+                (
+                    ActionType.PHABRICATOR_SUBMIT_PATCH,
+                    {"bug_id": 1, "title": "Bug 1 - Fix"},
+                ),
             ],
             "Bug 1 - Fix",
         ),
         (
             [
-                ("phabricator.update_patch", {"revision_id": 42}),
-                ("try_server.push", {"tasks": ["t"], "title": "Bug 1 - verify"}),
+                (ActionType.PHABRICATOR_UPDATE_PATCH, {"revision_id": 42}),
+                (
+                    ActionType.TRY_SERVER_PUSH,
+                    {"tasks": ["t"], "title": "Bug 1 - verify"},
+                ),
             ],
             "Bug 1 - verify",
         ),
         (
-            [("try_server.push", {"tasks": ["t"], "title": None})],
+            [(ActionType.TRY_SERVER_PUSH, {"tasks": ["t"], "title": None})],
             "Uncommitted agent changes",
         ),
     ],
@@ -243,8 +253,8 @@ def test_publish_changes_names_the_agents_commit_after_a_recorded_title(
 @pytest.mark.parametrize(
     ("action_type", "params"),
     [
-        ("phabricator.submit_patch", {"bug_id": 1, "title": "Fix"}),
-        ("phabricator.update_patch", {"revision_id": 42}),
+        (ActionType.PHABRICATOR_SUBMIT_PATCH, {"bug_id": 1, "title": "Fix"}),
+        (ActionType.PHABRICATOR_UPDATE_PATCH, {"revision_id": 42}),
     ],
 )
 def test_publish_changes_builds_phabricator_diff_when_action_recorded(
@@ -279,7 +289,7 @@ def test_publish_changes_builds_try_push_when_action_recorded(tmp_path, monkeypa
         lambda repo, base: {"base_commit": base, "patches": ["cGF0Y2g="]},
     )
     hb.actions.record(
-        "try_server.push",
+        ActionType.TRY_SERVER_PUSH,
         {"tasks": ["build-linux64/opt"], "title": None},
         reasoning="r",
     )
@@ -319,8 +329,12 @@ def test_try_push_uses_the_published_base_not_a_local_one(tmp_path, monkeypatch)
         "hackbot_runtime.context.changes.base_commit", lambda repo: "localseededsha"
     )
     hb.record_source_base()
-    hb.actions.record("try_server.push", {"tasks": ["t"], "title": None}, reasoning="r")
-    hb.actions.record("phabricator.update_patch", {"revision_id": 1}, reasoning="r")
+    hb.actions.record(
+        ActionType.TRY_SERVER_PUSH, {"tasks": ["t"], "title": None}, reasoning="r"
+    )
+    hb.actions.record(
+        ActionType.PHABRICATOR_UPDATE_PATCH, {"revision_id": 1}, reasoning="r"
+    )
 
     hb.publish_changes()
 
@@ -337,7 +351,7 @@ def test_publish_changes_skips_try_push_without_action(tmp_path, monkeypatch):
         "hackbot_runtime.context.changes.build_try_push",
         lambda *a, **k: called.append(a) or {},
     )
-    hb.actions.record("bugzilla.add_comment", {"bug_id": 1}, reasoning="r")
+    hb.actions.record(ActionType.BUGZILLA_ADD_COMMENT, {"bug_id": 1}, reasoning="r")
 
     hb.publish_changes()
 
@@ -354,7 +368,7 @@ def test_publish_changes_skips_phabricator_diff_without_action(tmp_path, monkeyp
         "hackbot_runtime.context.changes.build_phabricator_diff",
         lambda *a, **k: called.append(a) or {},
     )
-    hb.actions.record("bugzilla.add_comment", {"bug_id": 1}, reasoning="r")
+    hb.actions.record(ActionType.BUGZILLA_ADD_COMMENT, {"bug_id": 1}, reasoning="r")
 
     hb.publish_changes()
 
@@ -466,7 +480,7 @@ def test_publish_changes_builds_the_github_commit_from_the_published_base(
         "hackbot_runtime.context.changes.base_commit", lambda repo: "localseededsha"
     )
     hb.record_source_base()
-    hb.actions.record("github.submit_patch", {"title": "Fix"}, reasoning="r")
+    hb.actions.record(ActionType.GITHUB_SUBMIT_PATCH, {"title": "Fix"}, reasoning="r")
 
     hb.publish_changes()
 
@@ -492,7 +506,7 @@ def test_a_failed_github_commit_build_fails_publish_changes(tmp_path, monkeypatc
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad path")
 
     monkeypatch.setattr("hackbot_runtime.context.changes.build_github_commit", _boom)
-    hb.actions.record("github.submit_patch", {"title": "Fix"}, reasoning="r")
+    hb.actions.record(ActionType.GITHUB_SUBMIT_PATCH, {"title": "Fix"}, reasoning="r")
 
     with pytest.raises(UnicodeDecodeError):
         hb.publish_changes()
@@ -512,7 +526,9 @@ def test_publish_changes_names_the_agents_commit_after_a_github_title(
     monkeypatch.setattr(
         "hackbot_runtime.context.changes.build_github_commit", lambda *a: None
     )
-    hb.actions.record("github.submit_patch", {"title": "Fix it"}, reasoning="r")
+    hb.actions.record(
+        ActionType.GITHUB_SUBMIT_PATCH, {"title": "Fix it"}, reasoning="r"
+    )
 
     hb.publish_changes()
 
