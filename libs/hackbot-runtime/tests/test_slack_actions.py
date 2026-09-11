@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import slack
 from hackbot_runtime.actions.recorder import ActionsRecorder
 
@@ -19,7 +20,7 @@ async def test_post_message_records_action():
     )
     assert rec.actions == [
         {
-            "type": "slack.post_message",
+            "type": ActionType.SLACK_POST_MESSAGE,
             "params": {"channel": "#sheriff-notifications", "text": "a test regressed"},
             "reasoning": "sheriffs decide on the backout",
         }

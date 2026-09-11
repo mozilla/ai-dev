@@ -6,9 +6,8 @@ apply side reverts it on the landing repo (see ``action_handlers/repo_handler.py
 
 from __future__ import annotations
 
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions.recorder import ActionsRecorder
-
-BACKOUT_ACTION_TYPE = "repo.backout"
 
 
 def record_backout(
@@ -23,7 +22,7 @@ def record_backout(
     ``repo_name`` is the repo's name in Lando and Phabricator, e.g. ``firefox-autoland``.
     """
     return recorder.record(
-        BACKOUT_ACTION_TYPE,
+        ActionType.REPO_BACKOUT,
         {"repo_name": repo_name, "commit": commit},
         reasoning=reasoning,
     )

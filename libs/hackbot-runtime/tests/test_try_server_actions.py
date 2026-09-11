@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionsRecorder, try_server
 
 
@@ -14,7 +15,7 @@ async def test_push_records_tasks_and_title():
         title="Bug 1 - verify on Linux",
     )
     action = rec.actions[0]
-    assert action["type"] == "try_server.push"
+    assert action["type"] == ActionType.TRY_SERVER_PUSH
     assert action["params"] == {
         "tasks": ["build-linux64/opt"],
         "auto": False,

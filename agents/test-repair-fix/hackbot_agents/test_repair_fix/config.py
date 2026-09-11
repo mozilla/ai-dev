@@ -5,6 +5,8 @@
 
 """Model and tool allowlist for the test-repair-fix agent."""
 
+from hackbot_runtime.action_types import ActionType
+
 FIX_MODEL = "claude-opus-5-5"
 
 # The verdict has already reached the sheriffs, so the patch can take the time to
@@ -15,7 +17,7 @@ SKIP_FIREFOX_BUILD = False
 # for review is the only one: the author reviews it in the Hackbot UI and then in
 # Phabricator. It needs a bug to file the revision against, so it is wired only
 # when the culprit's bug is known (see run_fix).
-ENABLED_ACTION_TYPES = ["phabricator.submit_patch"]
+ENABLED_ACTION_TYPES = [ActionType.PHABRICATOR_SUBMIT_PATCH]
 
 # Only the build tool: evaluate_testcase / evaluate_js_shell do not run CI's
 # harnesses, so the agent runs the failing test itself with mach over Bash.

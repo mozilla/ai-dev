@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import agents
 from hackbot_runtime.actions.claude_sdk import actions_to_tool_names
 from hackbot_runtime.actions.recorder import ActionsRecorder
@@ -18,7 +19,7 @@ async def test_start_run_records_an_allowed_agent():
     await agents.start_run(rec, agent=" next-agent ", reasoning="worth continuing")
     assert rec.actions == [
         {
-            "type": "agents.start_run",
+            "type": ActionType.AGENTS_START_RUN,
             "params": {"agent": "next-agent"},
             "reasoning": "worth continuing",
         }

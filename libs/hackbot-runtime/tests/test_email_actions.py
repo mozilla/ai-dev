@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import email
 from hackbot_runtime.actions.recorder import ActionsRecorder
 
@@ -18,7 +19,7 @@ def test_record_email_records_the_action():
     assert len(action.pop("action_id")) == 32
     assert rec.actions == [action]
     assert action == {
-        "type": "email.send",
+        "type": ActionType.EMAIL_SEND,
         "params": {
             "to": ["dev@mozilla.com"],
             "subject": "build failure",
@@ -96,7 +97,7 @@ async def test_send_records_the_action():
     )
     assert rec.actions == [
         {
-            "type": "email.send",
+            "type": ActionType.EMAIL_SEND,
             "params": {
                 "to": ["dev@mozilla.com"],
                 "subject": "build failure",
