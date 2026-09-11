@@ -23,6 +23,7 @@ from hackbot_agents.frontend_triage.notify import (
     channel_for,
     record_notification,
 )
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionsRecorder
 
 BUG_ID = 1968342
@@ -170,7 +171,7 @@ def test_an_auto_applied_run_records_one_slack_action():
     action = record_notification(recorder, _result(), run_id=RUN_ID)
 
     assert action is not None
-    assert [a["type"] for a in recorder.actions] == ["slack.post_message"]
+    assert [a["type"] for a in recorder.actions] == [ActionType.SLACK_POST_MESSAGE]
     assert action["params"]["channel"] == "#hnt-dev-triage"
     assert action["params"]["text"] == build_message(_result(), run_id=RUN_ID)
     # The layout travels with the text, which stays the fallback.
@@ -327,7 +328,7 @@ FOOTER = (
 def _container(comment: str = COMMENT + FOOTER, is_private: bool = False, **overrides):
     recorder = ActionsRecorder()
     recorder.record(
-        "bugzilla.add_comment",
+        ActionType.BUGZILLA_ADD_COMMENT,
         {"bug_id": BUG_ID, "text": comment, "is_private": is_private},
     )
     action = record_notification(recorder, _result(**overrides), run_id=RUN_ID)
@@ -363,7 +364,9 @@ def test_a_held_comment_is_titled_as_proposed():
 
 def test_the_comment_sits_above_the_button():
     recorder = ActionsRecorder()
-    recorder.record("bugzilla.add_comment", {"bug_id": BUG_ID, "text": COMMENT})
+    recorder.record(
+        ActionType.BUGZILLA_ADD_COMMENT, {"bug_id": BUG_ID, "text": COMMENT}
+    )
     action = record_notification(recorder, _result(), run_id=RUN_ID)
     kinds = [b["type"] for b in action["params"]["blocks"]]
     assert kinds == ["section", "section", "container", "actions", "context"]
@@ -480,7 +483,7 @@ def test_a_run_with_nothing_to_fix_still_reports():
     )
 
     assert action is not None
-    assert [a["type"] for a in recorder.actions] == ["slack.post_message"]
+    assert [a["type"] for a in recorder.actions] == [ActionType.SLACK_POST_MESSAGE]
     assert HELD_NOTE in action["params"]["text"]
 
 
