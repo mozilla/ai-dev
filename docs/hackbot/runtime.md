@@ -106,11 +106,11 @@ checkout of its own. It's best-effort: a failure to build it doesn't fail the ru
 
 The model providers an agent declares as `[[llm_provider]]` in `hackbot.toml` (Anthropic
 when it declares none) and W&B (tracing) are configured before `main()` runs, so an agent
-just reads `ctx.anthropic.api_key` (or lets Codex pick up the OpenAI federation env) and
-never touches the environment. Deployed, all of them use Workload Identity Federation and
-the container holds no long-lived key; locally each falls back to its API-key env var, with
-no special casing needed either side. Mechanism and failure modes:
-[security.md](security.md).
+just reads `ctx.anthropic.api_key` (or lets Codex pick up the OpenAI federation env).
+Deployed, all of them use Workload Identity Federation and the container holds no
+long-lived key; locally each falls back to its API-key env var. Codex doesn't log in from
+`OPENAI_API_KEY` on its own, so locally a Codex agent passes it to `login_api_key()`,
+as `example-codex` does. Mechanism and failure modes: [security.md](security.md).
 
 ## Tools and actions
 
