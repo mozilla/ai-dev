@@ -4,6 +4,7 @@ import { useSnapshot } from "valtio";
 import { startRun } from "../actions";
 import type { AgentName } from "../api";
 import { store } from "../store";
+import { ConfigsToCompare } from "./ConfigsToCompare";
 import { RunOptionsFields } from "./RunOptionsFields";
 
 const AGENTS: { name: AgentName; label: string }[] = [
@@ -68,6 +69,9 @@ export function StartForm() {
         </>
       )}
       <RunOptionsFields options={start.options} showMode={!compare} />
+      {!compare && (
+        <ConfigsToCompare options={start.options} configs={start.configs} />
+      )}
       {snap.error && <div className="note err">{snap.error}</div>}
       <button type="submit" className="wide" disabled={snap.busy}>
         Start run

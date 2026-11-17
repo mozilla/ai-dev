@@ -198,7 +198,7 @@ def test_apply_rejects_unknown_resolution(client, isolated, bugzilla_calls):
     ("failure_reason", "resolution", "close", "needinfo"),
     [
         ("not_reproducible", "WORKSFORME", True, True),
-        ("broken_in_standard", "INVALID", True, False),
+        ("broken_in_baseline", "INVALID", True, False),
         ("anti_adblock", "WONTFIX", False, False),
         (None, None, False, False),
     ],

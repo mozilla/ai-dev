@@ -498,3 +498,10 @@ aside .runs li.sel {
   background: var(--side-sel);
   box-shadow: inset 3px 0 0 var(--side-accent);
 }
+
+img.thumb {
+  width: 80px;
+  margin-right: 4px;
+  border: 1px solid var(--border, #ccc);
+  vertical-align: top;
+}

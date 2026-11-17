@@ -1,6 +1,7 @@
+import { useId } from "react";
 import { useSnapshot } from "valtio";
 
-import type { Effort, RunOptions } from "../api";
+import type { Effort, EtpLevel, RunOptions } from "../api";
 import { EFFORTS } from "../format";
 import { store } from "../store";
 
@@ -9,11 +10,17 @@ interface Props {
   options: RunOptions;
   buildLabel?: string;
   compact?: boolean;
-  /** The retest checkbox, which only the etp agent understands. */
+  /** The target configuration and retest fields, which only the etp agent understands. */
   showMode?: boolean;
 }
 
-/** Model / effort / max turns / headless / mode / build, shared by both start flows. */
+const ETP_LEVELS: [EtpLevel, string][] = [
+  ["off", "ETP off"],
+  ["standard", "ETP Standard"],
+  ["strict", "ETP Strict"],
+];
+
+/** Target configuration, then model / effort / max turns / headless / build, shared by both start flows. */
 export function RunOptionsFields({
   options,
   buildLabel = "Rebuild image first",
@@ -23,6 +30,7 @@ export function RunOptionsFields({
   const snap = useSnapshot(options, { sync: true });
   const { config, models } = useSnapshot(store);
   const modelName = models?.models.find((m) => m.id === snap.model);
+  const etpName = useId();
 
   const limit = (
     label: string,
@@ -51,6 +59,72 @@ export function RunOptionsFields({
 
   return (
     <>
+      <h3>Config</h3>
+      {showMode && (
+        <>
+          <label>Target configuration</label>
+          {ETP_LEVELS.map(([level, label]) => (
+            <label key={level} className="check">
+              <input
+                type="radio"
+                name={etpName}
+                checked={snap.etp === level}
+                onChange={() => {
+                  options.etp = level;
+                  // Retesting disables ETP's exceptions, which is moot without ETP.
+                  if (level === "off") options.mode = "investigate";
+                }}
+              />
+              {label}
+            </label>
+          ))}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={snap.easylist}
+              onChange={(e) => (options.easylist = e.target.checked)}
+            />
+            EasyList
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={snap.easyprivacy}
+              onChange={(e) => (options.easyprivacy = e.target.checked)}
+            />
+            EasyPrivacy
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={snap.private}
+              onChange={(e) => (options.private = e.target.checked)}
+            />
+            Private window
+          </label>
+          {snap.etp === "standard" && !snap.private && (
+            <div className="note">
+              Standard blocks trackers only in private windows.
+            </div>
+          )}
+          {snap.etp === "off" && !snap.easylist && !snap.easyprivacy && (
+            <div className="note">
+              Control run: no protections, so no fix is proposed.
+            </div>
+          )}
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={snap.etp === "off"}
+              checked={snap.mode === "retest"}
+              onChange={(e) =>
+                (options.mode = e.target.checked ? "retest" : "investigate")
+              }
+            />
+            Retest with ETP exceptions disabled
+          </label>
+        </>
+      )}
       <div className="row">
         <div>
           <label>Model</label>
@@ -105,18 +179,6 @@ export function RunOptionsFields({
         />
         Headless Firefox
       </label>
-      {showMode && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={snap.mode === "retest"}
-            onChange={(e) =>
-              (options.mode = e.target.checked ? "retest" : "investigate")
-            }
-          />
-          Retest with ETP exceptions disabled
-        </label>
-      )}
       <label className="check">
         <input
           type="checkbox"
