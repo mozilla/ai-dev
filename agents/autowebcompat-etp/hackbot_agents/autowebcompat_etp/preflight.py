@@ -308,10 +308,9 @@ async def preflight(
     return EtpInvestigationResult(
         summary=summary,
         failure_reason=page.failure_reason,
-        broken_in_standard=None,
-        broken_in_strict=None,
-        broken_with_easyprivacy=None,
-        broken_with_easylist=None,
+        broken_in_baseline=None,
+        broken_in_target=None,
+        broken_without_lists=None,
         culprit_prefs=[],
         blocked_resources=[],
         proposed_exceptions=[],
@@ -319,5 +318,5 @@ async def preflight(
         severity=None,
         priority=None,
         steps=f"1. Load {url} in Firefox.",
-        screenshot_standard=page.screenshot,
+        screenshot_baseline=page.screenshot,
     )
