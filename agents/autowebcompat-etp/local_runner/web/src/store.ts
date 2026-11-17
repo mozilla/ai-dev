@@ -95,7 +95,6 @@ export interface StartState {
   url: string;
   bugData: string;
   options: RunOptions;
-  configs: TargetConfig[];
   busy: boolean;
   error: string | null;
 }
@@ -111,7 +110,6 @@ export const store = proxy({
     url: "",
     bugData: "",
     options: { ...DEFAULT_OPTIONS },
-    configs: [],
     busy: false,
     error: null,
   } as StartState,

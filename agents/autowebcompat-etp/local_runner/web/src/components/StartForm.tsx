@@ -10,7 +10,6 @@ import {
 } from "../api";
 import { configLabel } from "../format";
 import { store } from "../store";
-import { ConfigsToCompare } from "./ConfigsToCompare";
 import { RunOptionsFields } from "./RunOptionsFields";
 
 const AGENTS: { name: AgentName; label: string }[] = [
@@ -55,9 +54,8 @@ export function StartForm() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    // Compared configurations each set their own target, and the compare
-    // agent takes no bug.
-    if (!compare && reported && detected && !start.configs.length) {
+    // The compare agent takes no bug.
+    if (!compare && reported && detected) {
       const { etp, private: isPrivate } = start.options;
       const etpDiffers = !!reported.etp && reported.etp !== etp;
       const privateDiffers =
@@ -147,9 +145,6 @@ export function StartForm() {
         </>
       )}
       <RunOptionsFields options={start.options} showMode={!compare} />
-      {!compare && (
-        <ConfigsToCompare options={start.options} configs={start.configs} />
-      )}
       {snap.error && <div className="note err">{snap.error}</div>}
       <button type="submit" className="wide" disabled={snap.busy}>
         Start run
