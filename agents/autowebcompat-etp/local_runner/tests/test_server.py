@@ -366,6 +366,98 @@ def test_config_reports_the_run_limits(client, monkeypatch):
     assert config["run_timeout_minutes"] is None
 
 
+# --- ETP exception overrides -------------------------------------------------
+
+
+def env_args(cmd):
+    return {cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-e"}
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({}, set()),
+        (
+            {"exceptions_baseline": True, "exceptions_convenience": True},
+            {"EXCEPTIONS_BASELINE=true", "EXCEPTIONS_CONVENIENCE=true"},
+        ),
+        ({"exceptions_baseline": False}, {"EXCEPTIONS_BASELINE=false"}),
+        (
+            {"exceptions_baseline": None, "exceptions_convenience": False},
+            {"EXCEPTIONS_CONVENIENCE=false"},
+        ),
+    ],
+)
+def test_execute_passes_exception_overrides(popen, params, expected):
+    _, cmd, _ = execute({"bug_id": 1, "etp": "strict"} | params)
+    assert {arg for arg in env_args(cmd) if arg.startswith("EXCEPTIONS_")} == expected
+
+
+def test_execute_passes_legacy_retest_mode(popen):
+    _, cmd, _ = execute({"bug_id": 1, "etp": "strict", "mode": "retest"})
+    assert "MODE=retest" in env_args(cmd)
+    assert not any(arg.startswith("EXCEPTIONS_") for arg in env_args(cmd))
+
+
+def test_start_accepts_exception_overrides_and_legacy_retest(client):
+    response = client.post(
+        "/api/runs",
+        json={"bug_id": 1, "etp": "strict", "exceptions_convenience": True},
+    )
+    assert response.status_code == 200
+    params = response.json()["params"]
+    assert params["exceptions_baseline"] is None
+    assert params["exceptions_convenience"] is True
+
+    response = client.post("/api/runs", json={"bug_id": 2, "mode": "retest"})
+    assert response.status_code == 200
+    assert response.json()["params"]["mode"] == "retest"
+
+    response = client.post(
+        "/api/runs", json={"bug_id": 3, "exceptions_baseline": "maybe"}
+    )
+    assert response.status_code == 422
+
+
+def test_batch_configs_carry_exception_overrides(client):
+    configs = [
+        {"etp": "strict"},
+        {"etp": "strict", "exceptions_convenience": True},
+        {"etp": "standard", "exceptions_baseline": False},
+    ]
+    response = client.post(
+        "/api/runs/batch",
+        json={"bug_ids": [10], "configs": configs, "mode": "retest"},
+    )
+    params = [run["params"] for run in response.json()]
+    assert [
+        (p["etp"], p["exceptions_baseline"], p["exceptions_convenience"])
+        for p in params
+    ] == [("strict", None, None), ("strict", None, True), ("standard", False, None)]
+    # A legacy top-level mode still applies to every configuration.
+    assert {p["mode"] for p in params} == {"retest"}
+
+
+def test_compare_rows_record_the_exceptions(client, isolated):
+    write_run(
+        isolated,
+        "etp-bug5-20261117-100000",
+        {"bug_id": 5, "etp": "strict"},
+        {
+            "etp": "strict",
+            "mode": "investigate",
+            "exceptions_baseline": True,
+            "exceptions_convenience": False,
+        },
+    )
+    write_run(isolated, "etp-bug5-20261101-100000", {"bug_id": 5}, {})
+    rows = {row["run_id"]: row for row in client.get("/api/bugs/5/compare").json()}
+    new = rows["etp-bug5-20261117-100000"]
+    assert (new["exceptions_baseline"], new["exceptions_convenience"]) == (True, False)
+    assert new["mode"] == "investigate"
+    assert rows["etp-bug5-20261101-100000"]["exceptions_baseline"] is None
+
+
 # --- setup problems and failure hints --------------------------------------------
 
 

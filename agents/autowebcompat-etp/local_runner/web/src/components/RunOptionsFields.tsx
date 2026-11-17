@@ -2,7 +2,12 @@ import { useId } from "react";
 import { useSnapshot } from "valtio";
 
 import type { Effort, EtpLevel, RunOptions } from "../api";
-import { baselineConfig, configLabel, EFFORTS } from "../format";
+import {
+  baselineConfig,
+  configLabel,
+  defaultExceptions,
+  EFFORTS,
+} from "../format";
 import { store } from "../store";
 
 interface Props {
@@ -31,6 +36,12 @@ export function RunOptionsFields({
   const { config, models } = useSnapshot(store);
   const modelName = models?.models.find((m) => m.id === snap.model);
   const etpName = useId();
+  // Unchanged checkboxes follow Firefox's default for the level; convenience
+  // needs baseline.
+  const [defaultBaseline, defaultConvenience] = defaultExceptions(snap.etp);
+  const baselineExceptions = snap.exceptions_baseline ?? defaultBaseline;
+  const convenienceExceptions =
+    baselineExceptions && (snap.exceptions_convenience ?? defaultConvenience);
 
   const limit = (
     label: string,
@@ -71,8 +82,11 @@ export function RunOptionsFields({
                 checked={snap.etp === level}
                 onChange={() => {
                   options.etp = level;
-                  // Retesting disables ETP's exceptions, which is moot without ETP.
-                  if (level === "off") options.mode = "investigate";
+                  // Without ETP there is nothing to except.
+                  if (level === "off") {
+                    options.exceptions_baseline = null;
+                    options.exceptions_convenience = null;
+                  }
                 }}
               />
               {label}
@@ -102,6 +116,26 @@ export function RunOptionsFields({
             />
             Private Browsing Mode
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={snap.etp === "off"}
+              checked={baselineExceptions}
+              onChange={(e) => (options.exceptions_baseline = e.target.checked)}
+            />
+            Retest with baseline ETP exceptions
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={snap.etp === "off" || !baselineExceptions}
+              checked={convenienceExceptions}
+              onChange={(e) =>
+                (options.exceptions_convenience = e.target.checked)
+              }
+            />
+            Retest with convenience ETP exceptions
+          </label>
           <div className="meta">
             Baseline (should work): {configLabel(baselineConfig(snap))}
           </div>
@@ -115,17 +149,6 @@ export function RunOptionsFields({
               Control run: no protections, so no fix is proposed.
             </div>
           )}
-          <label className="check">
-            <input
-              type="checkbox"
-              disabled={snap.etp === "off"}
-              checked={snap.mode === "retest"}
-              onChange={(e) =>
-                (options.mode = e.target.checked ? "retest" : "investigate")
-              }
-            />
-            Retest with ETP exceptions disabled
-          </label>
         </>
       )}
       <div className="row">

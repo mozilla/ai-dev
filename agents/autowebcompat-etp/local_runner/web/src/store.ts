@@ -26,11 +26,12 @@ export const DEFAULT_OPTIONS: RunOptions = {
   max_turns: null,
   timeout_minutes: null,
   headless: false,
-  mode: "investigate",
   etp: "strict",
   easylist: false,
   easyprivacy: false,
   private: false,
+  exceptions_baseline: null,
+  exceptions_convenience: null,
   build: false,
 };
 

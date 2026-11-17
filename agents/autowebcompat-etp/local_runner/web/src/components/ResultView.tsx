@@ -124,6 +124,15 @@ export function ResultView() {
               <dd>{result.private ? "yes" : "no"}</dd>
             </>
           )}
+          {(result.exceptions_baseline != null || result.mode === "retest") && (
+            <>
+              <dt>ETP exceptions applied</dt>
+              <dd>
+                baseline: {result.exceptions_baseline ? "yes" : "no"},
+                convenience: {result.exceptions_convenience ? "yes" : "no"}
+              </dd>
+            </>
+          )}
           {!!Object.keys(result.filter_list_versions ?? {}).length && (
             <>
               <dt>Filter list versions</dt>

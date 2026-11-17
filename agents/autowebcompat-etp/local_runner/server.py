@@ -316,6 +316,10 @@ class StartRequest(BaseModel):
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
+    # Whether each ETP exception category applies; null keeps the ETP level's
+    # default. Legacy mode=retest means baseline off.
+    exceptions_baseline: bool | None = None
+    exceptions_convenience: bool | None = None
     build: bool = True
 
 
@@ -324,6 +328,8 @@ class TargetConfig(BaseModel):
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
+    exceptions_baseline: bool | None = None
+    exceptions_convenience: bool | None = None
 
 
 class BatchRequest(BaseModel):
@@ -339,8 +345,10 @@ class BatchRequest(BaseModel):
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
+    exceptions_baseline: bool | None = None
+    exceptions_convenience: bool | None = None
     # When set, one run per bug and configuration; each overrides the
-    # etp/easylist/easyprivacy/private above.
+    # etp/easylist/easyprivacy/private/exceptions_* above.
     configs: list[TargetConfig] | None = None
     build: bool = True
 
@@ -431,6 +439,10 @@ def execute(run: Run) -> None:
     for name in ("easylist", "easyprivacy", "private"):
         if params.get(name):
             env_args += ["-e", f"{name.upper()}=true"]
+    for name in ("exceptions_baseline", "exceptions_convenience"):
+        if params.get(name) is not None:
+            value = "true" if params[name] else "false"
+            env_args += ["-e", f"{name.upper()}={value}"]
 
     cmd = compose_cmd(
         "run",
@@ -593,6 +605,7 @@ def stored_run_info(path: Path) -> dict[str, Any] | None:
             "easylist": "easylist" in lists,
             "easyprivacy": "easyprivacy" in lists,
             "private": bool(result.get("private")),
+            "mode": result.get("mode") or "investigate",
         }
     return meta
 
@@ -994,6 +1007,9 @@ def compare_runs(bug_id: int) -> list[dict[str, Any]]:
                 "has_result": bool(result),
                 "etp": result.get("etp"),
                 "private": result.get("private"),
+                "mode": result.get("mode"),
+                "exceptions_baseline": result.get("exceptions_baseline"),
+                "exceptions_convenience": result.get("exceptions_convenience"),
                 "filter_lists": result.get("filter_lists"),
                 "filter_list_versions": result.get("filter_list_versions"),
                 "failure_reason": result.get("failure_reason"),
