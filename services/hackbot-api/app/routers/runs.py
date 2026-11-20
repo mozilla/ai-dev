@@ -295,6 +295,7 @@ async def create_run(
             scope=agent.bugzilla_scope,
             inputs=inputs,
             requested_by=on_behalf_of,
+            timeout_seconds=timeout,
         )
         if batch_spec is not None:
             if broker_env:

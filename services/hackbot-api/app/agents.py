@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.bz_token import BugzillaScope
+from app.bz_token import BugzillaScope, token_lifetime
+from app.config import settings
 from app.schemas import (
     AgentInputs,
     AutowebcompatDiagnosisInputs,
@@ -76,6 +77,16 @@ class AgentSpec:
     # be the repository of the agent's `[source].repo_url`, since its commit is
     # built on that checkout.
     github_repository: str | None = None
+
+    def __post_init__(self) -> None:
+        # A run's Bugzilla token must outlive it, and IAM caps how long a token
+        # can live, so an agent with a scope and too long a timeout could never
+        # be served. Refused here, when the registry is built, rather than as a
+        # failed start on every run.
+        if self.bugzilla_scope is not None:
+            token_lifetime(
+                self.execution_timeout_seconds or settings.job_execution_timeout_seconds
+            )
 
 
 DEFAULT_RUNNER = "default"
