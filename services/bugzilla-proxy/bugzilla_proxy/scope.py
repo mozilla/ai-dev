@@ -218,7 +218,9 @@ class Grant:
             expected = [s for s in pattern.strip("/").split("/") if s]
             if len(expected) != len(segments):
                 continue
-            if all(e == "*" or e == got for e, got in zip(expected, segments)):
+            if all(
+                e == "*" or e == got for e, got in zip(expected, segments, strict=True)
+            ):
                 return True
         return False
 
