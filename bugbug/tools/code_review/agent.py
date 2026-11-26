@@ -5,6 +5,7 @@
 
 """Code review agent implementation."""
 
+import asyncio
 import json
 import os
 from datetime import UTC, datetime
@@ -241,8 +242,12 @@ class CodeReviewTool(GenerativeModelTool):
             external_context_instructions=(
                 EXTERNAL_CONTEXT_INSTRUCTIONS if external_context else ""
             ),
-            comment_examples=self._get_comment_examples(patch, created_before),
-            approved_examples=self._get_generated_examples(patch, created_before),
+            comment_examples=await asyncio.to_thread(
+                self._get_comment_examples, patch, created_before
+            ),
+            approved_examples=await asyncio.to_thread(
+                self._get_generated_examples, patch, created_before
+            ),
         )
 
     async def generate_review_comments(
@@ -324,7 +329,10 @@ class CodeReviewTool(GenerativeModelTool):
         if self.count_tokens(patch.raw_diff) > 21000:
             raise LargeDiffError("The diff is too large")
 
-        patch_summary = self.patch_summarizer.run(patch)
+        # The summarizer, the example lookups and the filterer are synchronous
+        # and slow (LLM and embedding calls). Run them off the event loop so they
+        # don't stall concurrent reviews, whose pending requests would time out.
+        patch_summary = await asyncio.to_thread(self.patch_summarizer.run, patch)
         stack = await load_patch_stack(patch)
 
         agent_response, external_content_manifest = await self.generate_review_comments(
@@ -334,7 +342,9 @@ class CodeReviewTool(GenerativeModelTool):
         if not unfiltered_suggestions:
             logger.info("No suggestions were generated")
 
-        filtered_suggestions = self.suggestion_filterer.run(unfiltered_suggestions)
+        filtered_suggestions = await asyncio.to_thread(
+            self.suggestion_filterer.run, unfiltered_suggestions
+        )
 
         # The patch-scope suggestion is a deliberate, meta-level comment, so it
         # bypasses the suggestion filterer, is always sorted last, and always
