@@ -5,9 +5,14 @@
 
 import argparse
 import csv
+import os
 import sys
 
 import requests
+
+LABELS_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "bugbug", "labels", "defect_enhancement_task_h.csv"
+)
 
 
 def parse_args(args):
@@ -42,7 +47,7 @@ def main(args):
     r = requests.get("https://bugzilla.mozilla.org/buglist.cgi", params=params)
     r.raise_for_status()
 
-    with open("bugbug/labels/defect_enhancement_task_h.csv", "r") as f:
+    with open(LABELS_PATH, "r") as f:
         reader = csv.reader(f)
         headers = next(reader)
         bug_type_map = {int(row[0]): row[1] for row in reader}
@@ -55,7 +60,7 @@ def main(args):
         if int(row[0]) in bug_type_map or row[1] in args.types:
             bug_type_map[int(row[0])] = row[1]
 
-    with open("bugbug/labels/defect_enhancement_task_h.csv", "w") as f:
+    with open(LABELS_PATH, "w") as f:
         writer = csv.writer(f)
         writer.writerow(headers)
         writer.writerows(sorted(bug_type_map.items()))

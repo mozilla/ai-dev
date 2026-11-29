@@ -5,7 +5,6 @@ FROM mozilla/bugbug-commit-retrieval:latest
 # dependencies (PyTorch and Transformers), which no other pipeline image ships.
 RUN --mount=type=bind,source=pyproject.toml,target=/tmp/bugbug/pyproject.toml \
 	--mount=type=bind,source=uv.lock,target=/tmp/bugbug/uv.lock \
-	--mount=type=bind,source=VERSION,target=/tmp/bugbug/VERSION \
 	cd /tmp/bugbug && uv sync --frozen --package bugbug --no-dev --extra perf-regression-predictor --no-install-workspace
 
 RUN --mount=type=bind,target=/tmp/bugbug,rw \

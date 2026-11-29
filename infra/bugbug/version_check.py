@@ -5,7 +5,7 @@
 
 import subprocess
 
-with open("VERSION", "r") as f:
+with open("libs/bugbug/VERSION", "r") as f:
     version = f.read().rstrip()
 
 try:

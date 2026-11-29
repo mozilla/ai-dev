@@ -639,7 +639,7 @@ wheels = [
 
 [[package]]
 name = "bugbug"
-source = { editable = "." }
+source = { editable = "libs/bugbug" }
 dependencies = [
     { name = "amqp" },
     { name = "async-lru" },
@@ -833,8 +833,8 @@ perf-regression-predictor = [
 requires-dist = [
     { name = "apispec", extras = ["yaml"], specifier = "~=6.10.0" },
     { name = "apispec-webframeworks", specifier = "~=1.2.0" },
-    { name = "bugbug", editable = "." },
-    { name = "bugbug", extras = ["perf-regression-predictor"], marker = "extra == 'perf-regression-predictor'", editable = "." },
+    { name = "bugbug", editable = "libs/bugbug" },
+    { name = "bugbug", extras = ["perf-regression-predictor"], marker = "extra == 'perf-regression-predictor'", editable = "libs/bugbug" },
     { name = "cerberus", specifier = "~=1.3.8" },
     { name = "flask", specifier = "~=3.1.3" },
     { name = "flask-apispec", specifier = "~=0.11.4" },
@@ -872,7 +872,7 @@ llms-txt = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", marker = "extra == 'llms-txt'", specifier = ">=4.13.5" },
-    { name = "bugbug", editable = "." },
+    { name = "bugbug", editable = "libs/bugbug" },
     { name = "fastmcp", specifier = ">=3.3.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=1.4.0" },
@@ -6117,7 +6117,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.13.1" },
     { name = "alembic-postgresql-enum", specifier = ">=1.9.0" },
     { name = "asyncpg", specifier = ">=0.29.0" },
-    { name = "bugbug", editable = "." },
+    { name = "bugbug", editable = "libs/bugbug" },
     { name = "cloud-sql-python-connector", extras = ["asyncpg"], specifier = ">=1.20.3" },
     { name = "fastapi", specifier = ">=0.136.1" },
     { name = "google-cloud-tasks", specifier = ">=2.22.0" },
