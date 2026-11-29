@@ -48,8 +48,8 @@ repos:
     hooks:
       - id: mypy
         name: mypy-bugbug
-        files: ^libs/bugbug/
-        entry: mypy libs/bugbug/bugbug/ libs/bugbug/scripts/ libs/bugbug/tests/
+        files: ^libs/bugbug/|^infra/bugbug/
+        entry: mypy libs/bugbug/bugbug/ libs/bugbug/scripts/ libs/bugbug/tests/ infra/bugbug/
         pass_filenames: false
         additional_dependencies:
           - types-pkg_resources==0.1.2

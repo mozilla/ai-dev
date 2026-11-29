@@ -3,7 +3,6 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import importlib.util
 import json
 import os
 import shutil
@@ -11,17 +10,10 @@ import shutil
 import jsone
 import jsonschema
 import pytest
+from set_hook_version import set_hook
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-INFRA_DIR = os.path.join(REPO_ROOT, "infra", "bugbug")
-
-_spec = importlib.util.spec_from_file_location(
-    "set_hook_version", os.path.join(INFRA_DIR, "set_hook_version.py")
-)
-assert _spec is not None and _spec.loader is not None
-_set_hook_version = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_set_hook_version)
-set_hook = _set_hook_version.set_hook
+INFRA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+REPO_ROOT = os.path.join(INFRA_DIR, "..", "..")
 
 with open(os.path.join(REPO_ROOT, "libs", "bugbug", "VERSION")) as f:
     version = f.read().strip()

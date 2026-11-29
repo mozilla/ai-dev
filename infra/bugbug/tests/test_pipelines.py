@@ -18,7 +18,7 @@ from referencing.retrieval import to_cached_resource
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
-INFRA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "..", "infra", "bugbug")
+INFRA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 SESSION = requests.Session()
 SESSION.mount(
