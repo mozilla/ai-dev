@@ -56,10 +56,10 @@ def test_each_repository_is_fetched_whole_at_its_commit(
         script.subprocess, "run", lambda cmd, check: commands.append(cmd)
     )
 
-    assert script.main([str(hackbot_toml), str(token_file), "/deps"]) == 0
+    assert script.main([str(hackbot_toml), str(token_file), "/repos"]) == 0
 
     init, fetch, checkout = commands
-    assert init == ["git", "init", "-q", "/deps/internal-aidev-plugins"]
+    assert init == ["git", "init", "-q", "/repos/internal-aidev-plugins"]
     assert fetch[-2:] == ["https://github.com/mozilla/internal-aidev-plugins", REV]
     # base64("x-access-token:secret-t"): a header for this command only, never
     # written to .git/config.
@@ -78,7 +78,7 @@ def test_a_failed_fetch_does_not_echo_the_token(
 
     monkeypatch.setattr(script.subprocess, "run", fail)
 
-    assert script.main([str(hackbot_toml), str(token_file), "/deps"]) == 1
+    assert script.main([str(hackbot_toml), str(token_file), "/repos"]) == 1
     err = capsys.readouterr().err
     assert "exit 128" in err
     assert "secret-t" not in err
@@ -95,7 +95,7 @@ def test_an_empty_token_is_named_before_git_runs(
         raise AssertionError("git should not run")
 
     monkeypatch.setattr(script.subprocess, "run", no_git)
-    assert script.main([str(hackbot_toml), str(empty), "/deps"]) == 1
+    assert script.main([str(hackbot_toml), str(empty), "/repos"]) == 1
     err = capsys.readouterr().err
     assert "GITHUB_TOKEN" in err
     assert "mozilla/internal-aidev-plugins" in err

@@ -6,7 +6,7 @@ in a build stage, with the token as a BuildKit secret, never in the agent:
     RUN --mount=type=secret,id=github_token,required=true \
         --mount=type=bind,source=agents/<agent>/hackbot.toml,target=/build/hackbot.toml \
         --mount=type=bind,source=tools/hackbot-deploy/scripts/fetch_repos.py,target=/build/fetch_repos.py \
-        python /build/fetch_repos.py /build/hackbot.toml /run/secrets/github_token /deps
+        python /build/fetch_repos.py /build/hackbot.toml /run/secrets/github_token /repos
 
 Each repository is fetched, whole, at its pinned commit into <dest>/<name>, and
 the agent stage copies the part it needs. The token goes in a header on the

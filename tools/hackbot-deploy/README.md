@@ -54,11 +54,11 @@ rev = "855215814ae71f7dd4012ebdb1cb56b55aa0b431" # a full commit
 
 Internal repositories the image fetches at build time, each at a pinned commit.
 The agent's Dockerfile does the fetch, reading this table with the shared
-`scripts/fetch_repos.py` in a `build-deps` stage, with one BuildKit secret,
+`scripts/fetch_repos.py` in a `repo-fetch` stage, with one BuildKit secret,
 `github_token`, and copies the part it needs:
 
 ```dockerfile
-COPY --from=build-deps /deps/internal-aidev-plugins/plugins/perf /opt/perf-plugin
+COPY --from=repo-fetch /repos/internal-aidev-plugins/plugins/perf /opt/perf-plugin
 ```
 
 Locally that is your `GITHUB_TOKEN` (the agent's `compose.yml`). In Cloud Build,
