@@ -17,10 +17,9 @@ See [docs](docs/README.md) for the full documentation index.
 
 | Directory             | Contents                                                                                         |
 | --------------------- | ------------------------------------------------------------------------------------------------ |
-| [bugbug](bugbug/)     | The bugbug Python package. Its scripts and tests are in [scripts](scripts/) and [tests](tests/). |
 | [agents](agents/)     | Hackbot agents, each self-contained with its own logic and deployment.                           |
 | [services](services/) | Deployable services, such as the Hackbot API and UI, MCP servers and more.                       |
-| [libs](libs/)         | Shared libraries, such as the Bugzilla, Phabricator, Lando and TestRail clients.                 |
+| [libs](libs/)         | Libraries, such as the bugbug package and the Bugzilla, Phabricator, Lando and TestRail clients. |
 | [tools](tools/)       | Developer and operations tooling, such as the Hackbot deploy tool.                               |
 | [docs](docs/)         | Documentation.                                                                                   |
 

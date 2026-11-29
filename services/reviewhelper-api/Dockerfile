@@ -17,7 +17,6 @@ RUN apt-get update \
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
-    --mount=type=bind,source=VERSION,target=VERSION \
     uv sync --frozen --no-dev --no-install-workspace --package reviewhelper-api
 
 RUN --mount=type=cache,target=/root/.cache/uv \

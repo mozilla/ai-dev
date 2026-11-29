@@ -756,7 +756,7 @@ PyTorch and Transformers, and downloads the published checkpoint into
 `./perfregressionpredictormodel` unless `--model-dir` points at one:
 
 ```sh
-uv run --extra perf-regression-predictor bugbug-data-perf-commit-risk \
+uv run --package bugbug --extra perf-regression-predictor bugbug-data-perf-commit-risk \
   --repo-dir ~/repos/mozilla-unified --since 2026-09-01 --limit 200
 ```
 

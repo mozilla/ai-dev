@@ -1692,7 +1692,7 @@ load = [{ type = "file", path = "skills/guide.md" }]
 
 
 def test_parse_review_context_example_file():
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path(__file__).resolve().parents[3]
     example = (repo_root / "docs/code-review-context-example.toml").read_text()
     config = parse_review_context_toml(example)
     assert config.version == 1
@@ -1701,7 +1701,7 @@ def test_parse_review_context_example_file():
 
 
 def test_parse_review_context_examples_from_docs():
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path(__file__).resolve().parents[3]
     docs = (repo_root / "docs/code-review-skills.md").read_text()
     examples = extract_review_context_examples(docs)
     assert examples
