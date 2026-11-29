@@ -38,7 +38,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PATH="/opt/venv/bin:$PATH"
 
 # The internal repositories hackbot.toml's [build] table names, each at the
-# commit it pins, fetched whole into /deps/<repo> by the shared
+# commit it pins, fetched whole into /repos/<repo> by the shared
 # tools/hackbot-deploy/scripts/fetch_repos.py. They are private, so the fetch
 # takes a BuildKit secret, `github_token`, mounted for this one step and never
 # in a layer: a developer's own GITHUB_TOKEN locally
@@ -48,12 +48,12 @@ ENV PATH="/opt/venv/bin:$PATH"
 #
 # Its own stage, so the broker target never needs the secret, and the agent
 # stage copies only what it uses.
-FROM base AS build-deps
+FROM base AS repo-fetch
 
 RUN --mount=type=secret,id=github_token,required=true \
     --mount=type=bind,source=agents/perf-triage/hackbot.toml,target=/build/hackbot.toml \
     --mount=type=bind,source=tools/hackbot-deploy/scripts/fetch_repos.py,target=/build/fetch_repos.py \
-    python /build/fetch_repos.py /build/hackbot.toml /run/secrets/github_token /deps
+    python /build/fetch_repos.py /build/hackbot.toml /run/secrets/github_token /repos
 
 FROM base AS agent
 
@@ -97,7 +97,7 @@ RUN set -eux; \
 # The `perf` plugin: the skills and the internal top-sites rankings the
 # calculator's --classify-domain reads, where hackbot_agents/perf_triage/plugin.py
 # looks for them by default.
-COPY --from=build-deps /deps/internal-aidev-plugins/plugins/perf /opt/perf-plugin
+COPY --from=repo-fetch /repos/internal-aidev-plugins/plugins/perf /opt/perf-plugin
 
 # hackbot.toml lives at the agent root; the runtime discovers it in the cwd.
 COPY agents/perf-triage/hackbot.toml /app/hackbot.toml

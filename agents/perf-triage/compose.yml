@@ -41,7 +41,7 @@ services:
       - EFFORT
       # Unset or empty means the installed calculator package.
       - PERF_TRIAGE_PATH
-      # The perf plugin is baked into the image (Dockerfile, build-deps stage).
+      # The perf plugin is baked into the image (Dockerfile, repo-fetch stage).
       # PERF_TRIAGE_TOP_SITES is deliberately not passed: a host path is wrong in
       # here, and the plugin supplies the rankings.
       - BROKER_URL=http://perf-triage-broker:8765

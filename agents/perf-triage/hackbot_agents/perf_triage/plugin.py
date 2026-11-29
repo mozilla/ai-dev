@@ -3,7 +3,7 @@
 The plugin carries both skills and the internal top-sites rankings
 (`data/top_sites.json`) the calculator's --classify-domain reads. The repository
 is internal; the image build fetches it at the commit hackbot.toml's [build]
-table pins (the Dockerfile's `build-deps` stage) and keeps the plugin in
+table pins (the Dockerfile's `repo-fetch` stage) and keeps the plugin in
 /opt/perf-plugin, so the job itself needs no GitHub credential.
 
 Plugin skills are enabled by their plugin-qualified names.

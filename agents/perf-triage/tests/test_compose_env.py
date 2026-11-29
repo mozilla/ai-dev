@@ -50,7 +50,8 @@ def test_the_dockerfile_copies_from_a_repository_the_build_table_names():
     ]
     dockerfile = (agent / "Dockerfile").read_text()
     assert (
-        "COPY --from=build-deps /deps/internal-aidev-plugins/plugins/perf" in dockerfile
+        "COPY --from=repo-fetch /repos/internal-aidev-plugins/plugins/perf"
+        in dockerfile
     )
     assert "source=agents/perf-triage/hackbot.toml" in dockerfile
     assert (agent.parents[1] / "tools/hackbot-deploy/scripts/fetch_repos.py").is_file()
