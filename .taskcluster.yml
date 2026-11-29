@@ -118,6 +118,7 @@ tasks:
                     uv sync --locked --package bugbug --group test --extra nlp --group spawn-pipeline &&
                     hg clone -r 7e05eb6de61fd8ecfda678c47dee53c51ef69ffe https://hg.mozilla.org/hgcustom/version-control-tools /version-control-tools/ &&
                     uv run --no-sync pytest --cov=libs/bugbug libs/bugbug/tests/test_*.py &&
+                    uv run --no-sync pytest infra/bugbug/tests/ &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
                 name: bugbug tests
