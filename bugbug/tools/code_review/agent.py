@@ -227,10 +227,15 @@ class CodeReviewTool(GenerativeModelTool):
             stack = await load_patch_stack(patch)
         stack_context = format_stack_context(stack)
 
+        commit_message = patch.patch_title
+        if patch.patch_description:
+            commit_message += f"\n\n{patch.patch_description}"
+
         return FIRST_MESSAGE_TEMPLATE.format(
             current_date=current_date_for_prompt(),
             patch=format_patch_set(patch.patch_set),
             patch_summarization=patch_summary,
+            commit_message=commit_message,
             external_context=external_context,
             patch_stack=(
                 TEMPLATE_PATCH_STACK.format(stack_context=stack_context)
