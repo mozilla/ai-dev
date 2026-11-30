@@ -9,27 +9,39 @@ import pytest
 from lando_client import (
     LandoAPIError,
     LandoClient,
+    LandoRequestError,
     LandoSettings,
+    LandoUnavailableError,
     encode_patch,
 )
 from lando_client import client as client_module
 from pydantic import ValidationError
+from tenacity import wait_none
 
 
 def _client(**kwargs) -> LandoClient:
     return LandoClient(LandoSettings(access_token="token", **kwargs))
 
 
-def _capture_post(monkeypatch, response: httpx.Response) -> dict:
-    """Answer every request with `response` instead of the network; capture it."""
-    captured: dict = {}
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    monkeypatch.setattr(LandoClient.request.retry, "wait", wait_none())
+
+
+def _capture_post(monkeypatch, *answers: httpx.Response | Exception) -> dict:
+    """Answer requests with `answers` in turn (the last one repeats); capture them."""
+    captured: dict = {"calls": 0}
     real_async_client = httpx.AsyncClient
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["url"] = str(request.url)
         captured["json"] = json.loads(request.content)
         captured["headers"] = request.headers
-        return response
+        answer = answers[min(captured["calls"], len(answers) - 1)]
+        captured["calls"] += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def fake_async_client(**kwargs):
         return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
@@ -183,3 +195,65 @@ async def test_revert_commit_raises_with_the_headless_error_details(monkeypatch)
 
     with pytest.raises(LandoAPIError, match="not allowed to revert commits"):
         await _client().revert_commit("firefox-autoland", "c" * 40)
+
+
+async def _revert(monkeypatch, *answers) -> tuple[dict, int | Exception]:
+    captured = _capture_post(monkeypatch, *answers)
+    try:
+        result = await _client().revert_commit("firefox-autoland", "c" * 40)
+    except LandoAPIError as exc:
+        result = exc
+    return captured, result
+
+
+@pytest.mark.parametrize("status", [400, 403, 404])
+async def test_a_rejected_request_is_not_resent(monkeypatch, status):
+    captured, result = await _revert(
+        monkeypatch, httpx.Response(status, json={"details": "no"})
+    )
+
+    assert isinstance(result, LandoRequestError)
+    assert result.status == status
+    assert captured["calls"] == 1
+
+
+async def test_a_503_while_lando_deploys_is_resent(monkeypatch):
+    captured, result = await _revert(
+        monkeypatch,
+        httpx.Response(503, text="<html>Service Unavailable</html>"),
+        httpx.Response(202, json={"job_id": 5}),
+    )
+
+    assert result == 5
+    assert captured["calls"] == 2
+
+
+async def test_a_lasting_outage_gives_up_as_unavailable(monkeypatch):
+    captured, result = await _revert(
+        monkeypatch, httpx.Response(503, text="<html>Service Unavailable</html>")
+    )
+
+    assert isinstance(result, LandoUnavailableError)
+    assert result.status == 503
+    assert captured["calls"] == 4
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+async def test_a_server_error_that_may_have_queued_the_job_is_not_resent(
+    monkeypatch, status
+):
+    captured, result = await _revert(monkeypatch, httpx.Response(status))
+
+    assert isinstance(result, LandoUnavailableError)
+    assert captured["calls"] == 1
+
+
+async def test_a_refused_connection_is_resent(monkeypatch):
+    captured, result = await _revert(
+        monkeypatch,
+        httpx.ConnectError("refused"),
+        httpx.Response(202, json={"job_id": 5}),
+    )
+
+    assert result == 5
+    assert captured["calls"] == 2
