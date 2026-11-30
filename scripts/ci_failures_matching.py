@@ -19,16 +19,18 @@ logger = getLogger(__name__)
 CI_FAILURES_DB = "data/ci_failures.json"
 db.register(
     CI_FAILURES_DB,
-    utils.INDEX_URL
-    + "/project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst"
+    ),
     1,
 )
 
 TRY_PUSHES_DB = "data/try_pushes.json"
 db.register(
     TRY_PUSHES_DB,
-    utils.INDEX_URL
-    + "/project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst"
+    ),
     1,
 )
 

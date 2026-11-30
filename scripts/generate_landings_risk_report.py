@@ -33,11 +33,12 @@ from tqdm import tqdm
 from bugbug import bug_features, bugzilla, db, phabricator, repository, test_scheduling
 from bugbug.models.regressor import BUG_FIXING_COMMITS_DB, RegressorModel
 from bugbug.utils import (
-    INDEX_URL,
     download_check_etag,
     download_model,
     escape_markdown,
     get_secret,
+    index_url,
+    lazy_index_url,
     setup_libmozdata,
     zstd_compress,
     zstd_decompress,
@@ -51,27 +52,16 @@ setup_libmozdata()
 TEST_INFOS_DB = "data/test_info.json"
 db.register(
     TEST_INFOS_DB,
-    INDEX_URL
-    + "/project.bugbug.landings_risk_report.latest/artifacts/public/test_info.json.zst",
+    lazy_index_url(
+        "project.bugbug.landings_risk_report.latest/artifacts/public/test_info.json.zst"
+    ),
     2,
 )
 
-PAST_REGRESSIONS_BY_URL = (
-    INDEX_URL
-    + "/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regressions_by_{dimension}.json.zst"
-)
-PAST_FIXED_BUGS_BY_URL = (
-    INDEX_URL
-    + "/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_{dimension}.json.zst"
-)
-PAST_REGRESSION_BLOCKED_BUGS_BY_URL = (
-    INDEX_URL
-    + "/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regression_blocked_bugs_by_{dimension}.json.zst"
-)
-PAST_FIXED_BUG_BLOCKED_BUGS_BY_URL = (
-    INDEX_URL
-    + "/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bug_blocked_bugs_by_{dimension}.json.zst"
-)
+PAST_REGRESSIONS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regressions_by_{dimension}.json.zst"
+PAST_FIXED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_{dimension}.json.zst"
+PAST_REGRESSION_BLOCKED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regression_blocked_bugs_by_{dimension}.json.zst"
+PAST_FIXED_BUG_BLOCKED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bug_blocked_bugs_by_{dimension}.json.zst"
 
 
 FUZZING_METABUG_ID = 316898
@@ -200,16 +190,24 @@ class LandingsRiskReportGenerator(object):
 
         for dimension in ["component", "directory", "file", "function"]:
             self.past_regressions_by[dimension] = _download_past_bugs(
-                PAST_REGRESSIONS_BY_URL.format(dimension=dimension)
+                index_url(PAST_REGRESSIONS_BY_INDEX_PATH.format(dimension=dimension))
             )
             self.past_fixed_bugs_by[dimension] = _download_past_bugs(
-                PAST_FIXED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(PAST_FIXED_BUGS_BY_INDEX_PATH.format(dimension=dimension))
             )
             self.past_regression_blocked_bugs_by[dimension] = _download_past_bugs(
-                PAST_REGRESSION_BLOCKED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(
+                    PAST_REGRESSION_BLOCKED_BUGS_BY_INDEX_PATH.format(
+                        dimension=dimension
+                    )
+                )
             )
             self.past_fixed_bug_blocked_bugs_by[dimension] = _download_past_bugs(
-                PAST_FIXED_BUG_BLOCKED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(
+                    PAST_FIXED_BUG_BLOCKED_BUGS_BY_INDEX_PATH.format(
+                        dimension=dimension
+                    )
+                )
             )
 
     def get_prev_bugs(

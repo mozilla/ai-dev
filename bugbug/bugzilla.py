@@ -30,7 +30,9 @@ BugDict = NewType("BugDict", dict)
 BUGS_DB = "data/bugs.json"
 db.register(
     BUGS_DB,
-    utils.INDEX_URL + "/project.bugbug.data_bugs.latest/artifacts/public/bugs.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_bugs.latest/artifacts/public/bugs.json.zst"
+    ),
     10,
 )
 

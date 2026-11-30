@@ -31,12 +31,20 @@ logger = getLogger(__name__)
 
 requests.packages.urllib3.disable_warnings()
 
-# The Taskcluster deployment we run on. Workers set TASKCLUSTER_ROOT_URL for
-# tasks; elsewhere (e.g. locally) it defaults to community-tc.
-TASKCLUSTER_DEFAULT_URL = (
-    os.environ.get("TASKCLUSTER_ROOT_URL")
-    or "https://community-tc.services.mozilla.com"
-)
+
+def get_taskcluster_root_url():
+    """Return the root URL of the Taskcluster deployment we run on.
+
+    Workers set it in every task.
+    """
+    root_url = os.environ.get("TASKCLUSTER_ROOT_URL")
+    if not root_url:
+        logger.error(
+            "TASKCLUSTER_ROOT_URL is not set: set it to the root URL of the "
+            "Taskcluster deployment to use"
+        )
+        raise RuntimeError("TASKCLUSTER_ROOT_URL must be set")
+    return root_url.rstrip("/")
 
 
 def get_taskcluster_options():
@@ -53,7 +61,7 @@ def get_taskcluster_options():
 
     if "rootUrl" not in options:
         # Always have a value in root url
-        options["rootUrl"] = TASKCLUSTER_DEFAULT_URL
+        options["rootUrl"] = get_taskcluster_root_url()
 
     return options
 
@@ -139,7 +147,7 @@ def main():
         for task_id, task_payload in tasks:
             queue.createTask(task_id, task_payload)
 
-        logger.info("%s/tasks/groups/%s", TASKCLUSTER_DEFAULT_URL, task_group_id)
+        logger.info("%s/tasks/groups/%s", get_taskcluster_root_url(), task_group_id)
     except taskcluster.exceptions.TaskclusterAuthFailure:
         logger.exception("Failed to authenticate with Taskcluster")
         raise
