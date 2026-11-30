@@ -50,6 +50,7 @@ from bugbug.tools.code_review.review_context_schema import (
 from bugbug.tools.code_review.review_context_schema import (
     main as validate_review_context_main,
 )
+from bugbug.tools.code_review.stack import PatchStack, StackEntry
 from bugbug.tools.code_review.utils import (
     convert_generated_comments_to_inline,
     find_comment_scope,
@@ -75,7 +76,14 @@ FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures/phabricator")
 
 def make_patch(raw_diff):
     patch_set = PatchSet.from_string(raw_diff)
-    return SimpleNamespace(patch_set=patch_set, patch_stack=[patch_set])
+    return SimpleNamespace(
+        patch_id="1",
+        patch_set=patch_set,
+        patch_stack=[patch_set],
+        get_stack_ancestors=AsyncMock(return_value=[]),
+        get_stack_descendants=AsyncMock(return_value=[]),
+        load_stack_file_changes=lambda ancestors: {},
+    )
 
 
 def make_patch_stack(*raw_diffs):
@@ -249,6 +257,9 @@ def test_patch_stack_bails_on_nonlinear_graph():
         def __init__(self):
             pass
 
+        async def load(self):
+            pass
+
         @property
         def _revision_metadata(self):
             return {"phid": "PHID-D"}
@@ -262,16 +273,8 @@ def test_patch_stack_bails_on_nonlinear_graph():
                 "PHID-D": ["PHID-B", "PHID-C"],  # diamond
             }
 
-        @property
-        def patch_set(self):
-            return PatchSet.from_string("")
-
-    fake = FakePatch()
-    try:
-        _ = fake.patch_stack
-        raise AssertionError("expected ValueError")
-    except ValueError as e:
-        assert "not linear" in str(e)
+    with pytest.raises(ValueError, match="not linear"):
+        asyncio.run(FakePatch().get_stack_patches())
 
 
 def test_patch_stack_linear_despite_unrelated_diamond():
@@ -282,6 +285,9 @@ def test_patch_stack_linear_despite_unrelated_diamond():
     # the fixed code must return the 3-entry linear chain without any error.
     class FakePatch(PhabricatorPatch):
         def __init__(self, revision_phid=None):
+            pass
+
+        async def load(self):
             pass
 
         @property
@@ -298,13 +304,90 @@ def test_patch_stack_linear_despite_unrelated_diamond():
                 "PHID-E": ["PHID-C"],
             }
 
-        @property
-        def patch_set(self):
-            return PatchSet.from_string("")
-
-    fake = FakePatch()
-    stack = fake.patch_stack
+    stack = asyncio.run(FakePatch().get_stack_patches())
     assert len(stack) == 3  # A, C, E
+
+
+def make_graph_revision(phid, stack_graph=None):
+    number = int(phid.removeprefix("PHID-"))
+    return {
+        "phid": phid,
+        "id": number,
+        "fields": {"title": f"Revision {number}", "stackGraph": stack_graph or {}},
+    }
+
+
+def make_graph_patch_class(stack_graph):
+    """Build a `PhabricatorPatch` subclass whose revisions come from `stack_graph`."""
+
+    class FakeGraphPatch(phab_platform.PhabricatorPatch):
+        async def load(self):
+            self._revision_metadata = make_graph_revision(
+                self._revision_phid, stack_graph
+            )
+
+    return FakeGraphPatch
+
+
+def fake_revision_search(monkeypatch):
+    """Answer `differential.revision.search`, recording the PHIDs of each call."""
+    searches = []
+
+    async def conduit(method, **params):
+        assert method == "differential.revision.search", f"Unexpected `{method}`."
+        phids = params["constraints"]["phids"]
+        searches.append(phids)
+        return {"data": [make_graph_revision(phid) for phid in phids]}
+
+    monkeypatch.setattr(phab_platform, "_conduit", conduit)
+    return searches
+
+
+def test_stack_ancestors_and_descendants(monkeypatch):
+    # 1 <- 2 <- 3 <- 4, and 5 also builds on 3.
+    stack_graph = {
+        "PHID-1": [],
+        "PHID-2": ["PHID-1"],
+        "PHID-3": ["PHID-2"],
+        "PHID-4": ["PHID-3"],
+        "PHID-5": ["PHID-3"],
+    }
+    searches = fake_revision_search(monkeypatch)
+    middle = make_graph_patch_class(stack_graph)(revision_phid="PHID-2")
+    asyncio.run(middle.load())
+
+    ancestors = asyncio.run(middle.get_stack_ancestors())
+    descendants = asyncio.run(middle.get_stack_descendants())
+
+    assert [ancestor.display_id for ancestor in ancestors] == ["D1"], (
+        "`get_stack_ancestors` should list the revisions below this one, oldest first."
+    )
+    assert [descendant.display_id for descendant in descendants] == [
+        "D3",
+        "D4",
+        "D5",
+    ], "`get_stack_descendants` should list every dependent revision, nearest first."
+    assert descendants[0].patch_title == "Revision 3", (
+        "Descendants should have their titles loaded."
+    )
+    assert searches == [["PHID-3", "PHID-4", "PHID-5"]], (
+        "The descendants should load with one revision search."
+    )
+
+
+def test_stack_of_single_revision_is_empty(monkeypatch):
+    searches = fake_revision_search(monkeypatch)
+    single = make_graph_patch_class({})(revision_phid="PHID-7")
+    asyncio.run(single.load())
+
+    assert asyncio.run(single.get_stack_ancestors()) == [], (
+        "A lone revision should have no ancestors."
+    )
+    assert asyncio.run(single.get_stack_descendants()) == [], (
+        "A lone revision should have no descendants."
+    )
+    assert searches == [], "A lone revision should make no Conduit calls."
+    assert single.display_id == "D7", "`display_id` should be the `D` revision ID."
 
 
 # ---------------------------------------------------------------------------
@@ -453,6 +536,7 @@ async def test_load_skill_fetch_failure(caplog):
     client.get = AsyncMock(side_effect=httpx.ConnectError("boom"))
     with (
         patch.object(data_types, "get_http_client", return_value=client),
+        patch.object(data_types._fetch_url.retry, "sleep", AsyncMock()),
         caplog.at_level(logging.ERROR, logger=langchain_tools.logger.name),
     ):
         result = await tool.ainvoke({"name": "mozilla-style"})
@@ -553,6 +637,9 @@ def make_phabricator_stack(
         stack_graph = {phid: phids[i - 1 : i] for i, phid in enumerate(phids)}
 
     class FakeStackPatch(phab_platform.PhabricatorPatch):
+        async def load(self):
+            pass
+
         @property
         def _revision_metadata(self):
             return {
@@ -575,8 +662,7 @@ def make_phabricator_stack(
         def raw_diff(self):
             return by_phid[self._revision_phid][1]
 
-        @property
-        def _changesets(self):
+        async def _get_changesets(self):
             return [
                 {
                     "id": f"{self._revision_phid}:{pf.path}",
@@ -624,7 +710,7 @@ def make_phabricator_stack(
             return httpx.Response(200, json=body, request=request)
         return httpx.Response(200, text=body, request=request)
 
-    def conduit(method, ids):
+    async def conduit(method, ids):
         requests.append((method, ids))
         local_commits = {"local-node": {"firstPublicParent": first_public_parent}}
         return {
@@ -639,11 +725,7 @@ def make_phabricator_stack(
     monkeypatch.setattr(
         phab_platform, "get_http_client", lambda: SimpleNamespace(get=get)
     )
-    monkeypatch.setattr(
-        phab_platform,
-        "get_phabricator_client",
-        lambda: SimpleNamespace(request=conduit),
-    )
+    monkeypatch.setattr(phab_platform, "_conduit", conduit)
     return FakeStackPatch(revision_phid=phids[-1]), requests
 
 
@@ -871,13 +953,17 @@ def test_expand_context_does_not_read_latest_when_base_lookup_fails(monkeypatch)
 
 
 def test_expand_context_reports_github_error_without_reading_latest(monkeypatch):
-    patch, _ = make_phabricator_stack(
+    patch, requests = make_phabricator_stack(
         monkeypatch,
         [(CENTRAL, A_DIFF, {}), (LOCAL_PARENT, B_DIFF, {})],
         repo_files={(CENTRAL, "c.txt"): 503},
     )
+    monkeypatch.setattr(
+        phab_platform.PhabricatorPatch._get_github_file.retry, "sleep", AsyncMock()
+    )
     result, searchfox = run_expand_context(monkeypatch, patch, "c.txt")
     assert result.startswith("Warning: could not retrieve c.txt")
+    assert requests.count(f"{GITHUB}/{CENTRAL}/c.txt") == 4
     searchfox.get_file_at_revision.assert_not_awaited()
     searchfox.get_file.assert_not_awaited()
 
@@ -1728,7 +1814,6 @@ async def test_load_external_content_for_diff_file_load():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, review_context_branch="release"
@@ -1770,7 +1855,6 @@ async def test_load_external_content_for_diff_no_match():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(diff, review_context_repo)
 
@@ -1785,7 +1869,7 @@ async def test_load_external_content_for_diff_rules_fetch_failure():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
+        patch.object(data_types._fetch_url.retry, "sleep", AsyncMock()),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, "mozilla-firefox/firefox"
@@ -1824,7 +1908,6 @@ load = [{ type = "file", path = "skills/guide.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(_DIFF_MEDIA, review_context_repo)
 
@@ -1860,7 +1943,6 @@ load = [{ type = "file", path = "skills/high.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1894,7 +1976,6 @@ load = [{ type = "file", repo = "whatwg/html", path = "review.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1928,7 +2009,6 @@ load = [{ type = "file", repo = "mozilla/cubeb", path = "review.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -2032,7 +2112,6 @@ async def test_content_override_used_instead_of_fetch():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, content_overrides=overrides
@@ -2058,7 +2137,6 @@ async def test_external_content_manifest_and_prompt_body():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, content_overrides=overrides
@@ -2124,7 +2202,6 @@ load = [{ type = "file", path = ".claude/skills/dom-media.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             diff_js,
@@ -2161,7 +2238,6 @@ load = [{ type = "file", path = ".claude/skills/dom-media-v2.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -2254,6 +2330,7 @@ def test_run_appends_scope_suggestion_last():
 
     patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
     patch.raw_diff = "diff"
+    patch.load = AsyncMock()
 
     tool.count_tokens = MagicMock(return_value=10)
     tool._agent_model = "model-x"
@@ -2344,8 +2421,12 @@ def _make_review_tool(review_context_repo=None):
 def _make_review_patch(github_repo_ref_return=None):
     patch_set = PatchSet.from_string("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,1 @@\n+a\n")
     return SimpleNamespace(
+        patch_id="1",
         raw_diff="diff",
         patch_set=patch_set,
+        get_stack_ancestors=AsyncMock(return_value=[]),
+        get_stack_descendants=AsyncMock(return_value=[]),
+        load_stack_file_changes=lambda ancestors: {},
         github_repo_ref=AsyncMock(return_value=github_repo_ref_return),
     )
 
@@ -2439,6 +2520,31 @@ def test_generate_review_comments_reports_missing_structured_response():
         asyncio.run(tool.generate_review_comments(fake_patch, "summary"))
 
 
+def test_initial_prompt_describes_patch_stack():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+    stack = PatchStack(ancestors=[StackEntry("D1", "Add `matcher`")])
+
+    prompt = asyncio.run(
+        tool.generate_initial_prompt(fake_patch, "summary", stack=stack)
+    )
+
+    assert "<patch_stack>" in prompt, "A stacked patch should get a stack section."
+    assert "- D1: Add `matcher`" in prompt, "The stack section should list ancestors."
+    assert prompt.index("</patch_stack>") < prompt.index("<patch>"), (
+        "The stack should be described before the patch under review."
+    )
+
+
+def test_initial_prompt_omits_stack_for_lone_patch():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+
+    prompt = asyncio.run(tool.generate_initial_prompt(fake_patch, "summary"))
+
+    assert "patch_stack" not in prompt, "A lone patch should get no stack section."
+
+
 @pytest.mark.parametrize(
     "before_patch,expected", [(True, "1| deleted"), (False, "1| kept")]
 )
@@ -2519,3 +2625,12 @@ def test_expand_context_handles_renamed_file_views(
     else:
         assert result == expected
         assert len(requests) == 1
+
+
+def test_searchfox_tools_say_they_do_not_see_the_stack():
+    for searchfox_tool in langchain_tools.SEARCHFOX_TOOLS:
+        if searchfox_tool is langchain_tools.expand_context:
+            continue
+        assert "without this patch or its stack" in searchfox_tool.description, (
+            f"`{searchfox_tool.name}` should say that Searchfox does not see the stack."
+        )

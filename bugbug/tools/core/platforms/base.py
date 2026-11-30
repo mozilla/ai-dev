@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from functools import cached_property
 from logging import getLogger
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 from unidiff import Hunk, PatchedFile, PatchSet
 
@@ -47,6 +47,25 @@ class Patch(ABC):
     def stack_base_patch(self) -> Patch:
         """Return the patch whose base precedes the entire stack."""
         return self
+
+    async def get_stack_ancestors(self) -> Sequence[Patch]:
+        """Return the loaded patches applied before this one, oldest first.
+
+        Raises `ValueError` when the stack cannot be determined.
+        """
+        return []
+
+    async def get_stack_descendants(self) -> Sequence[Patch]:
+        """Return the patches that build on this one, nearest first.
+
+        Only their titles and identifiers are guaranteed to be loaded.
+        """
+        return []
+
+    @property
+    def display_id(self) -> str:
+        """Return a short, human-readable identifier for the patch."""
+        return self.patch_id
 
     @property
     @abstractmethod
@@ -107,8 +126,17 @@ class Patch(ABC):
         ...
 
     @abstractmethod
-    def is_accessible(self) -> bool:
-        """Return whether this patch is accessible."""
+    async def load(self) -> None:
+        """Fetch the data read by the synchronous properties of the patch.
+
+        Must be awaited before using them. It is cached, so awaiting it again
+        is cheap.
+        """
+        ...
+
+    @abstractmethod
+    async def is_accessible(self) -> bool:
+        """Load the patch and return whether it is accessible."""
         ...
 
     @abstractmethod
@@ -123,7 +151,7 @@ class ReviewData(ABC):
     NIT_PATTERN = re.compile(r"[^a-zA-Z0-9]nit[\s:,]", re.IGNORECASE)
 
     @abstractmethod
-    def get_patch_by_id(self, patch_id: str | int) -> Patch:
+    def get_raw_diff(self, diff_id: int) -> str:
         raise NotImplementedError
 
     @abstractmethod
@@ -149,8 +177,7 @@ class ReviewData(ABC):
                 raw_diff = f.read()
         except FileNotFoundError:
             with open(f"patches/{diff_id}.patch", "w") as f:
-                patch = self.get_patch_by_id(diff_id)
-                raw_diff = patch.raw_diff
+                raw_diff = self.get_raw_diff(diff_id)
                 f.write(raw_diff)
 
         return raw_diff
