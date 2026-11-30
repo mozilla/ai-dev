@@ -1,5 +1,6 @@
 """Tests for summary persistence when no uploader is configured."""
 
+import contextlib
 import json
 
 import pytest
@@ -399,3 +400,25 @@ def test_wait_for_broker_gives_up_after_the_timeout(monkeypatch):
     monkeypatch.setattr(runtime.time, "sleep", lambda _: None)
     with pytest.raises(RuntimeError, match="didn't accept connections within 0s"):
         runtime.wait_for_broker("http://localhost:8765", timeout=0)
+
+
+def _record_configured(monkeypatch):
+    configured = []
+
+    @contextlib.contextmanager
+    def configure(settings):
+        configured.append(settings.provider_id)
+        yield
+
+    monkeypatch.setattr(runtime.wif, "configure", configure)
+    return configured
+
+
+def test_auth_configures_only_declared_llm_providers(monkeypatch):
+    configured = _record_configured(monkeypatch)
+    cfg = config.HackbotConfig(llm_provider=[config.LLMProviderConfig(name="openai")])
+
+    with runtime._configure_auth(cfg):
+        pass
+
+    assert configured == ["openai"]
