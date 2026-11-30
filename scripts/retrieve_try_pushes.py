@@ -19,8 +19,9 @@ logger = getLogger(__name__)
 TRY_PUSHES_DB = "data/try_pushes.json"
 db.register(
     TRY_PUSHES_DB,
-    utils.INDEX_URL
-    + "/project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst"
+    ),
     1,
 )
 

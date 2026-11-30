@@ -56,6 +56,7 @@ services:
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - PORT=8000
     ports:
       - target: 8000
@@ -71,6 +72,7 @@ services:
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
 
   bugbug-spawn-pipeline:
     build:
