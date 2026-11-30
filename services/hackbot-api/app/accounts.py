@@ -30,8 +30,8 @@ async def find_or_create_account(
         Account.external_id == external_id,
     )
     account = await db.scalar(same_person)
-    if account is not None:
-        if username is not None and username != account.username:
+    if account:
+        if username and account.username != username:
             account.username = username
         return account.id
 
@@ -47,7 +47,7 @@ async def find_or_create_account(
         .on_conflict_do_nothing(index_elements=["identity_provider", "external_id"])
         .returning(Account.id)
     )
-    if account_id is None:
+    if not account_id:
         account_id = (await db.scalar(same_person)).id
     return account_id
 
@@ -91,7 +91,7 @@ async def get_account_id(
     """
     if not identity_provider and not user_id:
         return None
-    if not (identity_provider and user_id):
+    if not identity_provider or not user_id:
         raise HTTPException(
             status_code=422,
             detail=(

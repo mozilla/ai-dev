@@ -50,7 +50,6 @@ def _normalize_identity(email: str | None) -> str | None:
 
 UserEmail = Annotated[str | None, BeforeValidator(_normalize_identity)]
 
-
 DedupeKey = (
     Annotated[
         str,
