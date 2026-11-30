@@ -7,7 +7,7 @@ function lineClass(line: string): string {
   // Docker and runner failures carry no "ERROR" marker.
   if (
     /^failed to |rpc error|Cannot connect to the Docker|\[runner\] .*(failed|status error)/.test(
-      line,
+      line
     )
   )
     return "err";
