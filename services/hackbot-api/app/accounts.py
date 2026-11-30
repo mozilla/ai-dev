@@ -4,7 +4,7 @@ from typing import Annotated
 from urllib.parse import unquote
 
 from fastapi import Depends, Header, HTTPException
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,6 +65,7 @@ async def get_account_id(
     ] = None,
     user_id: Annotated[
         str | None,
+        StringConstraints(strip_whitespace=True, min_length=1),
         Header(
             alias="Hackbot-Requester-Id",
             description="The stable ID, on the identity provider, of the person "
@@ -74,7 +75,7 @@ async def get_account_id(
     username: Annotated[
         str | None,
         # Sent percent-encoded, as headers are ASCII-only.
-        BeforeValidator(lambda value: unquote(value) or None),
+        BeforeValidator(lambda value: unquote(value).strip() or None),
         Header(
             alias="Hackbot-Requester-Username",
             description=(
