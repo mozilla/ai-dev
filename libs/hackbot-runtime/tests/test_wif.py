@@ -302,14 +302,12 @@ def test_wandb_refresh_forces_a_new_exchange(monkeypatch, tmp_path):
     credentials._cached_access_token = ("stale", None)
     credentials_file.write_text("{}")
 
-    config = wif.WandbWifSettings(audience=_WANDB_AUDIENCE)
     refresher = wif.TokenFileRefresher(
         token_file,
         interval=0,
         audience=_WANDB_AUDIENCE,
-        provider_id=config.provider_id,
-        name=config.name,
-        on_refresh=config.on_token_refresh,
+        provider_id=wif.WandbWifSettings.provider_id,
+        name=wif.WandbWifSettings.name,
     )
 
     def _fetch(*_a, **_k):

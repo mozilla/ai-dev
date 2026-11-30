@@ -45,7 +45,7 @@ import logging
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, ClassVar, Protocol
 
@@ -86,10 +86,6 @@ class WifSettings(Protocol):
         """True when the deploy provisioned federation for this provider."""
         ...
 
-    def on_token_refresh(self) -> None:
-        """Called after each background rewrite of the identity token file."""
-        ...
-
 
 class _WifSettingsBase(BaseModel):
     """Base model for settings shared by all WIF providers."""
@@ -97,9 +93,6 @@ class _WifSettingsBase(BaseModel):
     identity_token_file: Path | None = None
     identity_token_refresh_seconds: PositiveFloat = DEFAULT_REFRESH_INTERVAL
     api_key: str | None = None
-
-    def on_token_refresh(self) -> None:
-        pass
 
 
 # See https://platform.claude.com/docs/en/manage-claude/wif-providers/gcp
@@ -167,27 +160,6 @@ class WandbWifSettings(_WifSettingsBase):
     def enabled(self) -> bool:
         return bool(self.audience)
 
-    def on_token_refresh(self) -> None:
-        """Make weave exchange the freshly written identity token on its next request.
-
-        weave keeps the W&B access token it exchanged, in memory and in its
-        credentials file, until its stated expiry, but W&B stops accepting it sooner.
-        """
-        try:
-            from weave.wandb_interface.auth import (
-                IdentityTokenCredentials,
-                get_wandb_credentials,
-            )
-
-            credentials = get_wandb_credentials()
-            if not isinstance(credentials, IdentityTokenCredentials):
-                return
-            with credentials._lock:
-                credentials._cached_access_token = None
-                credentials.credentials_file.unlink(missing_ok=True)
-        except Exception:
-            log.exception("Failed to drop weave's cached W&B access token")
-
     @classmethod
     def from_env(cls) -> WandbWifSettings:
         return _WandbWifEnvSettings()
@@ -241,6 +213,28 @@ def _default_token_path(provider_id: str) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{provider_id}-wif-")) / "identity-token"
 
 
+def _drop_weave_cached_access_token() -> None:
+    """Make weave exchange the freshly written identity token on its next request.
+
+    weave keeps the W&B access token it exchanged, in memory and in its
+    credentials file, until its stated expiry, but W&B stops accepting it sooner.
+    """
+    try:
+        from weave.wandb_interface.auth import (
+            IdentityTokenCredentials,
+            get_wandb_credentials,
+        )
+
+        credentials = get_wandb_credentials()
+        if not isinstance(credentials, IdentityTokenCredentials):
+            return
+        with credentials._lock:
+            credentials._cached_access_token = None
+            credentials.credentials_file.unlink(missing_ok=True)
+    except Exception:
+        log.exception("Failed to drop weave's cached W&B access token")
+
+
 class TokenFileRefresher:
     """Keeps ``token_file`` populated with a fresh Google identity token.
 
@@ -256,13 +250,11 @@ class TokenFileRefresher:
         audience: str,
         provider_id: str,
         name: str,
-        on_refresh: Callable[[], None] | None = None,
     ):
         self._token_file = token_file
         self._interval = interval
         self._audience = audience
         self._name = name
-        self._on_refresh = on_refresh
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._loop, name=f"{provider_id}-wif-refresh", daemon=True
@@ -299,8 +291,8 @@ class TokenFileRefresher:
                     exc,
                 )
                 continue
-            if self._on_refresh:
-                self._on_refresh()
+            if self._name == WandbWifSettings.name:
+                _drop_weave_cached_access_token()
 
     def start(self) -> None:
         self._write_token()
@@ -342,12 +334,7 @@ def configure(config: WifSettings) -> Iterator[None]:
     token_file = config.identity_token_file or _default_token_path(config.provider_id)
     interval = config.identity_token_refresh_seconds
     refresher = TokenFileRefresher(
-        token_file,
-        interval,
-        config.audience,
-        config.provider_id,
-        config.name,
-        config.on_token_refresh,
+        token_file, interval, config.audience, config.provider_id, config.name
     )
     refresher.start()
     try:
