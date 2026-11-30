@@ -272,5 +272,5 @@ class AndroidChromeBrowsers:
 
 @contextmanager
 def AndroidEnvironment(logcat: Path | None = None):
-    with android_emulator.emulator(logcat):
-        yield AndroidFirefoxBrowsers(), AndroidChromeBrowsers()
+    with android_emulator.AndroidEmulator(logcat) as emulator:
+        yield emulator, AndroidFirefoxBrowsers(), AndroidChromeBrowsers()

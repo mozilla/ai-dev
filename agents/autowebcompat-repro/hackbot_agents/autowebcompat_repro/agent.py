@@ -613,6 +613,7 @@ async def run_autowebcompat_repro(
 
         android_requested = "android" in test_plan_result.affects_platforms
         android = android_requested and android_emulator.available()
+        emulator = None
         if android:
             logcat = Path(tempfile.mkdtemp(prefix="android-")) / "logcat.txt"
 
@@ -621,7 +622,7 @@ async def run_autowebcompat_repro(
                     publish_file("android-logcat.txt", logcat, "text/plain")
 
             resources.callback(publish_logcat)
-            firefox_browser, chrome_browser = resources.enter_context(
+            emulator, firefox_browser, chrome_browser = resources.enter_context(
                 AndroidEnvironment(logcat)
             )
         elif android_requested:
@@ -632,6 +633,8 @@ async def run_autowebcompat_repro(
             extra: str | None = None,
             config: TaskConfig = default_config,
         ) -> None:
+            if emulator is not None:
+                emulator.ensure_healthy()
             browser = getattr(firefox_browser, channel.value)
             logger.info(
                 "Trying reproduction in %s%s",
@@ -718,6 +721,8 @@ async def run_autowebcompat_repro(
         if repro_results.initial_repro is not None:
             channel = repro_results.initial_repro.channel
             browser = getattr(firefox_browser, channel.value)
+            if emulator is not None:
+                emulator.ensure_healthy()
 
             task = ChromeMaskReproduction(
                 default_config,

@@ -3,12 +3,12 @@ import os
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
+from typing import Self
 
 import mozdevice
+from mozdevice.adb import ADBDEVICES
 
 logger = logging.getLogger(__name__)
 AVD_NAME = "webcompat"
@@ -97,54 +97,105 @@ def wait_for_boot(
     raise AndroidError(f"emulator was not listed by adb within {timeout}s")
 
 
-@contextmanager
-def emulator(logcat: Path | None = None) -> Iterator[mozdevice.ADBDevice]:
-    """Run the emulator from the AVD created in the Docker image, and stop it on exit."""
-    # Start adb before the emulator. adb creates its key on first start, and
-    # the emulator only accepts adb connections from keys present at boot.
-    mozdevice.ADBHost().start_server()
-    cmd = [
-        "emulator",
-        "-avd",
-        AVD_NAME,
-        "-no-boot-anim",
-        "-no-snapshot",
-        "-accel",
-        "on",
-        "-gpu",
-        "swiftshader",
-        "-camera-back",
-        "emulated",
-        "-camera-front",
-        "emulated",
-    ]
-    logger.info("starting emulator %s", AVD_NAME)
-    with EMULATOR_LOG.open("w") as log:
-        process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-    emulator_device = None
-    try:
+class AndroidEmulator:
+    """The emulator process, which the agent restarts when Android breaks.
+
+    Use it as a context manager: the emulator boots on entry and stops on exit.
+    """
+
+    def __init__(self, logcat: Path | None = None) -> None:
+        self.logcat = logcat
+        self.process: subprocess.Popen | None = None
+        self.device: mozdevice.ADBDevice | None = None
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.stop()
+
+    def start(self) -> None:
+        """Boot the AVD created in the Docker image."""
+        # Start adb before the emulator. adb creates its key on first start, and
+        # the emulator only accepts adb connections from keys present at boot.
+        mozdevice.ADBHost().start_server()
+        cmd = [
+            "emulator",
+            "-avd",
+            AVD_NAME,
+            "-no-boot-anim",
+            "-no-snapshot",
+            "-accel",
+            "on",
+            "-gpu",
+            "swiftshader",
+            "-camera-back",
+            "emulated",
+            "-camera-front",
+            "emulated",
+        ]
+        logger.info("starting emulator %s", AVD_NAME)
+        with EMULATOR_LOG.open("a") as log:
+            self.process = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
-            emulator_device = wait_for_boot(process)
+            self.device = wait_for_boot(self.process)
         except Exception:
             logger.error(
                 "Emulator log tail:\n%s",
                 EMULATOR_LOG.read_text(errors="replace")[-4000:],
             )
+            self.stop()
             raise
-        yield emulator_device
-    finally:
+
+    def stop(self) -> None:
+        """Save logcat, then shut the emulator down."""
+        if self.process is None:
+            return
         if (
-            logcat is not None
-            and emulator_device is not None
-            and process.poll() is None
+            self.logcat is not None
+            and self.device is not None
+            and self.process.poll() is None
         ):
             try:
-                logcat.write_text("\n".join(emulator_device.get_logcat()))
+                # Append, so a restart keeps the log of the session that broke.
+                with self.logcat.open("a") as f:
+                    f.write("\n".join(self.device.get_logcat()) + "\n")
             except (mozdevice.ADBError, mozdevice.ADBTimeoutError, OSError) as e:
                 logger.warning("Could not save logcat: %s", e)
-        process.terminate()
+        self.process.terminate()
         try:
-            process.wait(timeout=30)
+            self.process.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            self.process.kill()
+            self.process.wait()
+        self.process = None
+        self.device = None
+        # Forget the cached handle so device() connects to the next emulator.
+        ADBDEVICES.pop(DEVICE_SERIAL, None)
+
+    def healthy(self) -> bool:
+        """Whether the emulator is running and Android can start apps."""
+        if self.process is None or self.process.poll() is not None:
+            return False
+        assert self.device is not None
+        try:
+            # These services go missing when system_server crashes and doesn't
+            # recover, and then no browser can be installed or launched.
+            output = self.device.shell_output(
+                "service check activity; service check package", timeout=30
+            )
+        except (mozdevice.ADBError, mozdevice.ADBTimeoutError) as e:
+            logger.warning("Emulator health check failed: %s", e)
+            return False
+        if "not found" in output:
+            logger.warning("Emulator is missing system services: %s", output)
+            return False
+        return True
+
+    def ensure_healthy(self) -> None:
+        """Restart the emulator if it crashed or Android stopped working."""
+        if not self.healthy():
+            logger.warning("Restarting the Android emulator")
+            self.stop()
+            self.start()
