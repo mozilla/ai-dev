@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import socket
@@ -9,9 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.request import urlopen
 
+import mozdevice
 import mozdownload
 
 from . import android_emulator
+from .android_emulator import device
 
 logger = logging.getLogger(__name__)
 FIREFOX_MARIONETTE_PORT = 2829
@@ -26,14 +29,13 @@ def prepare_chrome() -> None:
     """Configure the mobile Chrome preinstalled in the system image."""
     # Select Chrome as the debug app so it reads our startup flags,
     # which skip welcome screens and configure its remote debugging socket
-    android_emulator.adb("shell", "am", "set-debug-app", "--persistent", CHROME_PACKAGE)
-    android_emulator.adb(
-        "shell",
+    destination = "/data/local/tmp/chrome-command-line"
+    device().shell_output(
         "echo 'chrome --disable-fre --no-first-run --no-default-browser-check "
-        f"--remote-debugging-socket-name={CHROME_SOCKET}' "
-        "> /data/local/tmp/chrome-command-line",
+        f"--remote-debugging-socket-name={CHROME_SOCKET}' > {destination}"
     )
-    android_emulator.adb("shell", "chmod", "644", "/data/local/tmp/chrome-command-line")
+    device().chmod(destination, mask="644")
+    device().shell_output(f"am set-debug-app --persistent {CHROME_PACKAGE}")
 
 
 def wait_for_firefox(timeout: int = 120) -> None:
@@ -77,7 +79,7 @@ def chrome_ready(port: int = CHROME_DEVTOOLS_PORT) -> bool:
 
 def forward_chrome_devtools(port: int = CHROME_DEVTOOLS_PORT) -> None:
     """Expose Chrome's on-device DevTools socket on a host port."""
-    android_emulator.adb("forward", f"tcp:{port}", f"localabstract:{CHROME_SOCKET}")
+    device().forward(f"tcp:{port}", f"localabstract:{CHROME_SOCKET}")
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if chrome_ready(port):
@@ -90,7 +92,7 @@ def forward_chrome_devtools(port: int = CHROME_DEVTOOLS_PORT) -> None:
 
 def install_fenix(channel: str) -> None:
     package = FENIX_PACKAGES[channel]
-    if android_emulator.adb("shell", "pm", "path", package, check=False).strip():
+    if device().is_app_installed(package):
         return
     with tempfile.TemporaryDirectory(prefix="fenix-") as tmp:
         options = (
@@ -105,7 +107,9 @@ def install_fenix(channel: str) -> None:
             destination=tmp,
             **options,
         )
-        android_emulator.install_apk(Path(scraper.download()))
+        apk = scraper.download()
+        logger.info("installing %s", apk)
+        device().install_app(apk, replace=True, timeout=600)
 
 
 class AndroidBrowser(ABC):
@@ -135,9 +139,7 @@ class AndroidBrowser(ABC):
         return AndroidChrome() if name == "chrome" else AndroidFirefox(*channel)
 
     def is_alive(self) -> bool:
-        return bool(
-            android_emulator.adb("shell", "pidof", self.package, check=False).strip()
-        )
+        return bool(device().pidof(self.package))
 
     def activate(self) -> None:
         """Bring a browser forward, restoring automation if it stopped working."""
@@ -149,9 +151,11 @@ class AndroidBrowser(ABC):
         android_emulator.start_app(self.package)
 
     def stop(self) -> None:
-        android_emulator.adb("shell", "am", "force-stop", self.package)
+        device().stop_application(self.package)
         for port in self.ports:
-            android_emulator.adb("forward", "--remove", f"tcp:{port}", check=False)
+            # adb errors when the forward doesn't exist yet.
+            with contextlib.suppress(mozdevice.ADBError):
+                device().remove_forwards(f"tcp:{port}")
 
 
 @dataclass(frozen=True)
@@ -198,7 +202,7 @@ class AndroidFirefox(AndroidBrowser):
                 )
             time.sleep(0.2)
         if fresh:
-            output = android_emulator.adb("shell", "pm", "clear", self.package)
+            output = device().shell_output(f"pm clear {self.package}")
             if "Success" not in output:
                 raise android_emulator.AndroidError(
                     f"pm clear {self.package} failed: {output.strip()}"
@@ -217,26 +221,19 @@ class AndroidFirefox(AndroidBrowser):
         }
 
         destination = f"/data/local/tmp/{self.package}-geckoview-config.yaml"
-        android_emulator.adb("shell", f"echo '{json.dumps(config)}' > {destination}")
-        android_emulator.adb("shell", "chmod", "644", destination)
-        android_emulator.adb(
-            "shell", "am", "set-debug-app", "--persistent", self.package
-        )
+        device().shell_output(f"echo '{json.dumps(config)}' > {destination}")
+        device().chmod(destination, mask="644")
+        device().shell_output(f"am set-debug-app --persistent {self.package}")
         for port in self.ports:
-            android_emulator.adb("forward", f"tcp:{port}", f"tcp:{port}")
-        android_emulator.am_start(
-            "-n",
-            f"{self.package}/org.mozilla.fenix.IntentReceiverActivity",
-            "-a",
+            device().forward(f"tcp:{port}", f"tcp:{port}")
+        device().launch_application(
+            self.package,
+            "org.mozilla.fenix.IntentReceiverActivity",
             "android.intent.action.VIEW",
-            "-d",
-            "about:blank",
-            "--ez",
-            "automationtest",
-            "true",
-            "--ez",
-            "performancetest",
-            "true",
+            url="about:blank",
+            extras={"automationtest": True, "performancetest": True},
+            fail_if_running=False,
+            grant_runtime_permissions=False,
         )
         wait_for_firefox()
 
