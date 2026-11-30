@@ -1,5 +1,6 @@
 """Tests for summary persistence when no uploader is configured."""
 
+import contextlib
 import json
 
 import pytest
@@ -355,3 +356,25 @@ def test_publish_file_copies_locally_without_uploader(tmp_path):
     assert key == "logs/agent.log"
     written = tmp_path / "artifacts" / "local-test" / "logs" / "agent.log"
     assert written.read_text() == "hello log"
+
+
+def _record_configured(monkeypatch):
+    configured = []
+
+    @contextlib.contextmanager
+    def configure(settings):
+        configured.append(settings.provider_id)
+        yield
+
+    monkeypatch.setattr(runtime.wif, "configure", configure)
+    return configured
+
+
+def test_auth_configures_only_declared_llm_providers(monkeypatch):
+    configured = _record_configured(monkeypatch)
+    cfg = config.HackbotConfig(llm_providers=["openai"])
+
+    with runtime._configure_auth(cfg):
+        pass
+
+    assert configured == ["openai"]
