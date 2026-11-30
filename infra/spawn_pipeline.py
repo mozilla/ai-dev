@@ -31,7 +31,12 @@ logger = getLogger(__name__)
 
 requests.packages.urllib3.disable_warnings()
 
-TASKCLUSTER_DEFAULT_URL = "https://community-tc.services.mozilla.com"
+# The Taskcluster deployment we run on. Workers set TASKCLUSTER_ROOT_URL for
+# tasks; elsewhere (e.g. locally) it defaults to community-tc.
+TASKCLUSTER_DEFAULT_URL = (
+    os.environ.get("TASKCLUSTER_ROOT_URL")
+    or "https://community-tc.services.mozilla.com"
+)
 
 
 def get_taskcluster_options():
@@ -77,6 +82,7 @@ def main():
         raw_tasks = yaml.safe_load(pipeline_file.read())
 
     version = os.getenv("TAG", "latest")
+    index_root_url = os.environ.get("BUGBUG_INDEX_ROOT_URL")
     context = {"version": version}
     rendered = jsone.render(raw_tasks, context)
 
@@ -111,6 +117,10 @@ def main():
                 "TAG": version,
             }
 
+        # Pass any index override (see bugbug/utils.py) on to the pipeline's tasks.
+        if index_root_url:
+            task_payload["env"]["BUGBUG_INDEX_ROOT_URL"] = index_root_url
+
         # Process the dependencies
         new_dependencies = []
         for dependency in task.get("dependencies", []):
@@ -129,9 +139,7 @@ def main():
         for task_id, task_payload in tasks:
             queue.createTask(task_id, task_payload)
 
-        logger.info(
-            "https://community-tc.services.mozilla.com/tasks/groups/%s", task_group_id
-        )
+        logger.info("%s/tasks/groups/%s", TASKCLUSTER_DEFAULT_URL, task_group_id)
     except taskcluster.exceptions.TaskclusterAuthFailure:
         logger.exception("Failed to authenticate with Taskcluster")
         raise
