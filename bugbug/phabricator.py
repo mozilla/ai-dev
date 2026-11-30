@@ -26,7 +26,8 @@ TransactionDict = NewType("TransactionDict", dict)
 REVISIONS_DB = "data/revisions.json"
 db.register(
     REVISIONS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_revisions.latest/artifacts/public/revisions.json.zst",
+    utils.INDEX_URL
+    + "/project.bugbug.data_revisions.latest/artifacts/public/revisions.json.zst",
     4,
 )
 
@@ -34,7 +35,8 @@ FIXED_COMMENTS_DB = "data/fixed_comments.json"
 FIXED_COMMENTS_ALREADY_ANALYZED_DB = "fixed_comments_already_analyzed.pickle.zst"
 db.register(
     FIXED_COMMENTS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.fixed_comments.latest/artifacts/public/fixed_comments.json.zst",
+    utils.INDEX_URL
+    + "/project.bugbug.fixed_comments.latest/artifacts/public/fixed_comments.json.zst",
     1,
     [FIXED_COMMENTS_ALREADY_ANALYZED_DB],
 )

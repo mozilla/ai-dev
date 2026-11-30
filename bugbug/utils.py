@@ -37,7 +37,19 @@ from bugbug import get_bugbug_version
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-TASKCLUSTER_DEFAULT_URL = "https://community-tc.services.mozilla.com"
+COMMUNITY_TC_ROOT_URL = "https://community-tc.services.mozilla.com"
+
+# The Taskcluster deployment we run on. Workers set TASKCLUSTER_ROOT_URL for
+# tasks; elsewhere (e.g. locally) it defaults to community-tc.
+TASKCLUSTER_DEFAULT_URL = (
+    os.environ.get("TASKCLUSTER_ROOT_URL") or COMMUNITY_TC_ROOT_URL
+)
+
+# Where bugbug's indexed artifacts (DBs, models, reports) are downloaded from.
+# BUGBUG_INDEX_ROOT_URL reads them from another deployment instead.
+INDEX_URL = (
+    os.environ.get("BUGBUG_INDEX_ROOT_URL") or TASKCLUSTER_DEFAULT_URL
+) + "/api/index/v1/task"
 
 
 def split_tuple_generator(generator):
@@ -276,7 +288,7 @@ def download_model(model_name: str) -> str:
                 version = f"v{get_bugbug_version()}"
             except PackageNotFoundError:
                 version = "latest"
-        url = f"https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.train_{model_name}.{version}/artifacts/public/{archive}"
+        url = f"{INDEX_URL}/project.bugbug.train_{model_name}.{version}/artifacts/public/{archive}"
 
     logger.info("Downloading %s...", url)
     # Save it under our own name; the URL can end in anything.

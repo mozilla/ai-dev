@@ -30,6 +30,7 @@ from bugbug.model import Model, get_transformer_pipeline
 from bugbug.models.regressor import RegressorModel
 from bugbug.models.testfailure import TestFailureModel
 from bugbug.utils import (
+    INDEX_URL,
     download_check_etag,
     download_model,
     get_secret,
@@ -40,8 +41,13 @@ from bugbug.utils import (
 basicConfig(level=INFO)
 logger = getLogger(__name__)
 
-URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.train_{model_name}.latest/artifacts/public/{file_name}"
-PAST_BUGS_BY_FUNCTION_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_function.json.zst"
+URL = (
+    INDEX_URL + "/project.bugbug.train_{model_name}.latest/artifacts/public/{file_name}"
+)
+PAST_BUGS_BY_FUNCTION_URL = (
+    INDEX_URL
+    + "/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_function.json.zst"
+)
 PHAB_PROD = "prod"
 PHAB_DEV = "dev"
 

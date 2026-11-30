@@ -26,7 +26,8 @@ logger = getLogger(__name__)
 CI_FAILURES_DB = "data/ci_failures.json"
 db.register(
     CI_FAILURES_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst",
+    utils.INDEX_URL
+    + "/project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst",
     1,
 )
 

@@ -12,11 +12,11 @@ from os.path import abspath, join
 import requests
 import taskcluster
 
-from bugbug.utils import get_taskcluster_options
+from bugbug.utils import INDEX_URL, get_taskcluster_options
 
 ROOT_URI = "train_{}.per_date"
 DATE_URI = "train_{}.per_date.{}"
-BASE_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/{}/artifacts/public/metrics.json"
+BASE_URL = INDEX_URL + "/{}/artifacts/public/metrics.json"
 NAMESPACE_URI = "project.bugbug.{}"
 
 LOGGER = logging.getLogger(__name__)

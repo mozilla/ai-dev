@@ -9,14 +9,17 @@ from typing import Callable, Iterator, NewType
 from ratelimit import limits, sleep_and_retry
 
 from bugbug import db
-from bugbug.utils import get_secret, get_session, get_user_agent
+from bugbug.utils import INDEX_URL, get_secret, get_session, get_user_agent
 
 logger = logging.getLogger(__name__)
 
 IssueDict = NewType("IssueDict", dict)
 
 DB_VERSION = 1
-DB_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_github_{}_{}_issues.latest/artifacts/public/github_{}_{}_issues.json.zst"
+DB_URL = (
+    INDEX_URL
+    + "/project.bugbug.data_github_{}_{}_issues.latest/artifacts/public/github_{}_{}_issues.json.zst"
+)
 
 PER_PAGE = 100
 # Rate limit period in seconds

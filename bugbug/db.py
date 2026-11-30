@@ -53,7 +53,7 @@ def exists(path):
 
 def is_different_schema(path):
     url = urljoin(DATABASES[path]["url"], f"{os.path.basename(path)}.version")
-    r = utils.get_session("community-tc").get(
+    r = utils.get_session("taskcluster").get(
         url,
         headers={
             "User-Agent": utils.get_user_agent(),

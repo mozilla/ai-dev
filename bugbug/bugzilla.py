@@ -30,7 +30,7 @@ BugDict = NewType("BugDict", dict)
 BUGS_DB = "data/bugs.json"
 db.register(
     BUGS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_bugs.latest/artifacts/public/bugs.json.zst",
+    utils.INDEX_URL + "/project.bugbug.data_bugs.latest/artifacts/public/bugs.json.zst",
     10,
 )
 

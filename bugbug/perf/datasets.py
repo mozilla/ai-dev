@@ -20,8 +20,7 @@ logger = logging.getLogger(__name__)
 
 def _index_url(index: str, name: str) -> str:
     return (
-        "https://community-tc.services.mozilla.com/api/index/v1/task/"
-        f"project.bugbug.{index}.latest/artifacts/public/{name}.zst"
+        f"{utils.INDEX_URL}/project.bugbug.{index}.latest/artifacts/public/{name}.zst"
     )
 
 
@@ -130,7 +129,7 @@ def load_previous_snapshot(path: str) -> bool:
 
     version_url = urljoin(db.DATABASES[path]["url"], f"{name}.version")
     try:
-        response = utils.get_session("community-tc").get(
+        response = utils.get_session("taskcluster").get(
             version_url, headers={"User-Agent": utils.get_user_agent()}, timeout=60
         )
     except requests.exceptions.RequestException as e:
