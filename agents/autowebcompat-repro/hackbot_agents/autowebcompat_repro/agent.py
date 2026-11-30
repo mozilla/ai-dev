@@ -18,13 +18,17 @@ from typing import Any
 
 from autowebcompat_tools import android_emulator
 from autowebcompat_tools.android_browser import AndroidBrowser, AndroidEnvironment
+from autowebcompat_tools.android_emulator import AndroidEmulator
 from autowebcompat_tools.browser import ChromeBrowsers, FirefoxBrowsers
 from autowebcompat_tools.environment import Environment
 from autowebcompat_tools.inputs import AutoWebcompatInput, BugDataInput, BugIdInput
 from autowebcompat_tools.mcp_servers import (
+    EMULATOR_SERVER_NAME,
+    RESTART_EMULATOR_TOOL,
     build_android_chrome_devtools_server,
     build_android_firefox_devtools_server,
     build_chrome_devtools_server,
+    build_emulator_server,
     build_firefox_devtools_server,
 )
 from autowebcompat_tools.result import ResultT
@@ -109,6 +113,13 @@ class Task(BaseTask[ResultT]):
     ):
         super().__init__(task_config, run_tracker)
         self.android = isinstance(firefox, AndroidBrowser)
+
+    def add_emulator_tool(self, emulator: AndroidEmulator) -> None:
+        self.add_mcp_server(
+            EMULATOR_SERVER_NAME,
+            build_emulator_server(emulator),
+            [RESTART_EMULATOR_TOOL],
+        )
 
     def system_prompt(self) -> str:
         prompt = (HERE / "prompts" / "system.md").read_text()
@@ -674,6 +685,8 @@ async def run_autowebcompat_repro(
                     browser,
                     initial_repro.steps,
                 )
+            if emulator is not None:
+                task.add_emulator_tool(emulator)
             repro_results.set_result(channel, extra, await task.run())
 
         screenshots_dir = Path(tempfile.mkdtemp(prefix="autowebcompat-screenshots-"))
@@ -730,6 +743,8 @@ async def run_autowebcompat_repro(
                 browser,
                 repro_results.initial_repro.steps,
             )
+            if emulator is not None:
+                task.add_emulator_tool(emulator)
             repro_results.set_result(channel, "chrome-mask", await task.run())
 
         return repro_results.into_result()

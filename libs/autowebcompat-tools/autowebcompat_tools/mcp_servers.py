@@ -4,11 +4,13 @@ The MCP servers are npm packages pinned in ``package.json`` and installed into
 each agent image with ``npm ci`` (see the agents' Dockerfiles).
 """
 
+import asyncio
 import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from claude_agent_sdk import McpServerConfig, create_sdk_mcp_server, tool
 from claude_agent_sdk.types import McpStdioServerConfig
 
 from autowebcompat_tools.android_browser import (
@@ -16,6 +18,7 @@ from autowebcompat_tools.android_browser import (
     FIREFOX_MARIONETTE_PORT,
     AndroidBrowser,
 )
+from autowebcompat_tools.android_emulator import AndroidEmulator
 
 NODE_MODULES = Path("/app/node_modules")
 
@@ -164,3 +167,58 @@ def build_android_chrome_devtools_server(
             "--performanceCrux=false",
         ],
     )
+
+
+EMULATOR_SERVER_NAME = "android-emulator"
+RESTART_EMULATOR_TOOL = f"mcp__{EMULATOR_SERVER_NAME}__restart_emulator"
+
+
+def build_emulator_server(
+    emulator: AndroidEmulator, max_restarts: int = 2
+) -> McpServerConfig:
+    """In-process MCP server that lets the agent restart Android mid-task.
+
+    It runs in the agent process, which owns the emulator. The browser proxies
+    relaunch their browser on the next tool call because it is no longer
+    running, so the agent keeps its conversation and only reopens pages.
+    """
+    restarts = 0
+
+    @tool(
+        "restart_emulator",
+        "Restart the Android emulator when Android stops responding, for "
+        'example when browser tools fail with "Can\'t find service: activity" '
+        'or "Can\'t find service: package". Takes about a minute. Both '
+        "browsers start again on their next tool call with their profiles "
+        "kept, but open pages are lost.",
+        {},
+    )
+    async def restart_emulator(args: dict) -> dict:
+        nonlocal restarts
+        if restarts >= max_restarts:
+            return _tool_error(
+                f"The emulator was already restarted {restarts} times in this "
+                "task. Stop and submit your result."
+            )
+        restarts += 1
+        try:
+            await asyncio.to_thread(emulator.restart)
+        except Exception as e:
+            return _tool_error(f"Restarting the emulator failed: {e}")
+        if not await asyncio.to_thread(emulator.healthy):
+            return _tool_error("The emulator restarted but Android is not healthy.")
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": "The emulator restarted and Android is healthy. "
+                    "Reopen the page in each browser before continuing.",
+                }
+            ]
+        }
+
+    return create_sdk_mcp_server(name=EMULATOR_SERVER_NAME, tools=[restart_emulator])
+
+
+def _tool_error(text: str) -> dict:
+    return {"content": [{"type": "text", "text": text}], "is_error": True}

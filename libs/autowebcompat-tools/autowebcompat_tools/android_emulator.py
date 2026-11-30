@@ -193,9 +193,12 @@ class AndroidEmulator:
             return False
         return True
 
+    def restart(self) -> None:
+        logger.warning("Restarting the Android emulator")
+        self.stop()
+        self.start()
+
     def ensure_healthy(self) -> None:
         """Restart the emulator if it crashed or Android stopped working."""
         if not self.healthy():
-            logger.warning("Restarting the Android emulator")
-            self.stop()
-            self.start()
+            self.restart()
