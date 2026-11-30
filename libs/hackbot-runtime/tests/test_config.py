@@ -60,6 +60,15 @@ def test_firefox_defaults(tmp_path):
     assert cfg.firefox.objdir == "objdir-ff-asan"
 
 
+def test_llm_providers_are_read(tmp_path):
+    path = tmp_path / "hackbot.toml"
+    path.write_text('llm_providers = ["anthropic", "openai"]\n' + FULL_TOML)
+
+    cfg = load_config(path)
+
+    assert cfg.llm_providers == ["anthropic", "openai"]
+
+
 # The [deploy] table belongs to tools/hackbot-deploy, not the runtime. It sits in
 # the same file, so the runtime has to keep ignoring it: making HackbotConfig
 # strict about unknown tables would stop every deployed agent from starting.

@@ -1,9 +1,9 @@
 """Declarative agent configuration loaded from ``hackbot.toml``.
 
 Captures the capability declarations that are intrinsic to an agent (which
-source repo it operates on, whether it needs a Firefox build) so the runtime
-can prepare them on the agent's behalf. Per-run inputs and secrets are NOT here
-— they arrive via environment variables.
+source repo it operates on, whether it needs a Firefox build, which model
+providers it calls) so the runtime can prepare them on the agent's behalf.
+Per-run inputs and secrets are NOT here — they arrive via environment variables.
 """
 
 import tomllib
@@ -36,14 +36,16 @@ class FirefoxConfig(BaseModel):
 
 
 class HackbotConfig(BaseModel):
-    """Parsed ``hackbot.toml``. Every table is optional.
+    """Parsed ``hackbot.toml``. Everything is optional.
 
     An agent that does not operate on a repo omits ``[source]``; one that does
-    not need Firefox omits ``[firefox]``. A missing file yields an empty config.
+    not need Firefox omits ``[firefox]``; one that calls only Anthropic omits
+    ``llm_providers``. A missing file yields an empty config.
     """
 
     source: SourceConfig | None = None
     firefox: FirefoxConfig | None = None
+    llm_providers: list[str] = ["anthropic"]
     # Set by the runtime from the entry point, not read from the toml.
     agent_name: str | None = None
 
