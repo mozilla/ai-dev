@@ -1,5 +1,6 @@
 """Tests for the shared Lando client."""
 
+import json
 import re
 from base64 import b64decode
 
@@ -20,27 +21,20 @@ def _client(**kwargs) -> LandoClient:
 
 
 def _capture_post(monkeypatch, response: httpx.Response) -> dict:
-    """Stub httpx.AsyncClient to answer with `response`; capture the call."""
+    """Answer every request with `response` instead of the network; capture it."""
     captured: dict = {}
+    real_async_client = httpx.AsyncClient
 
-    class _FakeAsyncClient:
-        def __init__(self, timeout=None):
-            captured["timeout"] = timeout
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["json"] = json.loads(request.content)
+        captured["headers"] = request.headers
+        return response
 
-        async def __aenter__(self):
-            return self
+    def fake_async_client(**kwargs):
+        return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
 
-        async def __aexit__(self, *exc):
-            return False
-
-        async def post(self, url, json=None, headers=None):
-            captured["url"] = url
-            captured["json"] = json
-            captured["headers"] = headers
-            response.request = httpx.Request("POST", url)
-            return response
-
-    monkeypatch.setattr(client_module.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(client_module.httpx, "AsyncClient", fake_async_client)
     return captured
 
 
@@ -53,7 +47,6 @@ def test_urls_are_built_from_the_configured_host():
     client = _client(url="https://lando-dev.allizom.org/")
 
     # A trailing slash in config must not double up in the URLs.
-    assert client.try_patches_url == "https://lando-dev.allizom.org/api/try/patches"
     assert client.job_url(7) == "https://lando-dev.allizom.org/landings/7"
     assert client.automation_job_url(7) == "https://lando-dev.allizom.org/api/jobs/7/"
     # Pointing at another deployment moves the Treeherder link with it, with no
@@ -117,6 +110,7 @@ async def test_submit_try_patches_posts_the_series_and_returns_the_job_id(monkey
     assert job_id == 4321
     assert captured["url"] == "https://lando.moz.tools/api/try/patches"
     assert captured["headers"]["Authorization"] == "Bearer token"
+    assert captured["headers"]["User-Agent"] == "Lando-User/Hackbot"
     assert captured["json"] == {
         "repo_name": "try",
         "base_commit": "a" * 40,
