@@ -48,7 +48,7 @@ async def test_apply_reverts_the_recorded_commit(monkeypatch):
     assert calls == [("firefox-autoland", "c" * 40)]
     assert result.result == {
         "job_id": 77,
-        "url": "https://lando.moz.tools/api/job/77",
+        "url": "https://lando.moz.tools/api/jobs/77/",
     }
 
 
