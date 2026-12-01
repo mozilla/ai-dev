@@ -9,7 +9,7 @@ import mozdevice
 from mozdevice.adb import ADBDEVICES
 
 logger = logging.getLogger(__name__)
-AVD_NAME = "webcompat"
+AVD_NAME = "autowebcompat"
 EMULATOR_LOG = Path("/tmp/android-emulator.log")
 DEVICE_SERIAL = "emulator-5554"
 BOOT_TIMEOUT = 300
