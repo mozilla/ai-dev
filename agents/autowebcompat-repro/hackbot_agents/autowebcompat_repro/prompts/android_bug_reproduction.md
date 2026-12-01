@@ -1,6 +1,5 @@
 Chrome for Android runs on the same emulator. In Chrome, use new_page before
-navigate_page to create and select a tab. Keep screenshots of the Firefox issue
-before switching to Chrome.
+navigate_page to create and select a tab.
 On Android, BROWSER_BIN is the browser's remote debugging endpoint; use the
 provided reference, including its connection/disconnection code.
 Before running the Firefox script, call restart_firefox once to release Firefox
