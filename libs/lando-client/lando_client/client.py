@@ -43,8 +43,8 @@ class LandoClient:
         return f"{self.base_url}/landings/{job_id}"
 
     def automation_job_url(self, job_id: int) -> str:
-        """The status of a headless API job."""
-        return f"{self.base_url}/api/jobs/{job_id}"
+        """Lando's page for a headless API job."""
+        return f"{self.base_url}/api/jobs/{job_id}/"
 
     def treeherder_url(self, job_id: int, repo_name: str = "try") -> str:
         """Treeherder's view of a Lando try job.

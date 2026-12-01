@@ -55,7 +55,7 @@ def test_urls_are_built_from_the_configured_host():
     # A trailing slash in config must not double up in the URLs.
     assert client.try_patches_url == "https://lando-dev.allizom.org/api/try/patches"
     assert client.job_url(7) == "https://lando-dev.allizom.org/landings/7"
-    assert client.automation_job_url(7) == "https://lando-dev.allizom.org/api/job/7"
+    assert client.automation_job_url(7) == "https://lando-dev.allizom.org/api/jobs/7/"
     # Pointing at another deployment moves the Treeherder link with it, with no
     # second setting to keep in step.
     assert client.treeherder_url(7) == (
