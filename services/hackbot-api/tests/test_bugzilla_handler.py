@@ -7,6 +7,7 @@ error handling — without touching a network.
 
 import base64
 
+import pytest
 from app.action_handlers import ApplyContext, bugzilla_handler
 
 
@@ -313,3 +314,121 @@ def test_merge_resolved_coalesces_flag_change_and_drops_caller_markers():
         "changes": {"flags": [{"id": 42, "status": "X"}]},
         "comment": {"body": "done", "is_private": False, "is_markdown": True},
     }
+
+
+def _secure_bugzilla(monkeypatch, *, cc_accessible=True, anonymous=False, groups=None):
+    calls = []
+
+    def request(method, path, body):
+        calls.append((method, path, body))
+        if path == "whoami":
+            return {"name": "bot@example.com"}
+        if path == "bug/7?include_fields=is_cc_accessible":
+            return {"bugs": [{"id": 7, "is_cc_accessible": cc_accessible}]}
+        if path == "bug/7?include_fields=groups":
+            return {"bugs": [{"id": 7, "groups": groups or ["core-security"]}]}
+        return {"bugs": [{"id": 7}]}
+
+    monkeypatch.setattr(bugzilla_handler, "_request", request)
+    monkeypatch.setattr(bugzilla_handler, "_readable_anonymously", lambda _b: anonymous)
+    return calls
+
+
+_SECURE_PARAMS = {
+    "bug_id": 7,
+    "changes": {"groups": {"add": ["core-security"]}, "severity": "S2"},
+    "comment": {"body": "analysis", "is_private": False, "is_markdown": True},
+}
+
+
+async def test_a_security_group_goes_on_with_the_cc_before_the_comment(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch)
+    result = await bugzilla_handler.UpdateBugHandler().apply(
+        _SECURE_PARAMS, _ctx(agent="gecko-triage")
+    )
+    assert result.status == "applied"
+    assert [(m, p) for m, p, _ in calls] == [
+        ("GET", "bug/7?include_fields=is_cc_accessible"),
+        ("GET", "whoami"),
+        ("PUT", "bug/7"),
+        ("GET", "bug/7?include_fields=groups"),
+        ("PUT", "bug/7"),
+    ]
+    assert calls[2][2] == {
+        "groups": {"add": ["core-security"]},
+        "cc": {"add": ["bot@example.com"]},
+    }
+    assert calls[4][2] == {
+        "severity": "S2",
+        "comment": _SECURE_PARAMS["comment"],
+        "comment_tags": ["gecko-triage", "gecko-triage-security"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("bugzilla", "why"),
+    [
+        ({"cc_accessible": False}, "CC"),
+        ({"anonymous": True}, "still public"),
+        ({"groups": ["other"]}, "core-security"),
+    ],
+)
+async def test_a_failed_security_check_posts_no_comment(monkeypatch, bugzilla, why):
+    calls = _secure_bugzilla(monkeypatch, **bugzilla)
+    result = await bugzilla_handler.UpdateBugHandler().apply(
+        _SECURE_PARAMS, _ctx(agent="gecko-triage")
+    )
+    assert result.status == "failed"
+    assert why in result.error
+    assert not any(b and "comment" in b for _m, _p, b in calls)
+
+
+async def test_a_group_only_update_sends_one_put(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch)
+    params = {"bug_id": 7, "changes": {"groups": {"add": ["core-security"]}}}
+    result = await bugzilla_handler.UpdateBugHandler().apply(params, _ctx())
+    assert result.status == "applied"
+    assert [m for m, _p, _b in calls].count("PUT") == 1
+
+
+async def test_a_security_group_with_a_move_posts_nothing(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch)
+    params = dict(_SECURE_PARAMS, changes={"groups": {"add": ["x"]}, "product": "Y"})
+    result = await bugzilla_handler.UpdateBugHandler().apply(params, _ctx())
+    assert result.status == "failed"
+    assert calls == []
+
+
+def _anonymous_reply(monkeypatch, status, bugs):
+    class Response:
+        status_code = status
+
+        def raise_for_status(self):
+            if status >= 400:
+                raise RuntimeError(status)
+
+        def json(self):
+            return {"bugs": bugs}
+
+    def get(url, headers, timeout):
+        assert "X-Bugzilla-API-Key" not in headers
+        return Response()
+
+    monkeypatch.setattr(bugzilla_handler.requests, "get", get)
+
+
+@pytest.mark.parametrize(
+    ("status", "bugs", "readable"), [(200, [{"id": 7}], True), (401, None, False)]
+)
+def test_the_anonymous_read_counts_only_a_refusal_as_private(
+    monkeypatch, status, bugs, readable
+):
+    _anonymous_reply(monkeypatch, status, bugs)
+    assert bugzilla_handler._readable_anonymously(7) is readable
+
+
+def test_any_other_anonymous_answer_fails_the_check(monkeypatch):
+    for status, bugs in ((503, None), (200, [])):
+        _anonymous_reply(monkeypatch, status, bugs)
+        with pytest.raises(RuntimeError):
+            bugzilla_handler._readable_anonymously(7)

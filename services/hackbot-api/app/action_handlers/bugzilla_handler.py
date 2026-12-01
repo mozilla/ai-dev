@@ -7,6 +7,7 @@ read pipelines): a single-bug write from an event-driven handler doesn't fit
 that shape, and a plain ``requests`` call is simpler to reason about and test.
 """
 
+import asyncio
 import base64
 import logging
 import os
@@ -57,6 +58,42 @@ def _request(method: str, path: str, json_body: dict[str, Any]) -> dict[str, Any
     return response.json()
 
 
+def _readable_anonymously(bug_id: int) -> bool:
+    headers = {}
+    if settings.bugzilla_edge_key:
+        headers["Mozilla-Edge-Key"] = settings.bugzilla_edge_key
+    response = requests.get(
+        f"{_base_url()}/bug/{bug_id}?include_fields=id",
+        headers=headers,
+        timeout=_TIMEOUT_SECONDS,
+    )
+    if response.status_code == 401:
+        return False
+    response.raise_for_status()
+    if not response.json().get("bugs"):
+        raise RuntimeError("an anonymous read gave no answer about the bug")
+    return True
+
+
+def _add_security_group(bug_id: int, groups: dict[str, Any]) -> None:
+    """Put a public bug into a group, with the applying account on CC.
+
+    Raises when the account would lose access, or when the bug is not private
+    afterwards, so that the caller posts nothing that describes the bug.
+    """
+    bug = _request("GET", f"bug/{bug_id}?include_fields=is_cc_accessible", None)
+    if not bug["bugs"][0].get("is_cc_accessible"):
+        raise RuntimeError("the CC list has no access to this bug; nothing posted")
+    login = _request("GET", "whoami", None)["name"]
+    _request("PUT", f"bug/{bug_id}", {"groups": groups, "cc": {"add": [login]}})
+    if _readable_anonymously(bug_id):
+        raise RuntimeError("the bug is still public; nothing else posted")
+    bug = _request("GET", f"bug/{bug_id}?include_fields=groups", None)
+    missing = set(groups["add"]) - set(bug["bugs"][0].get("groups") or ())
+    if missing:
+        raise RuntimeError(f"the bug is not in {sorted(missing)}; nothing else posted")
+
+
 def _comment_body(params: dict[str, Any]) -> dict[str, Any]:
     """Build the ``comment`` object for a PUT /bug/{id}.
 
@@ -80,11 +117,24 @@ class UpdateBugHandler:
         # Copy `changes` so we never mutate the caller's dict when folding in a
         # comment (the coalescer hands us params built from other rows).
         body = dict(params.get("changes", {}))
+        groups = body.get("groups")
+        secure = isinstance(groups, dict) and bool(groups.get("add"))
+        if secure:
+            del body["groups"]
+            if {"product", "component"} & set(body):
+                return ActionResult.failed(
+                    "a move can drop the security group; nothing posted"
+                )
         if params.get("comment"):
             body["comment"] = params["comment"]
             body["comment_tags"] = [ctx.agent]
+            if secure:
+                body["comment_tags"].append(f"{ctx.agent}-security")
         try:
-            _request("PUT", f"bug/{bug_id}", body)
+            if secure:
+                await asyncio.to_thread(_add_security_group, bug_id, groups)
+            if not secure or body:
+                _request("PUT", f"bug/{bug_id}", body)
         except Exception as exc:
             log.exception("Failed to update bug %s", bug_id)
             return ActionResult.failed(str(exc))
