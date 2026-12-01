@@ -79,6 +79,18 @@ def test_create_run_records_the_account_and_source(client, db):
     assert db.added.source == "bugzilla"
 
 
+def test_create_run_links_the_ui_email_to_a_google_account(client, db):
+    _create(client, {"X-On-Behalf-Of": "  Someone@Mozilla.COM  "})
+
+    assert db.account == {
+        "identity_provider": "google",
+        "external_id": "someone@mozilla.com",
+        "username": "someone@mozilla.com",
+    }
+    assert db.added.account_id == db.account_id
+    assert db.added.source == "ui"
+
+
 def test_create_run_reuses_a_returning_persons_account_without_writing_it(client, db):
     db.existing_account = Account(
         id=5,

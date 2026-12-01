@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import gcs, jobs, pubsub
-from app.accounts import get_account_id
+from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
 from app.agents import AGENT_REGISTRY, AgentSpec, model_to_env
@@ -26,6 +26,7 @@ from app.jobs import ExecutionStatus
 from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
+    IdentityProvider,
     RunActionDoc,
     RunDoc,
     RunRef,
@@ -152,6 +153,14 @@ async def create_run(
                 status_code=422,
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
+
+    # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
+    # the UI's email to a google account, as the migration did for past runs.
+    if account_id is None and on_behalf_of:
+        account_id = await find_or_create_account(
+            db, IdentityProvider.google, on_behalf_of, on_behalf_of
+        )
+        source = Source.ui
 
     run_id = uuid.uuid7()
     results_prefix = gcs.run_prefix(str(run_id))
