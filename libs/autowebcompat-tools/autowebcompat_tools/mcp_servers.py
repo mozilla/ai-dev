@@ -167,6 +167,8 @@ def build_android_chrome_devtools_server(
             "--performanceCrux=false",
         ],
     )
+
+
 def build_emulator_server(
     emulator: AndroidEmulator, max_restarts: int = 2
 ) -> McpServerConfig:
