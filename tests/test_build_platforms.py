@@ -41,6 +41,8 @@ BUILT = {
 # gtests, which the Android job doesn't build.
 for _platform in DESKTOP:
     BUILT[_platform] = BUILT[_platform] + ["dom/media/gtest/TestAudioBuffers.cpp"]
+# The files the Android Gradle builds use out of mobile/.
+BUILT["gradle"] = ["browser/extensions/webcompat"]
 
 
 def test_platforms() -> None:
@@ -93,6 +95,28 @@ def test_platforms() -> None:
     assert platforms("browser/components/newtab/content/Card.jsx", without_android) == (
         DESKTOP
     )
+    # The files the Android Gradle builds use are used on Android, although no Android build lists them.
+    gradle = {
+        **BUILT,
+        "gradle": ["browser/extensions/webcompat", "netwerk/dns/names.dat"],
+    }
+    assert platforms("browser/extensions/webcompat/manifest.json", gradle) == set(
+        ALL_PLATFORMS
+    )
+    assert platforms("netwerk/dns/names.dat", gradle) == set(ALL_PLATFORMS)
+    assert (
+        platforms("browser/extensions/webcompatible/manifest.json", gradle) == DESKTOP
+    )
+    assert platforms("widget/cocoa/nsCocoaWindow.mm", gradle) == {"macosx"}
+    # If they aren't known, the browser/ files might be used on Android (but the mobile/ ones are still
+    # not used on desktop).
+    no_gradle = {p: f for p, f in BUILT.items() if p != "gradle"}
+    assert platforms("browser/components/newtab/content/Card.jsx", no_gradle) == set(
+        ALL_PLATFORMS
+    )
+    assert platforms(
+        "mobile/android/fenix/app/src/main/res/values/strings.xml", no_gradle
+    ) == {"android"}
     # The builds' lists are more accurate than the rules.
     listed = {
         **BUILT,
@@ -130,6 +154,21 @@ def test_find_platforms_for_paths() -> None:
     assert find(
         ["mobile/android/fenix/app/build.gradle", "gradle/libs.versions.toml"]
     ) == {"android"}
+
+
+def test_find_gradle_paths() -> None:
+    assert build_platforms.find_gradle_paths(
+        [
+            """def extension = "${gradle.mozconfig.topsrcdir}/browser/extensions/webcompat".toString()
+srcDir "${topsrcdir}/widget/android/bindings/"
+apply from: "${topsrcdir}/mobile/android/gradle/debug_level.gradle\"""",
+            'file("$topsrcdir/netwerk/dns/effective_tld_names.dat")',
+        ]
+    ) == [
+        "browser/extensions/webcompat",
+        "netwerk/dns/effective_tld_names.dat",
+        "widget/android/bindings",
+    ]
 
 
 def mock_artifacts(files_by_job: dict[str, list[str]]) -> None:

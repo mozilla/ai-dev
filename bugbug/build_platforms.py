@@ -20,6 +20,7 @@ on macOS, gfx/layers/d3d11 only on Windows).
 import io
 import logging
 import os
+import re
 import zipfile
 from typing import Collection, Iterable, Iterator, Mapping
 
@@ -58,6 +59,10 @@ NOT_ANDROID_DIRECTORIES = ("parser/html/javasrc/",)
 # by every product: YAML files (e.g. browser/base/content/metrics.yaml is in Glean's gecko_metrics).
 PRODUCT_DIRECTORIES = {"browser/": DESKTOP_PLATFORMS, "mobile/": frozenset({"android"})}
 YAML_EXTENSIONS = (".yaml", ".yml")
+# The Android Gradle builds also use files out of mobile/, which the Android build's index doesn't list
+# (e.g. Android Components packages the webcompat extension of browser/): the paths they refer to from
+# the source directory (see find_gradle_paths).
+GRADLE_SOURCE_PATH = re.compile(r"topsrcdir\}?/([\w.@/-]+)")
 
 ARTIFACT_URL = "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-central.latest.firefox.{job}/artifacts/public/build/{artifact}"
 
@@ -135,6 +140,21 @@ def _job_files(job: str) -> set[str]:
     return files
 
 
+def find_gradle_paths(contents: Iterable[str]) -> list[str]:
+    """The paths out of mobile/ which Gradle files (their contents) refer to from the source directory.
+
+    E.g. "${gradle.mozconfig.topsrcdir}/browser/extensions/webcompat" (Android Components' webcompat
+    feature): the Android builds use them, although the Android build's index doesn't list them.
+    """
+    paths = set()
+    for content in contents:
+        for match in GRADLE_SOURCE_PATH.finditer(content):
+            path = match.group(1).rstrip("/.")
+            if path and not path.startswith("mobile/"):
+                paths.add(path)
+    return sorted(paths)
+
+
 def retrieve_built_files() -> dict[str, list[str]]:
     """The files built on each platform. Platforms whose files can't be retrieved are left out."""
     built = {}
@@ -157,6 +177,10 @@ class BuildPlatforms:
     """The platforms building files, from the files built on each platform (see retrieve_built_files)."""
 
     def __init__(self, built: Mapping[str, Iterable[str]]) -> None:
+        # The paths the Android Gradle builds use (see find_gradle_paths), None if they aren't known.
+        gradle = built.get("gradle")
+        self.gradle_files = frozenset(gradle) if gradle is not None else None
+        self.gradle_directories = tuple(f"{path}/" for path in gradle or ())
         self.files = {
             platform: frozenset(files)
             for platform, files in built.items()
@@ -180,13 +204,23 @@ class BuildPlatforms:
         # The rules below only apply to the files no build lists, as the builds' lists are accurate.
         if not self._listed(path) and not self._shared(path):
             result = self._apply_rules(path, result)
+        if self._used_by_gradle(path):
+            result |= {"android"}
         return result
 
     def _apply_rules(self, path: str, result: frozenset[str]) -> frozenset[str]:
         for directory, platforms in PRODUCT_DIRECTORIES.items():
-            if path.startswith(directory):
+            # The rules excluding Android need the files the Android builds use out of mobile/.
+            if path.startswith(directory) and (
+                "android" in platforms or self.gradle_files is not None
+            ):
                 return (result & platforms) or platforms
         return result
+
+    def _used_by_gradle(self, path: str) -> bool:
+        return self.gradle_files is not None and (
+            path in self.gradle_files or path.startswith(self.gradle_directories)
+        )
 
     def _listed(self, path: str) -> bool:
         return any(path in files for files in self.files.values())
