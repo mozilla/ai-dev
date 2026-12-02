@@ -61,6 +61,18 @@ def test_platforms() -> None:
     # Files of types no build lists (e.g. inputs of code generation) aren't restricted by directory.
     assert platforms("browser/base/content/metrics.yaml") == set(ALL_PLATFORMS)
     assert platforms("widget/cocoa/moz.build") == set(ALL_PLATFORMS)
+    # The Android apps' Kotlin, Java and Gradle files, except the HTML parser's Java code (translated to
+    # C++).
+    assert platforms(
+        "mobile/android/fenix/app/src/main/java/org/mozilla/fenix/HomeActivity.kt"
+    ) == {"android"}
+    assert platforms(
+        "mobile/android/geckoview/src/main/java/org/mozilla/gecko/GeckoAppShell.java"
+    ) == {"android"}
+    assert platforms("mobile/android/fenix/app/build.gradle") == {"android"}
+    assert platforms("mobile/android/fenix/app/build.gradle.kts") == {"android"}
+    assert platforms("gradle/libs.versions.toml") == {"android"}
+    assert platforms("parser/html/javasrc/Tokenizer.java") == set(ALL_PLATFORMS)
     # Android runs gtests, although its job doesn't build them.
     assert platforms("dom/media/gtest/TestAudioBuffers.cpp") == set(ALL_PLATFORMS)
     assert platforms("dom/media/gtest/TestNew.cpp") == set(ALL_PLATFORMS)
@@ -84,6 +96,10 @@ def test_find_platforms_for_paths() -> None:
         "macosx",
     }
     assert find([]) == ALL_PLATFORMS
+    # An Android-only patch.
+    assert find(
+        ["mobile/android/fenix/app/build.gradle", "gradle/libs.versions.toml"]
+    ) == {"android"}
 
 
 def mock_artifacts(files_by_job: dict[str, list[str]]) -> None:

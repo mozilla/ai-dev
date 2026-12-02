@@ -7,9 +7,10 @@
 
 Searchfox's indexing jobs build Firefox for each platform. Their index lists the source files
 (including headers) the build compiled, and the build's chrome map the files it packaged (JS, CSS,
-...): a file is built on the platforms whose builds list it. A file no build lists (a file added
-since the builds, tests, docs, Rust or Java files, ...) is built on the platforms that build files
-in its closest ancestor directory, or on all platforms if there's none.
+...): a file is built on the platforms whose builds list it. The Kotlin, Java and Gradle files of
+the Android apps and libraries are only built on Android. Another file no build lists (a file added
+since the builds, tests, docs, Rust files, ...) is built on the platforms that build files in its
+closest ancestor directory, or on all platforms if there's none.
 
 A patch only touching files built on some platforms can only break those (e.g. widget/cocoa only
 on macOS, gfx/layers/d3d11 only on Windows).
@@ -44,6 +45,12 @@ INCOMPLETE_PLATFORMS = frozenset({"android"})
 # Directories of code that some platforms' jobs don't build, although their tests run it: the Android
 # job doesn't build gtests (4 files in gtest directories, against ~800 for the desktop jobs).
 UNBUILT_DIRECTORIES = {"android": frozenset({"gtest"})}
+# Files no build lists that only the Android builds use: the Android apps and libraries (Fenix, Focus,
+# android-components, GeckoView, ...) are built by Gradle from Kotlin and Java code. The HTML parser's
+# Java code is translated to the C++ code built on every platform.
+ANDROID_EXTENSIONS = frozenset({".kt", ".kts", ".java", ".gradle"})
+ANDROID_DIRECTORIES = ("gradle/",)
+NOT_ANDROID_DIRECTORIES = ("parser/html/javasrc/",)
 
 ARTIFACT_URL = "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-central.latest.firefox.{job}/artifacts/public/build/{artifact}"
 
@@ -174,6 +181,12 @@ class BuildPlatforms:
                 if directory in self.directories[p]
             }
             return frozenset(listed)
+
+        if (
+            os.path.splitext(path)[1] in ANDROID_EXTENSIONS
+            or path.startswith(ANDROID_DIRECTORIES)
+        ) and not path.startswith(NOT_ANDROID_DIRECTORIES):
+            return frozenset({"android"})
 
         if os.path.splitext(path)[1] not in self.types:
             return ALL_PLATFORMS
