@@ -26,7 +26,7 @@ export const DEFAULT_OPTIONS: RunOptions = {
   max_turns: null,
   timeout_minutes: null,
   headless: false,
-  etp: "strict",
+  etp: "auto",
   easylist: false,
   easyprivacy: false,
   private: false,

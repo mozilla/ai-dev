@@ -54,8 +54,8 @@ export function StartForm() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    // The compare agent takes no bug.
-    if (!compare && reported && detected) {
+    // The compare agent takes no bug, and Auto follows the report anyway.
+    if (!compare && reported && detected && start.options.etp !== "auto") {
       const { etp, private: isPrivate } = start.options;
       const etpDiffers = !!reported.etp && reported.etp !== etp;
       const privateDiffers =

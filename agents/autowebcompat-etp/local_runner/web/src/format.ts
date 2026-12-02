@@ -1,4 +1,4 @@
-import type { EtpLevel, Mode, RunInfo } from "./api";
+import type { EtpChoice, Mode, RunInfo } from "./api";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
@@ -29,14 +29,17 @@ export function isActive(run: RunInfo): boolean {
   return run.active && run.finished == null;
 }
 
-const ETP_LABELS: Record<EtpLevel, string> = {
+const ETP_LABELS: Record<EtpChoice, string> = {
+  auto: "ETP Auto",
   off: "ETP Off",
   standard: "ETP Standard",
   strict: "ETP Strict",
 };
 
 type ConfigParts = {
-  etp?: EtpLevel | null;
+  etp?: EtpChoice | null;
+  /** The level was picked from the bug's summary. */
+  etp_auto?: boolean;
   easylist?: boolean;
   easyprivacy?: boolean;
   private?: boolean | null;
@@ -49,8 +52,10 @@ type ConfigParts = {
  * Whether the baseline and convenience ETP exceptions apply by default, as in
  * Firefox's ContentBlockingPrefs: Strict leaves out convenience.
  */
-export function defaultExceptions(etp: EtpLevel): [boolean, boolean] {
-  return [true, etp !== "strict"];
+export function defaultExceptions(etp: EtpChoice): [boolean, boolean] {
+  // Auto is most often Strict, so its checkboxes start from Strict's defaults;
+  // left alone they send nothing and the agent uses the picked level's.
+  return [true, etp !== "strict" && etp !== "auto"];
 }
 
 /**
@@ -88,6 +93,8 @@ export function exceptionOverrides(config: ConfigParts) {
  */
 function exceptionLines(config: ConfigParts): string[] {
   if (!config.etp || config.etp === "off") return [];
+  // Which exceptions apply depends on the level Auto picks.
+  if (config.etp === "auto") return [];
   const [baseline, convenience] = appliedExceptions(config);
   if (!baseline) return ["exceptions: off"];
   return [
@@ -104,7 +111,7 @@ function exceptionLines(config: ConfigParts): string[] {
 export function configLines(config: ConfigParts): string[] {
   if (!config.etp) return [];
   return [
-    ETP_LABELS[config.etp],
+    ETP_LABELS[config.etp] + (config.etp_auto ? " (auto)" : ""),
     ...(config.easylist ? ["+ EasyList"] : []),
     ...(config.easyprivacy ? ["+ EasyPrivacy"] : []),
     ...(config.private ? ["+ Private Browsing Mode"] : []),
@@ -118,7 +125,8 @@ export function configLines(config: ConfigParts): string[] {
  * same kind of window and with the target's ETP exception overrides.
  */
 export function baselineConfig(target: ConfigParts): ConfigParts {
-  if (!target.etp) return {};
+  // Auto's baseline follows the level it picks.
+  if (!target.etp || target.etp === "auto") return {};
   return {
     etp: target.etp === "strict" ? "standard" : "off",
     private: target.private,

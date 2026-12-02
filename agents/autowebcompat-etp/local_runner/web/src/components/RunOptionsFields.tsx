@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useSnapshot } from "valtio";
 
-import type { Effort, EtpLevel, RunOptions } from "../api";
+import type { EtpChoice, Effort, RunOptions } from "../api";
 import {
   baselineConfig,
   configLabel,
@@ -19,7 +19,8 @@ interface Props {
   showMode?: boolean;
 }
 
-const ETP_LEVELS: [EtpLevel, string][] = [
+const ETP_LEVELS: [EtpChoice, string][] = [
+  ["auto", "Auto: the level the bug's summary names, else Strict"],
   ["off", "ETP Off"],
   ["standard", "ETP Standard"],
   ["strict", "ETP Strict"],
@@ -149,7 +150,10 @@ export function RunOptionsFields({
             </div>
           )}
           <div className="meta">
-            Baseline (should work): {configLabel(baselineConfig(snap))}
+            Baseline (should work):{" "}
+            {snap.etp === "auto"
+              ? "ETP Standard for a Strict pick, else ETP Off"
+              : configLabel(baselineConfig(snap))}
           </div>
           {snap.etp === "standard" && !snap.private && (
             <div className="note">

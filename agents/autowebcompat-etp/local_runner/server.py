@@ -313,6 +313,11 @@ class LocalOnly:
 app.add_middleware(LocalOnly)
 
 
+# "auto" takes the ETP level the bug's summary names (see reported_config), else
+# Strict, when the run starts.
+EtpChoice = Literal["auto", "off", "standard", "strict"]
+
+
 class StartRequest(BaseModel):
     agent: Agent = "etp"
     bug_id: int | None = None
@@ -326,7 +331,7 @@ class StartRequest(BaseModel):
     timeout_minutes: int | None = None
     headless: bool = False
     mode: Literal["investigate", "retest"] = "investigate"
-    etp: Literal["off", "standard", "strict"] = "strict"
+    etp: EtpChoice = "strict"
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
@@ -338,7 +343,7 @@ class StartRequest(BaseModel):
 
 
 class TargetConfig(BaseModel):
-    etp: Literal["off", "standard", "strict"] = "strict"
+    etp: EtpChoice = "strict"
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
@@ -355,7 +360,7 @@ class BatchRequest(BaseModel):
     timeout_minutes: int | None = None
     headless: bool = False
     mode: Literal["investigate", "retest"] = "investigate"
-    etp: Literal["off", "standard", "strict"] = "strict"
+    etp: EtpChoice = "strict"
     easylist: bool = False
     easyprivacy: bool = False
     private: bool = False
@@ -438,7 +443,41 @@ FAILURE_HINTS: list[tuple[tuple[str, ...], str]] = [
 ]
 
 
+def resolve_auto_target(run: Run) -> None:
+    """Replace etp "auto" with the level the bug's summary names, else Strict.
+
+    A summary that names Private Browsing also turns `private` on. The run's
+    params keep `etp_auto` so its label can say the level was chosen for it.
+    """
+    params = run.params
+    if params.get("etp") != "auto":
+        return
+    if params.get("agent") == "etp_compare":
+        # The compare agent loads its own fixed set of configurations.
+        del params["etp"]
+        return
+    reported: dict[str, Any] = {"etp": None, "private": None}
+    if params.get("bug_id"):
+        try:
+            reported = reported_config(bug_summary(params["bug_id"]))
+        except Exception as exc:
+            run.add_line(f"[runner] auto: could not read the bug's summary: {exc}")
+    params["etp"] = reported["etp"] or "strict"
+    params["etp_auto"] = True
+    if reported["private"]:
+        params["private"] = True
+    found = (
+        f"the summary names {reported['etp'].capitalize()}"
+        if reported["etp"]
+        else "the summary names no ETP level"
+    )
+    window = ", in Private Browsing Mode" if params.get("private") else ""
+    run.add_line(f"[runner] auto: {found}; testing ETP {params['etp']}{window}")
+    write_meta(run)
+
+
 def execute(run: Run) -> None:
+    resolve_auto_target(run)
     params = run.params
     env_args: list[str] = ["-e", f"RUN_ID={run.run_id}"]
     if params.get("max_turns") is None and DEFAULT_MAX_TURNS:

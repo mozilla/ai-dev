@@ -25,6 +25,12 @@ export type Mode = "investigate" | "retest";
 /** The ETP category of the configuration the agent investigates. */
 export type EtpLevel = "off" | "standard" | "strict";
 
+/**
+ * What a run is started with: a level, or "auto" for the level the bug's
+ * summary names (else Strict), which the runner fills in when the run starts.
+ */
+export type EtpChoice = "auto" | EtpLevel;
+
 export type FilterList = "easylist" | "easyprivacy";
 
 export interface RunOptions {
@@ -34,7 +40,7 @@ export interface RunOptions {
   /** Minutes before the runner stops the run; null: the server's default. */
   timeout_minutes: number | null;
   headless: boolean;
-  etp: EtpLevel;
+  etp: EtpChoice;
   easylist: boolean;
   easyprivacy: boolean;
   private: boolean;
@@ -46,7 +52,7 @@ export interface RunOptions {
 
 /** One target configuration; a batch queues a run per bug and configuration. */
 export interface TargetConfig {
-  etp: EtpLevel;
+  etp: EtpChoice;
   easylist: boolean;
   easyprivacy: boolean;
   private: boolean;
@@ -57,6 +63,8 @@ export interface TargetConfig {
 export interface RunParams extends Partial<RunOptions> {
   /** Set by older runs; `retest` means the baseline exceptions were off. */
   mode?: Mode;
+  /** The runner picked `etp` from the bug's summary (the run asked for "auto"). */
+  etp_auto?: boolean;
   agent?: AgentName;
   bug_id?: number | null;
   bug_data?: string | null;
