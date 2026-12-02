@@ -62,6 +62,17 @@ NOT_ANDROID_DIRECTORIES = ("parser/html/javasrc/",)
 PRODUCT_DIRECTORIES = {"browser/": DESKTOP_PLATFORMS, "mobile/": frozenset({"android"})}
 YAML_EXTENSIONS = (".yaml", ".yml")
 GLEAN_INDEX_URL = "https://hg.mozilla.org/mozilla-central/raw-file/tip/toolkit/components/glean/metrics_index.py"
+# The browser-chrome tests (named browser_*), their manifests and the harness files only they use,
+# only run on desktop wherever they are (but in the web-platform tests, which are another suite). Their
+# support files (e.g. head.js) and the helpers they import (e.g. BrowserTestUtils) can be shared with
+# other suites.
+BROWSER_CHROME_TEST = re.compile(
+    r"(^|/)tests?/(.+/)?(browser_[^/]+|browser[\w-]*\.toml)$"
+)
+BROWSER_CHROME_HARNESS = (
+    "testing/mochitest/browser-harness.xhtml",
+    "testing/mochitest/browser-test.js",
+)
 # The Android Gradle builds also use files out of mobile/, which the Android build's index doesn't list
 # (e.g. Android Components packages the webcompat extension of browser/): the paths they refer to from
 # the source directory (see find_gradle_paths).
@@ -249,6 +260,11 @@ class BuildPlatforms:
                 "android" in platforms or self.gradle_files is not None
             ):
                 return (result & platforms) or platforms
+        if path in BROWSER_CHROME_HARNESS or (
+            BROWSER_CHROME_TEST.search(path)
+            and not path.startswith("testing/web-platform/")
+        ):
+            return (result & DESKTOP_PLATFORMS) or DESKTOP_PLATFORMS
         return result
 
     def _used_by_gradle(self, path: str) -> bool:

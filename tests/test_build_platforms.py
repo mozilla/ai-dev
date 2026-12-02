@@ -99,6 +99,27 @@ def test_platforms() -> None:
     assert platforms("toolkit/components/glean/metrics.yaml", shared) == set(
         ALL_PLATFORMS
     )
+    # The browser-chrome tests and their harness are only run on desktop.
+    assert platforms("toolkit/components/ml/tests/browser/browser_ml.js") == DESKTOP
+    assert (
+        platforms("toolkit/components/pictureinpicture/tests/browser.toml") == DESKTOP
+    )
+    assert platforms("dom/base/test/browser_document.js") == DESKTOP
+    assert platforms("testing/mochitest/browser-test.js") == DESKTOP
+    assert platforms("testing/mochitest/browser-harness.xhtml") == DESKTOP
+    # Their support files and helpers can be used by other suites, e.g. BrowserTestUtils by chrome
+    # mochitests.
+    assert platforms("toolkit/crashreporter/test/browser/head.js") == set(ALL_PLATFORMS)
+    assert platforms(
+        "testing/mochitest/BrowserTestUtils/BrowserTestUtils.sys.mjs"
+    ) == set(ALL_PLATFORMS)
+    assert platforms("dom/base/test/mochitest.toml") == set(ALL_PLATFORMS)
+    assert platforms(
+        "toolkit/components/extensions/schemas/browser_action.json"
+    ) == set(ALL_PLATFORMS)
+    assert platforms("testing/web-platform/tests/dom/browser_test.html") == set(
+        ALL_PLATFORMS
+    )
     # Platforms whose files are unknown don't add other products' platforms.
     without_android = {p: f for p, f in BUILT.items() if p != "android"}
     assert platforms("browser/components/newtab/content/Card.jsx", without_android) == (
