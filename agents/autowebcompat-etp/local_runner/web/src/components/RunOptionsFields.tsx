@@ -185,7 +185,7 @@ export function RunOptionsFields({
           <div className="meta">
             Baseline (should work):{" "}
             {snap.etp === "auto"
-              ? "ETP Standard for a Strict pick, else ETP Off"
+              ? "ETP Standard if Auto picks Strict, ETP Off if it picks Standard"
               : configLabel(baselineConfig(snap))}
           </div>
           {snap.etp === "standard" && !snap.private && (

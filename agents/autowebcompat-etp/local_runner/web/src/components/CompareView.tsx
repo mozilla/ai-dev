@@ -70,7 +70,7 @@ export function CompareView() {
               <th title="The target configuration the run tested">
                 Configuration
               </th>
-              <th title="Where the site should work: ETP Standard for a Strict target, else ETP Off without lists">
+              <th title="Baseline (should work): ETP Standard if the target is Strict, otherwise ETP Off. Never with EasyList or EasyPrivacy.">
                 Baseline
               </th>
               <th title="Whether the reported breakage happens in the target configuration">
