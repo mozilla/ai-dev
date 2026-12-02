@@ -65,7 +65,7 @@ alongside its tool for the same reason.
 
 `lando.backout` has only a `record_backout` helper, no model-facing tool. The handler has
 Lando revert the commit through its headless API, which only backs out commits landed in
-the last 24 hours. It needs `LANDO_HEADLESS_API_TOKEN` for an account with
+the last 24 hours. The account behind `LANDO_ACCESS_TOKEN` needs
 `main.can_revert_commits`, on a repo in Lando's `REVERT_ALLOWED_REPOS`.
 
 `slack.post_message` is posted without Slack's link and media previews; they can

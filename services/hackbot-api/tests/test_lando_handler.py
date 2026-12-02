@@ -11,7 +11,6 @@ _PARAMS = {"lando_repo": "firefox-autoland", "commit": "c" * 40}
 @pytest.fixture(autouse=True)
 def _lando_env(monkeypatch):
     monkeypatch.setenv("LANDO_ACCESS_TOKEN", "token")
-    monkeypatch.setenv("LANDO_HEADLESS_API_TOKEN", "headless")
     lando_handler._client.cache_clear()
     yield
     lando_handler._client.cache_clear()

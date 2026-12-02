@@ -173,23 +173,12 @@ async def test_revert_commit_queues_a_revert_action(monkeypatch):
         monkeypatch, httpx.Response(202, json={"job_id": 99, "status": "SUBMITTED"})
     )
 
-    job_id = await _client(headless_api_token="headless").revert_commit(
-        "firefox-autoland", "c" * 40
-    )
+    job_id = await _client().revert_commit("firefox-autoland", "c" * 40)
 
     assert job_id == 99
     assert captured["url"] == "https://lando.moz.tools/api/repo/firefox-autoland"
-    assert captured["headers"]["Authorization"] == "Bearer headless"
+    assert captured["headers"]["Authorization"] == "Bearer token"
     assert captured["json"] == {"actions": [{"action": "revert", "commit": "c" * 40}]}
-
-
-async def test_revert_commit_needs_the_headless_token(monkeypatch):
-    captured = _capture_post(monkeypatch, httpx.Response(202, json={"job_id": 1}))
-
-    with pytest.raises(LandoAPIError, match="LANDO_HEADLESS_API_TOKEN"):
-        await _client().revert_commit("firefox-autoland", "c" * 40)
-
-    assert captured == {}
 
 
 async def test_revert_commit_raises_with_the_headless_error_details(monkeypatch):
@@ -199,6 +188,4 @@ async def test_revert_commit_raises_with_the_headless_error_details(monkeypatch)
     )
 
     with pytest.raises(LandoAPIError, match="not allowed to revert commits"):
-        await _client(headless_api_token="headless").revert_commit(
-            "firefox-autoland", "c" * 40
-        )
+        await _client().revert_commit("firefox-autoland", "c" * 40)
