@@ -8,6 +8,8 @@ exception list (`url-classifier-exceptions` in Remote Settings) or a SmartBlock
 shim.
 
 - `hackbot_agents/autowebcompat_etp/`: the agent (prompt, result schema, harness)
+- `hackbot_agents/autowebcompat_etp_compare/`: a second agent that loads a site
+  with and without tracker blocking and compares the screenshots
 - `mcp/`: the ETP tools added to the DevTools MCP server (`set_etp_mode`,
   `get_content_blocking_log`, ...)
 - `local_runner/`: a web UI to start runs, compare them and post the results to
@@ -25,10 +27,8 @@ The "Quick start step" numbers below refer to the sections of the Quick start.
    missing, list the missing ones and ask before installing anything. If
    `docker info` fails, ask the user to start Docker Desktop or run `colima
 start --memory 8`. Don't start it unasked. Wait until they say it's
-   running, then run `docker info` again.
-   With no Docker, runs need a Firefox the user built (step 5b). Ask for the
-   path to its `firefox` binary. If there is neither, stop: the runner can't
-   run anything.
+   running, then run `docker info` again. Without Docker, stop: the runner
+   can't run anything.
 2. **Code (Quick start step 2).** If the current directory is already a
    clone of this repo (it has `agents/autowebcompat-etp`), use it and don't
    clone again.
@@ -38,7 +38,7 @@ start --memory 8`. Don't start it unasked. Wait until they say it's
    root themselves, then wait until they say it's done. Check only that it
    exists (`test -f .env`). Never create, read, print or log `.env`, and
    never ask for the keys in the chat.
-5. **Image (Docker only).** Build the agent's image now, so the user's first
+5. **Image.** Build the agent's image now, so the user's first
    run doesn't fail on it:
 
    ```sh
@@ -48,10 +48,9 @@ start --memory 8`. Don't start it unasked. Wait until they say it's
    The first build takes several minutes, longer than a coding agent's
    default command timeout (2 minutes in Claude Code). Run it in the
    background, or with a timeout of at least 15 minutes. Redirect the output
-   to a log file outside the repo and read only its last lines. For
-   local-build runs, do the `npm ci` and patch commands from step 5b instead.
+   to a log file outside the repo and read only its last lines.
 
-6. **Server (Quick start step 5a or 5b).** Start it in the background, with
+6. **Server (Quick start step 5).** Start it in the background, with
    its output redirected to a log file outside the repo, e.g.
    `~/hackbot/local-runner.log`. Don't run it in the foreground. If port 8000
    is taken (`lsof -a -iTCP:8000 -sTCP:LISTEN` prints something), start it
@@ -76,7 +75,7 @@ passed.` or `WARNING:` lines, each naming the step to redo. Then check the
 8. **Hand over.** Tell the user to open <http://127.0.0.1:8000> (or the port
    from step 6), and where the server's log is. A server started by a coding
    agent can stop when the agent's session ends. Give the user the command
-   from step 5a (or 5b) to run in their own terminal if the page stops
+   from step 5 to run in their own terminal if the page stops
    responding. Steps 6 and 7 (running a bug, reviewing and posting to
    Bugzilla) are for the user. Never post to Bugzilla or start a run unasked,
    because each run costs money.
@@ -93,13 +92,10 @@ every command from the repo root unless a step says otherwise.
   the Python code and installs the Python version it needs (3.14)
 - **[Node.js](https://nodejs.org/) 20 or newer** and
   **[pnpm](https://pnpm.io/installation)**, to build the UI
-- One way to run Firefox:
-  - **Docker**: runs download a fresh Firefox Nightly inside a container. Use
-    this if you don't build Firefox yourself. Any engine works:
-    [Docker Desktop](https://www.docker.com/products/docker-desktop/), or
-    [Colima](https://github.com/abiosoft/colima) (`brew install colima docker
+- **Docker**: runs download a fresh Firefox Nightly inside a container. Any
+  engine works: [Docker Desktop](https://www.docker.com/products/docker-desktop/),
+  or [Colima](https://github.com/abiosoft/colima) (`brew install colima docker
 docker-compose`).
-  - **Your own Firefox build**: see step 5b.
 
 On macOS with [Homebrew](https://brew.sh/), one command installs everything
 except Docker Desktop:
@@ -112,20 +108,18 @@ Check them:
 
 ```sh
 git --version && uv --version && node --version && pnpm --version
-docker info > /dev/null && echo "docker engine running"   # only for Docker runs
+docker info > /dev/null && echo "docker engine running"
 ```
 
-`docker info` fails if no engine is running (see step 5a). `docker compose
+`docker info` fails if no engine is running (see step 5). `docker compose
 version` alone passes even then, so it isn't a check.
 
 ### 2. Get the code
 
 ```sh
-git clone https://github.com/danmehic-mozilla/bugbug.git
+git clone https://github.com/mozilla/bugbug.git
 cd bugbug
 ```
-
-The agent is on the default branch, so there is nothing to check out.
 
 ### 3. Add your keys
 
@@ -155,7 +149,7 @@ pnpm --dir agents/autowebcompat-etp/local_runner/web build
 
 Run the build again whenever you pull changes to the UI.
 
-### 5a. Start the runner with Docker
+### 5. Start the runner
 
 Start the Docker engine first: open Docker Desktop, or with Colima run
 `colima start` (the default 2 GB of memory is tight for the image build, so
@@ -181,37 +175,6 @@ matter, and both should be `true`:
 ```sh
 curl -s http://127.0.0.1:8000/api/config
 ```
-
-### 5b. Or start it with your own Firefox build
-
-Install the patched DevTools MCP into the agent directory. Do it once, and
-again after `mcp/etp-tools.js` changes:
-
-```sh
-cd agents/autowebcompat-etp
-npm ci --omit=dev
-node mcp/patch-mcp.mjs node_modules/@mozilla/firefox-devtools-mcp-moz
-cd ../..
-```
-
-Start the runner with `LOCAL_FIREFOX` set to your build's `firefox` binary:
-
-```sh
-# macOS
-LOCAL_FIREFOX=/path/to/obj-dir/dist/Nightly.app/Contents/MacOS/firefox \
-  uv run --locked agents/autowebcompat-etp/local_runner/server.py
-# Linux
-LOCAL_FIREFOX=/path/to/obj-dir/dist/bin/firefox \
-  uv run --locked agents/autowebcompat-etp/local_runner/server.py
-```
-
-Open <http://127.0.0.1:8000>. Under **Run in**, choose **Local build**, or
-**Docker** if Docker is also running.
-
-The build must match its source checkout. If you've updated the checkout since
-you built it, rebuild, or Firefox may crash at startup. If you don't need your
-own C++ changes, an artifact build (`ac_add_options --enable-artifact-builds` in
-your mozconfig) takes about two minutes.
 
 ### 6. Run a bug
 
@@ -249,8 +212,7 @@ Nothing is posted until you do.
 
 ### 8. Stop
 
-Press Ctrl+C in the terminal running the server. That also stops the Bugzilla
-broker it started for local runs.
+Press Ctrl+C in the terminal running the server.
 
 ### Troubleshooting
 
@@ -259,14 +221,6 @@ broker it started for local runs.
   and open that port.
 - **"... missing (.env not found)" in the UI:** the `.env` file isn't in the
   repo root, or a key is empty.
-- **A local-build run fails at once with "Process unexpectedly closed":**
-  Firefox didn't start. Run the binary by hand to see why. It's usually a build
-  that no longer matches its checkout.
-- **Sites never load in a local-build run:** local runs already bypass the
-  system proxy. Check that the machine itself can reach the site.
-- **Docker runs that use EasyList/EasyPrivacy fail to load the lists on Linux:**
-  they reach the runner at `host.docker.internal`, which Docker Desktop
-  provides and plain Linux Docker doesn't.
 
 ## Target and baseline configurations
 
@@ -303,8 +257,10 @@ The agent submits an `EtpInvestigationResult` (`result.py`). The main fields:
 
 Inputs come from environment variables: `BUG_ID` or `BUG_DATA`, plus `ETP`
 (`off`|`standard`|`strict`), `EASYLIST`, `EASYPRIVACY`, `PRIVATE`, `MODE`
-(`investigate`, or `retest` to rerun with the ETP exception list off), `MODEL`,
-`EFFORT`, `MAX_TURNS` and `HEADLESS`.
+(`investigate`, or `retest` to rerun with the baseline ETP exceptions off),
+`EXCEPTIONS_BASELINE` and `EXCEPTIONS_CONVENIENCE` (`true`/`false`; unset keeps
+the ETP level's default), `PREFLIGHT`, `MODEL`, `EFFORT`, `MAX_TURNS` and
+`HEADLESS`.
 
 In Docker, from the repo root with the `.env` from step 3:
 
