@@ -73,6 +73,32 @@ def test_platforms() -> None:
     assert platforms("mobile/android/fenix/app/build.gradle.kts") == {"android"}
     assert platforms("gradle/libs.versions.toml") == {"android"}
     assert platforms("parser/html/javasrc/Tokenizer.java") == set(ALL_PLATFORMS)
+    # The desktop browser's files are only built on desktop, the mobile products' only on Android, whatever
+    # their type, except YAML files (code generation inputs which might be used by every product, e.g.
+    # Glean's gecko_metrics).
+    assert platforms("browser/components/newtab/content/Card.jsx") == DESKTOP
+    assert platforms("browser/locales/en-US/browser/browser.ftl") == DESKTOP
+    assert platforms("browser/components/newtab/test/browser/browser.toml") == DESKTOP
+    assert platforms("mobile/android/fenix/app/src/main/res/values/strings.xml") == {
+        "android"
+    }
+    assert platforms("mobile/shared/modules/geckoview/GeckoViewUtils.sys.mjs") == {
+        "android"
+    }
+    assert platforms("mobile/shared/modules/geckoview/metrics.yaml") == set(
+        ALL_PLATFORMS
+    )
+    # Platforms whose files are unknown don't add other products' platforms.
+    without_android = {p: f for p, f in BUILT.items() if p != "android"}
+    assert platforms("browser/components/newtab/content/Card.jsx", without_android) == (
+        DESKTOP
+    )
+    # The builds' lists are more accurate than the rules.
+    listed = {
+        **BUILT,
+        "android": BUILT["android"] + ["browser/base/content/browser.js"],
+    }
+    assert platforms("browser/base/content/browser.js", listed) == set(ALL_PLATFORMS)
     # Android runs gtests, although its job doesn't build them.
     assert platforms("dom/media/gtest/TestAudioBuffers.cpp") == set(ALL_PLATFORMS)
     assert platforms("dom/media/gtest/TestNew.cpp") == set(ALL_PLATFORMS)
@@ -96,6 +122,10 @@ def test_find_platforms_for_paths() -> None:
         "macosx",
     }
     assert find([]) == ALL_PLATFORMS
+    # A desktop-only patch.
+    assert find(
+        ["browser/components/newtab/content/Card.jsx", "widget/gtk/nsWindow.cpp"]
+    ) == {"linux", "macosx", "windows"}
     # An Android-only patch.
     assert find(
         ["mobile/android/fenix/app/build.gradle", "gradle/libs.versions.toml"]
