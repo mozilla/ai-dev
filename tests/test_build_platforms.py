@@ -176,6 +176,12 @@ def test_find_platforms_for_paths() -> None:
         "macosx",
     }
     assert find([]) == ALL_PLATFORMS
+    # Files which don't affect the tests' results don't count, unless the patch only modifies them.
+    assert find(["widget/cocoa/nsCocoaWindow.mm", "tools/@types/lib.gecko.d.ts"]) == {
+        "macosx"
+    }
+    assert find(["widget/cocoa/nsCocoaWindow.mm", "dom/docs/index.md"]) == {"macosx"}
+    assert find(["tools/lint/eslint.yml", "docs/index.rst"]) == ALL_PLATFORMS
     # A desktop-only patch.
     assert find(
         ["browser/components/newtab/content/Card.jsx", "widget/gtk/nsWindow.cpp"]

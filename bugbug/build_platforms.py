@@ -73,6 +73,17 @@ BROWSER_CHROME_HARNESS = (
     "testing/mochitest/browser-harness.xhtml",
     "testing/mochitest/browser-test.js",
 )
+# Files which don't affect the tests' results on any platform (developer tools, type stubs for the
+# linters, docs, ...): they don't count when a patch also modifies other files.
+NEUTRAL_DIRECTORIES = (
+    ".agents/",
+    ".claude/",
+    "python/l10n/fluent_migrations/",
+    "tools/@types/",
+    "tools/lint/",
+)
+NEUTRAL_FILES = ("stylelint-rollouts.config.js",)
+NEUTRAL_EXTENSIONS = (".md", ".rst")
 # The Android Gradle builds also use files out of mobile/, which the Android build's index doesn't list
 # (e.g. Android Components packages the webcompat extension of browser/): the paths they refer to from
 # the source directory (see find_gradle_paths).
@@ -314,6 +325,16 @@ class BuildPlatforms:
         )
 
     def find_platforms_for_paths(self, paths: Collection[str]) -> frozenset[str]:
-        """The platforms building any of `paths`."""
-        result: frozenset[str] = frozenset().union(*map(self.platforms, paths))
+        """The platforms building any of `paths` (ignoring the neutral ones, unless they all are)."""
+        relevant = [path for path in paths if not is_neutral(path)] or paths
+        result: frozenset[str] = frozenset().union(*map(self.platforms, relevant))
         return result or ALL_PLATFORMS
+
+
+def is_neutral(path: str) -> bool:
+    """Whether a file doesn't affect the tests' results on any platform (see NEUTRAL_DIRECTORIES)."""
+    return (
+        path.startswith(NEUTRAL_DIRECTORIES)
+        or path in NEUTRAL_FILES
+        or path.endswith(NEUTRAL_EXTENSIONS)
+    )
