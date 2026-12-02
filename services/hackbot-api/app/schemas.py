@@ -232,6 +232,19 @@ class GeckoTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+class PerfRegressionInputs(AgentInputs):
+    bug_id: int = Field(gt=0)
+    alert_id: int | None = Field(default=None, gt=0)
+    # Only investigate these suites (e.g. ["speedometer3"]); all when unset.
+    suites: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
+        default=None, max_length=20
+    )
+    max_attempts: int = Field(default=1, ge=1, le=1)
+    model: str | None = None
+    max_turns: int = Field(default=500, ge=1, le=500)
+    effort: str = "high"
+
+
 class PerfTriageInputs(AgentInputs):
     bug_id: int
     model: str | None = None
