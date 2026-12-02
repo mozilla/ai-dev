@@ -110,16 +110,16 @@ class Task(BaseTask[ResultT]):
         task_config: TaskConfig,
         run_tracker: RunTracker,
         firefox: Browser | None = None,
+        emulator: AndroidEmulator | None = None,
     ):
         super().__init__(task_config, run_tracker)
         self.android = isinstance(firefox, AndroidBrowser)
-
-    def add_emulator_tool(self, emulator: AndroidEmulator) -> None:
-        self.add_mcp_server(
-            EMULATOR_SERVER_NAME,
-            build_emulator_server(emulator),
-            [RESTART_EMULATOR_TOOL],
-        )
+        if emulator is not None:
+            self.add_mcp_server(
+                EMULATOR_SERVER_NAME,
+                build_emulator_server(emulator),
+                [RESTART_EMULATOR_TOOL],
+            )
 
     def system_prompt(self) -> str:
         prompt = (HERE / "prompts" / "system.md").read_text()
@@ -249,8 +249,9 @@ class BugReproduction(Task):
         bugzilla_mcp_server: McpServerConfig,
         screenshot_dir: Path,
         chrome: Browser,
+        emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.input_data = input_data
         self.firefox_bin = browser_bin(firefox)
         self.chrome_bin = browser_bin(chrome)
@@ -358,8 +359,9 @@ class StepsReproduction(Task):
         run_tracker: RunTracker,
         firefox: Browser,
         steps: str,
+        emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -397,8 +399,9 @@ class ChromeMaskReproduction(Task):
         run_tracker: RunTracker,
         firefox: Browser,
         steps: str,
+        emulator: AndroidEmulator | None = None,
     ) -> None:
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -644,8 +647,6 @@ async def run_autowebcompat_repro(
             extra: str | None = None,
             config: TaskConfig = default_config,
         ) -> None:
-            if emulator is not None:
-                emulator.ensure_healthy()
             browser = getattr(firefox_browser, channel.value)
             logger.info(
                 "Trying reproduction in %s%s",
@@ -663,6 +664,7 @@ async def run_autowebcompat_repro(
                     bugzilla_mcp_server,
                     screenshots_dir,
                     chrome_browser.stable,
+                    emulator,
                 )
             else:
                 if initial_repro.script_path is not None:
@@ -684,9 +686,8 @@ async def run_autowebcompat_repro(
                     tracker,
                     browser,
                     initial_repro.steps,
+                    emulator,
                 )
-            if emulator is not None:
-                task.add_emulator_tool(emulator)
             repro_results.set_result(channel, extra, await task.run())
 
         screenshots_dir = Path(tempfile.mkdtemp(prefix="autowebcompat-screenshots-"))
@@ -734,17 +735,14 @@ async def run_autowebcompat_repro(
         if repro_results.initial_repro is not None:
             channel = repro_results.initial_repro.channel
             browser = getattr(firefox_browser, channel.value)
-            if emulator is not None:
-                emulator.ensure_healthy()
 
             task = ChromeMaskReproduction(
                 default_config,
                 tracker,
                 browser,
                 repro_results.initial_repro.steps,
+                emulator,
             )
-            if emulator is not None:
-                task.add_emulator_tool(emulator)
             repro_results.set_result(channel, "chrome-mask", await task.run())
 
         return repro_results.into_result()
