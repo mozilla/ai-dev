@@ -32,7 +32,8 @@ from .exceptions import (
 )
 from .firefox_build import firefox_build
 from .mcp_servers import build_firefox_devtools_server
-from .preflight import preflight
+from .preflight import bug_summary, preflight
+from .reported import reported_etp, reports_private
 from .result import (
     RESULT_SERVER_NAME,
     ClassifierFeature,
@@ -88,10 +89,41 @@ Mode = Literal["investigate", "retest"]
 # any filter lists, all blocking at once. Its baseline is Standard for a Strict
 # target, else ETP off with no lists.
 EtpLevel = Literal["off", "standard", "strict"]
+# "auto" picks the level the bug's summary names, else Strict (resolve_target).
+EtpChoice = Literal["auto", "off", "standard", "strict"]
 FilterList = Literal["easylist", "easyprivacy"]
 FILTER_LISTS: tuple[FilterList, ...] = ("easylist", "easyprivacy")
 FILTER_LIST_NAMES = {"easylist": "EasyList", "easyprivacy": "EasyPrivacy"}
 ETP_NAMES = {"off": "ETP off", "standard": "Standard ETP", "strict": "Strict ETP"}
+
+
+def resolve_target(
+    etp: EtpChoice, private: bool, input_data: AutoWebcompatInput
+) -> tuple[EtpLevel, bool, bool]:
+    """The ETP level and window to test, and whether they came from "auto".
+
+    "auto" takes the level the bug's summary names, else Strict, and also
+    turns `private` on when the summary names Private Browsing. Pasted report
+    text and unreadable bugs get Strict.
+    """
+    if etp != "auto":
+        return etp, private, False
+    summary = (
+        bug_summary(input_data.bug_id) if isinstance(input_data, BugIdInput) else None
+    )
+    reported = reported_etp(summary) if summary else None
+    level: EtpLevel = "standard" if reported == "standard" else "strict"
+    if summary and reports_private(summary):
+        private = True
+    if reported:
+        found = f"the summary names {reported}"
+    elif summary:
+        found = "the summary names no ETP level"
+    else:
+        found = "no summary to read"
+    window = " in Private Browsing Mode" if private else ""
+    logger.info("ETP auto: %s; testing ETP %s%s", found, level, window)
+    return level, private, True
 
 
 def baseline_etp(etp: EtpLevel) -> EtpLevel:
@@ -222,6 +254,8 @@ class AutowebcompatEtpResult(EtpFindings):
     content_blocking_log_url: str | None = None
     mode: Mode = "investigate"
     etp: EtpLevel = "strict"
+    # The run asked for "auto", and `etp` (and `private`) came from the summary.
+    etp_auto: bool = False
     filter_lists: list[FilterList] = []
     private: bool = False
     # Whether the baseline and convenience categories of the ETP exception list
@@ -504,7 +538,7 @@ async def run_autowebcompat_etp(
     bugzilla_mcp_server: McpServerConfig,
     publish_file: PublishFile,
     mode: Mode = "investigate",
-    etp: EtpLevel = "strict",
+    etp: EtpChoice = "strict",
     filter_lists: tuple[FilterList, ...] = (),
     private: bool = False,
     exceptions_baseline: bool | None = None,
@@ -518,10 +552,12 @@ async def run_autowebcompat_etp(
     ETP level's default. `retest` mode turns baseline off. With `private`,
     every configuration is tested in a private window. With `run_preflight`,
     the URL is loaded first, and a site Firefox shows an error page for ends
-    the run without starting the agent.
+    the run without starting the agent. `etp="auto"` takes the level (and
+    Private Browsing) from the bug's summary, else Strict.
 
     Raises :class:`AgentError` if the agent ends in an error.
     """
+    etp, private, etp_auto = resolve_target(etp, private, input_data)
     # The screenshots and the content blocking log are kept until they are
     # published below, then removed with the directory.
     with tempfile.TemporaryDirectory(
@@ -582,6 +618,7 @@ async def run_autowebcompat_etp(
             ),
             mode=mode,
             etp=etp,
+            etp_auto=etp_auto,
             filter_lists=list(filter_lists),
             private=private,
             exceptions_baseline=investigation.exceptions[0],

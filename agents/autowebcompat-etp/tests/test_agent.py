@@ -638,3 +638,92 @@ def test_run_records_effective_exceptions(tmp_path, monkeypatch, kwargs, expecte
         )
     )
     assert (final.exceptions_baseline, final.exceptions_convenience) == expected
+
+
+# --- ETP=auto ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ("site.example - No CSS with Standard ETP in PBM", ("standard", True, True)),
+        ("site.example - Checkout fails with Strict ETP", ("strict", False, True)),
+        ("site.example - Login fails in strict mode", ("strict", False, True)),
+        ("site.example - Images missing in a Private Window", ("strict", True, True)),
+        ("site.example - The animation is stuck", ("strict", False, True)),
+        (None, ("strict", False, True)),
+    ],
+)
+def test_auto_takes_the_reported_level(monkeypatch, summary, expected):
+    monkeypatch.setattr(agent, "bug_summary", lambda bug_id: summary)
+    assert agent.resolve_target("auto", False, BugIdInput(bug_id=1)) == expected
+
+
+def test_auto_keeps_an_explicit_private_window(monkeypatch):
+    monkeypatch.setattr(agent, "bug_summary", lambda bug_id: "Broken with Strict ETP")
+    assert agent.resolve_target("auto", True, BugIdInput(bug_id=1)) == (
+        "strict",
+        True,
+        True,
+    )
+
+
+def test_auto_with_pasted_report_text_is_strict(monkeypatch):
+    monkeypatch.setattr(agent, "bug_summary", mock.Mock(side_effect=AssertionError))
+    assert agent.resolve_target(
+        "auto", False, BugDataInput(bug_data="Broken with Standard ETP in PBM")
+    ) == ("strict", False, True)
+
+
+def test_explicit_level_reads_no_summary(monkeypatch):
+    monkeypatch.setattr(agent, "bug_summary", mock.Mock(side_effect=AssertionError))
+    assert agent.resolve_target("off", False, BugIdInput(bug_id=1)) == (
+        "off",
+        False,
+        False,
+    )
+
+
+def test_auto_and_preflight_share_one_bugzilla_request(monkeypatch):
+    from hackbot_agents.autowebcompat_etp import preflight
+
+    response = mock.Mock()
+    response.json.return_value = {
+        "bugs": [{"url": "https://site.example/", "summary": "Broken in Standard ETP"}]
+    }
+    get = mock.Mock(return_value=response)
+    monkeypatch.setattr(preflight.requests, "get", get)
+    assert preflight.bug_summary(7) == "Broken in Standard ETP"
+    assert preflight.bug_url(7) == "https://site.example/"
+    get.assert_called_once()
+
+
+def test_run_records_the_auto_pick(tmp_path, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(
+        agent, "bug_summary", lambda bug_id: "No CSS, ETP Standard, PBM"
+    )
+    monkeypatch.setattr(agent, "Environment", mock.MagicMock())
+    monkeypatch.setattr(agent, "install_firefox", lambda channel: tmp_path)
+    monkeypatch.setattr(agent, "build_firefox_devtools_server", mock.Mock())
+    monkeypatch.setattr(agent, "build_exceptions_server", mock.Mock())
+    monkeypatch.setattr(agent, "build_tracker_lists_server", mock.Mock())
+    monkeypatch.setattr(agent, "build_shims_server", mock.Mock())
+    monkeypatch.setattr(agent, "find_existing_exceptions", lambda records: [])
+    monkeypatch.setattr(
+        agent.EtpInvestigation, "run", mock.AsyncMock(return_value=make_result(GLOBAL))
+    )
+
+    final = asyncio.run(
+        agent.run_autowebcompat_etp(
+            TaskConfig(headless=True),
+            RunTracker(),
+            BugIdInput(bug_id=1),
+            {},
+            mock.Mock(),
+            etp="auto",
+            run_preflight=False,
+        )
+    )
+    assert (final.etp, final.private, final.etp_auto) == ("standard", True, True)

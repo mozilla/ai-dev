@@ -177,7 +177,8 @@ curl -s http://127.0.0.1:8000/api/config
    Site Reports.
 2. Under **Config**, pick the target configuration:
 
-   - the ETP level (Off, Standard or Strict);
+   - the ETP level: Auto (the default) takes the level the bug's summary names,
+     else Strict; or pick Off, Standard or Strict;
    - optionally EasyList and/or EasyPrivacy;
    - optionally Private Browsing Mode;
    - which ETP exceptions apply.
@@ -222,7 +223,11 @@ Press Ctrl+C in the terminal running the server.
 
 Each run tests one **target configuration**:
 
-- **ETP level:** Off, Standard or Strict (default Strict)
+- **ETP level:** Off, Standard or Strict. The default, Auto, takes the level
+  the bug's summary names ("Standard ETP", "ETP Strict", "strict mode"), else
+  Strict, and also tests in Private Browsing Mode when the summary names it
+  ("PBM", "private browsing", "private window"). The result records the level
+  it picked, with `etp_auto: true`.
 - **Filter lists:** EasyList and/or EasyPrivacy, layered on top of the ETP level
   and blocking together with it
 - **Private Browsing Mode:** test in a fresh private window
@@ -252,7 +257,8 @@ The agent submits an `EtpInvestigationResult` (`result.py`). The main fields:
 ## Running the agent without the UI
 
 Inputs come from environment variables: `BUG_ID` or `BUG_DATA`, plus `ETP`
-(`off`|`standard`|`strict`), `EASYLIST`, `EASYPRIVACY`, `PRIVATE`, `MODE`
+(`auto`, the default, or `off`|`standard`|`strict`; with `BUG_DATA`, `auto`
+means Strict), `EASYLIST`, `EASYPRIVACY`, `PRIVATE`, `MODE`
 (`investigate`, or `retest` to rerun with the baseline ETP exceptions off),
 `EXCEPTIONS_BASELINE` and `EXCEPTIONS_CONVENIENCE` (`true`/`false`; unset keeps
 the ETP level's default), `PREFLIGHT`, `MODEL`, `EFFORT`, `MAX_TURNS` and

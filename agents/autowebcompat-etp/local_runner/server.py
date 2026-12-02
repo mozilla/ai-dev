@@ -185,7 +185,8 @@ BUG_QUERIES = {
 META_SUMMARY_RE = re.compile(r"\[meta\]", re.IGNORECASE)
 
 # Phrases in a bug summary that name the reported configuration, e.g.
-# "Broken design with Standard ETP in PBM".
+# "Broken design with Standard ETP in PBM". The agent resolves ETP=auto with a
+# copy of these (hackbot_agents/autowebcompat_etp/reported.py); keep them in step.
 REPORTED_ETP_RE = re.compile(
     r"\b(?:(standard|strict)\s+(?:etp|mode)|etp\s+(standard|strict))\b",
     re.IGNORECASE,
@@ -313,8 +314,7 @@ class LocalOnly:
 app.add_middleware(LocalOnly)
 
 
-# "auto" takes the ETP level the bug's summary names (see reported_config), else
-# Strict, when the run starts.
+# "auto" lets the agent take the ETP level the bug's summary names, else Strict.
 EtpChoice = Literal["auto", "off", "standard", "strict"]
 
 
@@ -443,41 +443,17 @@ FAILURE_HINTS: list[tuple[tuple[str, ...], str]] = [
 ]
 
 
-def resolve_auto_target(run: Run) -> None:
-    """Replace etp "auto" with the level the bug's summary names, else Strict.
-
-    A summary that names Private Browsing also turns `private` on. The run's
-    params keep `etp_auto` so its label can say the level was chosen for it.
-    """
-    params = run.params
-    if params.get("etp") != "auto":
+def apply_resolved_target(params: dict[str, Any], result: Any) -> None:
+    """Show a run that asked for etp "auto" with the level the agent picked."""
+    if params.get("etp") != "auto" or not isinstance(result, dict):
         return
-    if params.get("agent") == "etp_compare":
-        # The compare agent loads its own fixed set of configurations.
-        del params["etp"]
-        return
-    reported: dict[str, Any] = {"etp": None, "private": None}
-    if params.get("bug_id"):
-        try:
-            reported = reported_config(bug_summary(params["bug_id"]))
-        except Exception as exc:
-            run.add_line(f"[runner] auto: could not read the bug's summary: {exc}")
-    params["etp"] = reported["etp"] or "strict"
-    params["etp_auto"] = True
-    if reported["private"]:
-        params["private"] = True
-    found = (
-        f"the summary names {reported['etp'].capitalize()}"
-        if reported["etp"]
-        else "the summary names no ETP level"
-    )
-    window = ", in Private Browsing Mode" if params.get("private") else ""
-    run.add_line(f"[runner] auto: {found}; testing ETP {params['etp']}{window}")
-    write_meta(run)
+    if result.get("etp"):
+        params["etp"] = result["etp"]
+        params["etp_auto"] = True
+        params["private"] = bool(result.get("private"))
 
 
 def execute(run: Run) -> None:
-    resolve_auto_target(run)
     params = run.params
     env_args: list[str] = ["-e", f"RUN_ID={run.run_id}"]
     if params.get("max_turns") is None and DEFAULT_MAX_TURNS:
@@ -487,7 +463,8 @@ def execute(run: Run) -> None:
             env_args += ["-e", f"{name.upper()}={params[name]}"]
     if params.get("headless"):
         env_args += ["-e", "HEADLESS=true"]
-    if params.get("etp"):
+    # The compare agent loads its own fixed set of configurations.
+    if params.get("etp") and params.get("agent") != "etp_compare":
         env_args += ["-e", f"ETP={params['etp']}"]
     for name in ("easylist", "easyprivacy", "private"):
         if params.get(name):
@@ -544,6 +521,7 @@ def execute(run: Run) -> None:
             timer.cancel()
 
     summary = read_json(run.dir / "summary.json")
+    apply_resolved_target(params, ((summary or {}).get("findings") or {}).get("result"))
     if run.timed_out:
         run.status = RunStatus.ERROR
     elif run.status != RunStatus.CANCELLED:
@@ -650,6 +628,7 @@ def stored_run_info(path: Path) -> dict[str, Any] | None:
     meta["applied"] = (path / APPLIED_FILE).exists()
     params = meta.setdefault("params", {})
     result = ((summary or {}).get("findings") or {}).get("result")
+    apply_resolved_target(params, result)
     if "etp" not in params and isinstance(result, dict) and result.get("etp"):
         # Legacy meta without the configuration: use what the result recorded.
         lists = result.get("filter_lists") or []

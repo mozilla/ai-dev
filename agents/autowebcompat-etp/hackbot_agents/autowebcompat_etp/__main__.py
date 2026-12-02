@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .agent import (
     FILTER_LISTS,
     AutowebcompatEtpResult,
-    EtpLevel,
+    EtpChoice,
     Mode,
     run_autowebcompat_etp,
 )
@@ -39,8 +39,10 @@ class AgentInputs(BaseSettings):
     headless: bool = False
     # `retest` reruns an old bug with Firefox's ETP exceptions turned off.
     mode: Mode = "investigate"
-    # The target configuration: an ETP category plus any filter lists.
-    etp: EtpLevel = "strict"
+    # The target configuration: an ETP category plus any filter lists. "auto"
+    # takes the level the bug's summary names, else Strict, and also turns
+    # `private` on when the summary names Private Browsing.
+    etp: EtpChoice = "auto"
     easylist: bool = False
     easyprivacy: bool = False
     # Test target and baseline in a Private Browsing window.

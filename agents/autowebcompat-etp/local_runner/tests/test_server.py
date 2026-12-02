@@ -462,63 +462,55 @@ def test_compare_rows_record_the_exceptions(client, isolated):
 # --- auto target ---------------------------------------------------------------
 
 
-def fake_summary(monkeypatch, summary=None, error=None):
-    def bug_summary(bug_id):
-        if error:
-            raise error
-        return summary
-
-    monkeypatch.setattr(server, "bug_summary", bug_summary)
-
-
-@pytest.mark.parametrize(
-    ("summary", "etp", "private"),
-    [
-        ("site.example - No CSS with Standard ETP in PBM", "standard", True),
-        ("site.example - Checkout fails with Strict ETP", "strict", False),
-        ("site.example - The animation is stuck", "strict", False),
-    ],
-)
-def test_auto_takes_the_reported_level(popen, monkeypatch, summary, etp, private):
-    fake_summary(monkeypatch, summary)
+def test_auto_is_passed_to_the_agent(popen):
     run, cmd, _ = execute({"bug_id": 1, "etp": "auto"})
-    assert run.params["etp"] == etp and run.params["etp_auto"] is True
-    assert bool(run.params.get("private")) is private
-    assert f"ETP={etp}" in env_args(cmd)
-    assert ("PRIVATE=true" in env_args(cmd)) is private
-    assert any(line.startswith("[runner] auto:") for line in run.lines)
+    assert "ETP=auto" in env_args(cmd)
+    # Without a result the run keeps showing what it asked for.
+    assert run.params["etp"] == "auto" and "etp_auto" not in run.params
+
+
+def test_finished_auto_run_shows_the_agents_pick(monkeypatch):
+    class Finishing(FakePopen):
+        def wait(self):
+            (run.dir / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "findings": {
+                            "result": {
+                                "etp": "standard",
+                                "private": True,
+                                "etp_auto": True,
+                            }
+                        },
+                    }
+                )
+            )
+            return 0
+
+    FakePopen.calls = []
+    monkeypatch.setattr(server.subprocess, "Popen", Finishing)
+    run = server.Run(run_id="etp-bug1-test", params={"bug_id": 1, "etp": "auto"})
+    run.dir.mkdir(parents=True)
+    server.execute(run)
+    assert run.params["etp"] == "standard"
+    assert run.params["etp_auto"] is True and run.params["private"] is True
     stored = json.loads((run.dir / server.META_FILE).read_text())
-    assert stored["params"]["etp"] == etp
+    assert stored["params"]["etp"] == "standard"
 
 
-def test_auto_falls_back_to_strict_when_bugzilla_fails(popen, monkeypatch):
-    fake_summary(monkeypatch, error=server.HTTPException(502, "Bugzilla GET: 500"))
-    run, cmd, _ = execute({"bug_id": 1, "etp": "auto"})
-    assert run.params["etp"] == "strict"
-    assert "ETP=strict" in env_args(cmd)
-    assert any("could not read the bug's summary" in line for line in run.lines)
+def test_stored_auto_run_shows_the_agents_pick(isolated):
+    write_run(
+        isolated,
+        "etp-bug5-20261202-100000",
+        {"bug_id": 5, "etp": "auto"},
+        {"etp": "strict", "private": False, "etp_auto": True},
+    )
+    info = server.stored_run_info(isolated / "etp-bug5-20261202-100000")
+    assert info["params"]["etp"] == "strict" and info["params"]["etp_auto"] is True
 
 
-def test_auto_without_a_bug_id_is_strict(popen, monkeypatch):
-    fake_summary(monkeypatch, error=AssertionError("no bug to look up"))
-    run, cmd, _ = execute({"bug_data": "Strict ETP breaks it", "etp": "auto"})
-    assert run.params["etp"] == "strict" and "ETP=strict" in env_args(cmd)
-
-
-def test_auto_keeps_an_explicit_private_window(popen, monkeypatch):
-    fake_summary(monkeypatch, "site.example - Broken with Strict ETP")
-    run, cmd, _ = execute({"bug_id": 1, "etp": "auto", "private": True})
-    assert run.params["etp"] == "strict" and "PRIVATE=true" in env_args(cmd)
-
-
-def test_explicit_level_skips_the_lookup(popen, monkeypatch):
-    fake_summary(monkeypatch, error=AssertionError("looked up"))
-    run, cmd, _ = execute({"bug_id": 1, "etp": "off"})
-    assert "ETP=off" in env_args(cmd) and "etp_auto" not in run.params
-
-
-def test_compare_agent_drops_auto(popen, monkeypatch):
-    fake_summary(monkeypatch, error=AssertionError("looked up"))
+def test_compare_agent_gets_no_etp(popen):
     _, cmd, _ = execute(
         {"agent": "etp_compare", "url": "https://site.example/", "etp": "auto"}
     )
