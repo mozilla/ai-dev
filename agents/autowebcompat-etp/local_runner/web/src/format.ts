@@ -53,8 +53,8 @@ type ConfigParts = {
  * Firefox's ContentBlockingPrefs: Strict leaves out convenience.
  */
 export function defaultExceptions(etp: EtpChoice): [boolean, boolean] {
-  // Auto is most often Strict, so its checkboxes start from Strict's defaults;
-  // left alone they send nothing and the agent uses the picked level's.
+  // Auto's level isn't known yet; Strict's defaults are the likely ones. An
+  // override is still only sent when the user picks one.
   return [true, etp !== "strict" && etp !== "auto"];
 }
 
