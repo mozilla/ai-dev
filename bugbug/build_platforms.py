@@ -84,6 +84,11 @@ NEUTRAL_DIRECTORIES = (
 )
 NEUTRAL_FILES = ("stylelint-rollouts.config.js",)
 NEUTRAL_EXTENSIONS = (".md", ".rst")
+# The build files of a directory (moz.build, jar manifests) are only read by the builds building it, unlike
+# the test manifests, whose tests can run on platforms which don't build the files of their directory.
+BUILD_FILE_NAMES = ("moz.build",)
+BUILD_FILE_EXTENSIONS = (".mn",)
+TEST_DIRECTORY_NAMES = frozenset({"test", "tests", "gtest", "gtests", "mochitest"})
 # The Android Gradle builds also use files out of mobile/, which the Android build's index doesn't list
 # (e.g. Android Components packages the webcompat extension of browser/): the paths they refer to from
 # the source directory (see find_gradle_paths).
@@ -308,7 +313,7 @@ class BuildPlatforms:
         ) and not path.startswith(NOT_ANDROID_DIRECTORIES):
             return frozenset({"android"})
 
-        if os.path.splitext(path)[1] not in self.types:
+        if os.path.splitext(path)[1] not in self.types and not is_build_file(path):
             return ALL_PLATFORMS
 
         for directory in _ancestors(path):
@@ -338,3 +343,11 @@ def is_neutral(path: str) -> bool:
         or path in NEUTRAL_FILES
         or path.endswith(NEUTRAL_EXTENSIONS)
     )
+
+
+def is_build_file(path: str) -> bool:
+    """Whether a file is a build file of its directory (see BUILD_FILE_NAMES)."""
+    return (
+        os.path.basename(path) in BUILD_FILE_NAMES
+        or path.endswith(BUILD_FILE_EXTENSIONS)
+    ) and not TEST_DIRECTORY_NAMES & set(path.split("/")[:-1])

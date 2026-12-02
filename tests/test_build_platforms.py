@@ -63,7 +63,10 @@ def test_platforms() -> None:
     assert platforms("README.md") == set(ALL_PLATFORMS)
     # Files of types no build lists (e.g. inputs of code generation) aren't restricted by directory.
     assert platforms("browser/base/content/metrics.yaml") == set(ALL_PLATFORMS)
-    assert platforms("widget/cocoa/moz.build") == set(ALL_PLATFORMS)
+    # Build files, unlike test manifests, are only read by the builds building their directory.
+    assert platforms("widget/cocoa/moz.build") == {"macosx"}
+    assert platforms("widget/cocoa/jar.mn") == {"macosx"}
+    assert platforms("dom/media/gtest/moz.build") == set(ALL_PLATFORMS)
     # The Android apps' Kotlin, Java and Gradle files, except the HTML parser's Java code (translated to
     # C++).
     assert platforms(
