@@ -25,8 +25,8 @@ The "Quick start step" numbers below refer to the sections of the Quick start.
 
 1. **Tools (Quick start step 1).** Run the checks in step 1. If a tool is
    missing, list the missing ones and ask before installing anything. If
-   `docker info` fails, ask the user to start Docker Desktop or run `colima
-start --memory 8`. Don't start it unasked. Wait until they say it's
+   `docker info` fails, ask the user to run `colima start --memory 8`. Don't
+   start it unasked. Wait until they say it's
    running, then run `docker info` again. Without Docker, stop: the runner
    can't run anything.
 2. **Code (Quick start step 2).** If the current directory is already a
@@ -56,8 +56,8 @@ start --memory 8`. Don't start it unasked. Wait until they say it's
    is taken (`lsof -a -iTCP:8000 -sTCP:LISTEN` prints something), start it
    with `PORT=` set to a free port, and use that port instead of 8000 in the
    next two steps.
-7. **Check.** Within a few seconds the log shows either `Setup check
-passed.` or `WARNING:` lines, each naming the step to redo. Then check the
+7. **Check.** Within a few seconds the log shows either
+   `Setup check passed.` or `WARNING:` lines, each naming the step to redo. Then check the
    server and both keys:
 
    ```sh
@@ -92,13 +92,10 @@ every command from the repo root unless a step says otherwise.
   the Python code and installs the Python version it needs (3.14)
 - **[Node.js](https://nodejs.org/) 20 or newer** and
   **[pnpm](https://pnpm.io/installation)**, to build the UI
-- **Docker**: runs download a fresh Firefox Nightly inside a container. Any
-  engine works: [Docker Desktop](https://www.docker.com/products/docker-desktop/),
-  or [Colima](https://github.com/abiosoft/colima) (`brew install colima docker
-docker-compose`).
+- **Docker** with [Colima](https://github.com/abiosoft/colima) as the engine:
+  runs download a fresh Firefox Nightly inside a container.
 
-On macOS with [Homebrew](https://brew.sh/), one command installs everything
-except Docker Desktop:
+On macOS with [Homebrew](https://brew.sh/), one command installs everything:
 
 ```sh
 brew install git uv node pnpm colima docker docker-compose
@@ -151,9 +148,8 @@ Run the build again whenever you pull changes to the UI.
 
 ### 5. Start the runner
 
-Start the Docker engine first: open Docker Desktop, or with Colima run
-`colima start` (the default 2 GB of memory is tight for the image build, so
-`colima start --memory 8` is safer). Then:
+Start the Docker engine first with `colima start` (the default 2 GB of memory
+is tight for the image build, so `colima start --memory 8` is safer). Then:
 
 ```sh
 uv run --locked agents/autowebcompat-etp/local_runner/server.py
