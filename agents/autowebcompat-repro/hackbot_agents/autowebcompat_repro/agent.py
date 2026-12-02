@@ -18,6 +18,7 @@ from typing import Any
 
 from autowebcompat_tools import android_emulator
 from autowebcompat_tools.android_browser import AndroidBrowser, AndroidEnvironment
+from autowebcompat_tools.android_emulator import AndroidEmulator
 from autowebcompat_tools.browser import ChromeBrowsers, FirefoxBrowsers
 from autowebcompat_tools.environment import Environment
 from autowebcompat_tools.inputs import AutoWebcompatInput, BugDataInput, BugIdInput
@@ -25,6 +26,7 @@ from autowebcompat_tools.mcp_servers import (
     build_android_chrome_devtools_server,
     build_android_firefox_devtools_server,
     build_chrome_devtools_server,
+    build_emulator_server,
     build_firefox_devtools_server,
 )
 from autowebcompat_tools.result import ResultT
@@ -106,9 +108,16 @@ class Task(BaseTask[ResultT]):
         task_config: TaskConfig,
         run_tracker: RunTracker,
         firefox: Browser | None = None,
+        emulator: AndroidEmulator | None = None,
     ):
         super().__init__(task_config, run_tracker)
         self.android = isinstance(firefox, AndroidBrowser)
+        if emulator is not None:
+            self.add_mcp_server(
+                "android-emulator",
+                build_emulator_server(emulator),
+                ["mcp__android-emulator__restart_emulator"],
+            )
 
     def system_prompt(self) -> str:
         prompt = (HERE / "prompts" / "system.md").read_text()
@@ -238,8 +247,9 @@ class BugReproduction(Task):
         bugzilla_mcp_server: McpServerConfig,
         screenshot_dir: Path,
         chrome: Browser,
+        emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.input_data = input_data
         self.firefox_bin = browser_bin(firefox)
         self.chrome_bin = browser_bin(chrome)
@@ -347,8 +357,9 @@ class StepsReproduction(Task):
         run_tracker: RunTracker,
         firefox: Browser,
         steps: str,
+        emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -386,8 +397,9 @@ class ChromeMaskReproduction(Task):
         run_tracker: RunTracker,
         firefox: Browser,
         steps: str,
+        emulator: AndroidEmulator | None = None,
     ) -> None:
-        super().__init__(task_config, run_tracker, firefox)
+        super().__init__(task_config, run_tracker, firefox, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -613,6 +625,7 @@ async def run_autowebcompat_repro(
 
         android_requested = "android" in test_plan_result.affects_platforms
         android = android_requested and android_emulator.available()
+        emulator = None
         if android:
             logcat = Path(tempfile.mkdtemp(prefix="android-")) / "logcat.txt"
 
@@ -621,7 +634,7 @@ async def run_autowebcompat_repro(
                     publish_file("android-logcat.txt", logcat, "text/plain")
 
             resources.callback(publish_logcat)
-            firefox_browser, chrome_browser = resources.enter_context(
+            emulator, firefox_browser, chrome_browser = resources.enter_context(
                 AndroidEnvironment(logcat)
             )
         elif android_requested:
@@ -649,6 +662,7 @@ async def run_autowebcompat_repro(
                     bugzilla_mcp_server,
                     screenshots_dir,
                     chrome_browser.stable,
+                    emulator,
                 )
             else:
                 if initial_repro.script_path is not None:
@@ -670,6 +684,7 @@ async def run_autowebcompat_repro(
                     tracker,
                     browser,
                     initial_repro.steps,
+                    emulator,
                 )
             repro_results.set_result(channel, extra, await task.run())
 
@@ -724,6 +739,7 @@ async def run_autowebcompat_repro(
                 tracker,
                 browser,
                 repro_results.initial_repro.steps,
+                emulator,
             )
             repro_results.set_result(channel, "chrome-mask", await task.run())
 
