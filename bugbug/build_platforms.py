@@ -21,7 +21,7 @@ import os
 import zipfile
 from typing import Collection, Iterable, Iterator, Mapping
 
-import requests
+from bugbug import utils
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,9 @@ class _RemoteFile(io.RawIOBase):
     """A file read with HTTP range requests, to list the files of a remote zip without downloading it."""
 
     def __init__(self, url: str) -> None:
-        response = requests.head(url, allow_redirects=True, timeout=60)
+        # A session for the range requests of the file.
+        self.session = utils.get_session("taskcluster")
+        response = self.session.head(url, allow_redirects=True, timeout=60)
         response.raise_for_status()
         self.url = response.url
         self.size = int(response.headers["Content-Length"])
@@ -76,7 +78,7 @@ class _RemoteFile(io.RawIOBase):
         end = min(self.size, self.position + len(buffer))
         if end <= self.position:
             return 0
-        response = requests.get(
+        response = self.session.get(
             self.url,
             headers={
                 "Range": f"bytes={self.position}-{end - 1}",
@@ -101,7 +103,7 @@ def _job_files(job: str) -> set[str]:
             if not name.endswith("/") and not name.startswith("__GENERATED__/")
         }
 
-    response = requests.get(
+    response = utils.get_session("taskcluster").get(
         ARTIFACT_URL.format(job=job, artifact="chrome-map.json"), timeout=60
     )
     response.raise_for_status()
