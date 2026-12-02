@@ -106,17 +106,15 @@ class LandoClient:
     async def revert_commit(self, repo_name: str, commit: str) -> int:
         """Back out a recently landed ``commit`` from a repo; return the job id.
 
-        Lando runs ``git revert`` on the repo's head. Needs the headless API token.
+        Lando runs ``git revert`` on the repo's head.
         """
-        if not self.settings.headless_api_token:
-            raise LandoAPIError("LANDO_HEADLESS_API_TOKEN is not configured")
         payload = {"actions": [{"action": "revert", "commit": commit}]}
         async with httpx.AsyncClient(timeout=self.settings.timeout_seconds) as client:
             response = await client.post(
                 self.repo_url(repo_name),
                 json=payload,
                 headers={
-                    "Authorization": f"Bearer {self.settings.headless_api_token}",
+                    "Authorization": f"Bearer {self.settings.access_token}",
                     "User-Agent": self.settings.user_agent,
                 },
             )
