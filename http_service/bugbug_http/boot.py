@@ -451,6 +451,9 @@ def retrieve_build_platforms(
         logger.exception("Failed to find the files used by the Gradle builds")
         if "gradle" in previous:
             built["gradle"] = previous["gradle"]
+    # Keep the previous shared files, if they can't be retrieved (see build_platforms).
+    if "shared" not in built and "shared" in previous:
+        built["shared"] = previous["shared"]
     _write("build_platforms.json", json.dumps(built))
     logger.info("Retrieved the files built on %s.", ", ".join(sorted(built)))
 

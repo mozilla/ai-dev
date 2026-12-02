@@ -103,6 +103,21 @@ def test_retrieve_build_platforms_gradle_failures(
         assert "Failed to find the files used by the Gradle builds" in caplog.text
 
 
+def test_retrieve_build_platforms_keeps_shared_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with open("build_platforms.json", "w") as f:
+        json.dump({"shared": ["dom/metrics.yaml"], "gradle": ["widget/android"]}, f)
+    mock_gradle_paths(monkeypatch, lambda repo_dir, rev: ["widget/android"])
+
+    # The shared files can't be retrieved.
+    monkeypatch.setattr(boot.build_platforms, "retrieve_built_files", lambda: {})
+    boot.retrieve_build_platforms()
+    with open("build_platforms.json") as f:
+        assert json.load(f)["shared"] == ["dom/metrics.yaml"]
+
+
 def test_refresh_data_keeps_going_after_a_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

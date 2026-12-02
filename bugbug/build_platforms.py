@@ -17,6 +17,7 @@ A patch only touching files built on some platforms can only break those (e.g. w
 on macOS, gfx/layers/d3d11 only on Windows).
 """
 
+import ast
 import io
 import logging
 import os
@@ -55,10 +56,12 @@ ANDROID_EXTENSIONS = frozenset({".kt", ".kts", ".java", ".gradle"})
 ANDROID_DIRECTORIES = ("gradle/",)
 NOT_ANDROID_DIRECTORIES = ("parser/html/javasrc/",)
 # The directories of the code of a product, only built on its platforms (no Android build lists a file of
-# browser/, no desktop build a file of mobile/), except for the code generation inputs which might be used
-# by every product: YAML files (e.g. browser/base/content/metrics.yaml is in Glean's gecko_metrics).
+# browser/, no desktop build a file of mobile/), except for the code generation inputs used by every
+# product: Glean's metrics and pings sent by Gecko (e.g. browser/base/content/metrics.yaml), see
+# retrieve_shared_files. If they aren't known, every YAML file is considered shared.
 PRODUCT_DIRECTORIES = {"browser/": DESKTOP_PLATFORMS, "mobile/": frozenset({"android"})}
 YAML_EXTENSIONS = (".yaml", ".yml")
+GLEAN_INDEX_URL = "https://hg.mozilla.org/mozilla-central/raw-file/tip/toolkit/components/glean/metrics_index.py"
 # The Android Gradle builds also use files out of mobile/, which the Android build's index doesn't list
 # (e.g. Android Components packages the webcompat extension of browser/): the paths they refer to from
 # the source directory (see find_gradle_paths).
@@ -155,14 +158,43 @@ def find_gradle_paths(contents: Iterable[str]) -> list[str]:
     return sorted(paths)
 
 
+def retrieve_shared_files() -> list[str]:
+    """The YAML files from which code used by every product is generated: Glean's metrics and pings sent by Gecko.
+
+    They are the gecko_* lists of the Glean index (e.g. gecko_metrics, gecko_pings) of mozilla-central.
+    """
+    response = utils.get_session("hgmo").get(GLEAN_INDEX_URL, timeout=60)
+    response.raise_for_status()
+    files = set()
+    for node in ast.parse(response.text).body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id.startswith("gecko_")
+        ):
+            files.update(ast.literal_eval(node.value))
+    # The index always has some: none means it couldn't be parsed.
+    if not files:
+        raise ValueError("No gecko_* lists found in the Glean index")
+    return sorted(files)
+
+
 def retrieve_built_files() -> dict[str, list[str]]:
-    """The files built on each platform. Platforms whose files can't be retrieved are left out."""
+    """The files built on each platform, and the shared files (see retrieve_shared_files).
+
+    Platforms whose files can't be retrieved are left out, and so are the shared files.
+    """
     built = {}
     for platform, jobs in SEARCHFOX_JOBS.items():
         try:
             built[platform] = sorted(set().union(*(_job_files(job) for job in jobs)))
         except Exception:
             logger.exception("Failed to retrieve the files built on %s", platform)
+    try:
+        built["shared"] = retrieve_shared_files()
+    except Exception:
+        logger.exception("Failed to retrieve the shared files")
     return built
 
 
@@ -177,6 +209,8 @@ class BuildPlatforms:
     """The platforms building files, from the files built on each platform (see retrieve_built_files)."""
 
     def __init__(self, built: Mapping[str, Iterable[str]]) -> None:
+        # The shared YAML files (see retrieve_shared_files), None if they aren't known.
+        self.shared = frozenset(built["shared"]) if "shared" in built else None
         # The paths the Android Gradle builds use (see find_gradle_paths), None if they aren't known.
         gradle = built.get("gradle")
         self.gradle_files = frozenset(gradle) if gradle is not None else None
@@ -226,7 +260,9 @@ class BuildPlatforms:
         return any(path in files for files in self.files.values())
 
     def _shared(self, path: str) -> bool:
-        return path.endswith(YAML_EXTENSIONS)
+        return path.endswith(YAML_EXTENSIONS) and (
+            self.shared is None or path in self.shared
+        )
 
     def _platforms(self, path: str) -> frozenset[str]:
         listed = {p for p, files in self.files.items() if path in files}

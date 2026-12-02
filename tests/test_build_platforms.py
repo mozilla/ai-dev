@@ -8,6 +8,7 @@ import json
 import re
 import zipfile
 
+import pytest
 import responses
 
 from bugbug import build_platforms
@@ -88,6 +89,14 @@ def test_platforms() -> None:
         "android"
     }
     assert platforms("mobile/shared/modules/geckoview/metrics.yaml") == set(
+        ALL_PLATFORMS
+    )
+    # With the shared files known, the other YAML files of the products are only used by the products.
+    shared = {**BUILT, "shared": ["browser/base/content/metrics.yaml"]}
+    assert platforms("browser/base/content/metrics.yaml", shared) == set(ALL_PLATFORMS)
+    assert platforms("browser/components/newtab/metrics.yaml", shared) == DESKTOP
+    assert platforms("mobile/android/fenix/app/nimbus.fml.yaml", shared) == {"android"}
+    assert platforms("toolkit/components/glean/metrics.yaml", shared) == set(
         ALL_PLATFORMS
     )
     # Platforms whose files are unknown don't add other products' platforms.
@@ -214,7 +223,36 @@ def mock_artifacts(files_by_job: dict[str, list[str]]) -> None:
         )
 
 
+GLEAN_INDEX = """
+gecko_metrics = [
+    "browser/base/content/metrics.yaml",
+    "dom/metrics.yaml",
+]
+gecko_pings = ["toolkit/components/glean/pings.yaml"]
+firefox_desktop_metrics = ["browser/components/newtab/metrics.yaml"]
+"""
+
+
+def test_retrieve_shared_files() -> None:
+    responses.add(responses.GET, build_platforms.GLEAN_INDEX_URL, body=GLEAN_INDEX)
+    assert build_platforms.retrieve_shared_files() == [
+        "browser/base/content/metrics.yaml",
+        "dom/metrics.yaml",
+        "toolkit/components/glean/pings.yaml",
+    ]
+
+
+def test_retrieve_shared_files_without_lists() -> None:
+    # An index which can't be parsed anymore isn't taken as having no shared files.
+    responses.add(
+        responses.GET, build_platforms.GLEAN_INDEX_URL, body="metrics = load_index()\n"
+    )
+    with pytest.raises(ValueError):
+        build_platforms.retrieve_shared_files()
+
+
 def test_retrieve_built_files() -> None:
+    responses.add(responses.GET, build_platforms.GLEAN_INDEX_URL, body=GLEAN_INDEX)
     mock_artifacts(
         {
             "linux64-searchfox-debug": ["widget/gtk/nsWindow.cpp"],
@@ -242,4 +280,9 @@ def test_retrieve_built_files() -> None:
             "widget/cocoa/nsCocoaWindow.mm",
         ],
         "windows": ["widget/windows/nsWindow.cpp", "win64-searchfox-debug/browser.js"],
+        "shared": [
+            "browser/base/content/metrics.yaml",
+            "dom/metrics.yaml",
+            "toolkit/components/glean/pings.yaml",
+        ],
     }
