@@ -26,9 +26,8 @@ The "Quick start step" numbers below refer to the sections of the Quick start.
 1. **Tools (Quick start step 1).** Run the checks in step 1. If a tool is
    missing, list the missing ones and ask before installing anything. If
    `docker info` fails, ask the user to run `colima start --memory 8`. Don't
-   start it unasked. Wait until they say it's
-   running, then run `docker info` again. Without Docker, stop: the runner
-   can't run anything.
+   start it unasked. Wait until they say it's running, then run `docker info`
+   again. Without Docker, stop: the runner can't run anything.
 2. **Code (Quick start step 2).** If the current directory is already a
    clone of this repo (it has `agents/autowebcompat-etp`), use it and don't
    clone again.
@@ -57,8 +56,8 @@ The "Quick start step" numbers below refer to the sections of the Quick start.
    with `PORT=` set to a free port, and use that port instead of 8000 in the
    next two steps.
 7. **Check.** Within a few seconds the log shows either
-   `Setup check passed.` or `WARNING:` lines, each naming the step to redo. Then check the
-   server and both keys:
+   `Setup check passed.` or `WARNING:` lines, each saying what to fix. Then
+   check the server and both keys:
 
    ```sh
    curl -s http://127.0.0.1:8000/api/config   # setup_problems: [], has_* true
@@ -90,7 +89,7 @@ every command from the repo root unless a step says otherwise.
 - **git**
 - **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which runs
   the Python code and installs the Python version it needs (3.14)
-- **[Node.js](https://nodejs.org/) 20 or newer** and
+- **[Node.js](https://nodejs.org/) 22.12 or newer** (or 20.19+) and
   **[pnpm](https://pnpm.io/installation)**, to build the UI
 - **Docker** with [Colima](https://github.com/abiosoft/colima) as the engine:
   runs download a fresh Firefox Nightly inside a container.
@@ -215,8 +214,9 @@ Press Ctrl+C in the terminal running the server.
 - **The port is in use:** start the server on another port, e.g.
   `PORT=8010 uv run --locked agents/autowebcompat-etp/local_runner/server.py`,
   and open that port.
-- **"... missing (.env not found)" in the UI:** the `.env` file isn't in the
-  repo root, or a key is empty.
+- **"No .env file at ..." or "... is not set" in the UI or the server log:**
+  the `.env` file isn't in the repo root, or a key is empty. Restart the server
+  after fixing it.
 
 ## Target and baseline configurations
 
@@ -277,4 +277,11 @@ uv run --frozen --package hackbot-agent-autowebcompat-etp --with pytest \
   pytest -q agents/autowebcompat-etp/tests
 ```
 
-The local runner's tests are listed in its README.
+The local runner is a standalone script, so its tests bring their own
+dependencies:
+
+```sh
+uv run --no-project --python 3.14 --with pytest --with fastapi --with httpx \
+  --with python-dotenv --with pillow --with requests --with uvicorn \
+  --with anthropic pytest -q agents/autowebcompat-etp/local_runner/tests
+```
