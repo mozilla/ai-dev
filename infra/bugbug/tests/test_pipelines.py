@@ -18,6 +18,8 @@ from referencing.retrieval import to_cached_resource
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
+INFRA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
 SESSION = requests.Session()
 SESSION.mount(
     "https://community-tc.services.mozilla.com/",
@@ -61,8 +63,8 @@ def payload_schema():
 @pytest.mark.parametrize(
     "pipeline_file",
     (
-        os.path.realpath(os.path.join("infra/bugbug", f))
-        for f in os.listdir("infra/bugbug")
+        os.path.realpath(os.path.join(INFRA_DIR, f))
+        for f in os.listdir(INFRA_DIR)
         if f.endswith(".yml")
     ),
 )

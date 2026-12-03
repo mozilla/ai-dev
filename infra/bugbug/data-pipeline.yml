@@ -2007,7 +2007,7 @@ tasks:
             cd ai-dev &&
             git -c advice.detachedHead=false checkout ${version} &&
             python -c 'import os; print(os.environ.keys())' &&
-            bash ./scripts/integration_test.sh"
+            bash ./libs/bugbug/scripts/integration_test.sh"
         cache:
           bugbug-mercurial-repository: /cache
       metadata:

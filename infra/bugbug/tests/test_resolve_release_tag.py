@@ -4,8 +4,7 @@
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import pytest
-
-from infra.bugbug.resolve_release_tag import (
+from resolve_release_tag import (
     DEPLOY_METADATA_PATH,
     get_prod_version,
     resolve_tags,

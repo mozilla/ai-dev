@@ -273,10 +273,10 @@ Install the `perf-simulation` extra for optuna.
 
 ```sh
 cd ~/perf-alerts-sample
-uv run --extra perf-simulation bugbug-perf-scheduling-simulator simulate \
+uv run --package bugbug --extra perf-simulation bugbug-perf-scheduling-simulator simulate \
   --strategy production --strategy preset:perf_fixed_batch \
   --strategy time_since_batch:hours=4 --output simulate.json
-uv run --extra perf-simulation bugbug-perf-scheduling-simulator optimize \
+uv run --package bugbug --extra perf-simulation bugbug-perf-scheduling-simulator optimize \
   --family fixed_interval --family time_since_batch \
   --optimize-until 2026-09-01 --trials 60 --output optimize.json --markdown optimize.md
 ```

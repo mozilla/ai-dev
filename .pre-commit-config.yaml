@@ -5,7 +5,7 @@ repos:
       - id: prettier
         # hackbot-deploy's fixture is a byte-exact copy of a file from
         # webservices-infra, which formats JSON differently.
-        exclude: ^tests/fixtures/|^tools/hackbot-deploy/tests/fixtures/
+        exclude: ^libs/bugbug/tests/fixtures/|^tools/hackbot-deploy/tests/fixtures/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.21
     hooks:
@@ -22,13 +22,13 @@ repos:
       - id: check-symlinks
       - id: debug-statements
       - id: trailing-whitespace
-        exclude: ^tests/test_repository.py
+        exclude: ^libs/bugbug/tests/test_repository.py
       - id: check-yaml
       - id: mixed-line-ending
       - id: name-tests-test
         args: ["--django"]
       - id: check-json
-        exclude: ^tests/fixtures/
+        exclude: ^libs/bugbug/tests/fixtures/
       - id: check-vcs-permalinks
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
@@ -48,8 +48,8 @@ repos:
     hooks:
       - id: mypy
         name: mypy-bugbug
-        files: ^bugbug/|^scripts/|^tests/
-        entry: mypy bugbug/ scripts/ tests/
+        files: ^libs/bugbug/|^infra/bugbug/
+        entry: mypy libs/bugbug/bugbug/ libs/bugbug/scripts/ libs/bugbug/tests/ infra/bugbug/
         pass_filenames: false
         additional_dependencies:
           - types-pkg_resources==0.1.2

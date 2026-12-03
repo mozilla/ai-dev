@@ -10,28 +10,47 @@ import shutil
 import jsone
 import jsonschema
 import pytest
+from set_hook_version import set_hook
 
-from infra.bugbug.set_hook_version import set_hook
+INFRA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+REPO_ROOT = os.path.join(INFRA_DIR, "..", "..")
 
-with open(os.path.join("VERSION")) as f:
+with open(os.path.join(REPO_ROOT, "libs", "bugbug", "VERSION")) as f:
     version = f.read().strip()
 
 parameters = [
-    (os.path.realpath("infra/bugbug/taskcluster-hook-data-pipeline.json"), {}),
-    (os.path.realpath("infra/bugbug/taskcluster-hook-check-models-start.json"), {}),
     (
-        os.path.realpath("infra/bugbug/taskcluster-hook-classify-patch.json"),
+        os.path.realpath(
+            os.path.join(INFRA_DIR, "taskcluster-hook-data-pipeline.json")
+        ),
+        {},
+    ),
+    (
+        os.path.realpath(
+            os.path.join(INFRA_DIR, "taskcluster-hook-check-models-start.json")
+        ),
+        {},
+    ),
+    (
+        os.path.realpath(
+            os.path.join(INFRA_DIR, "taskcluster-hook-classify-patch.json")
+        ),
         {"PHABRICATOR_DEPLOYMENT": "prod", "DIFF_ID": 123},
     ),
-    (os.path.realpath("infra/bugbug/taskcluster-hook-landings-risk-report.json"), {}),
+    (
+        os.path.realpath(
+            os.path.join(INFRA_DIR, "taskcluster-hook-landings-risk-report.json")
+        ),
+        {},
+    ),
 ]
 
-for infra_path in os.listdir("infra/bugbug"):
+for infra_path in os.listdir(INFRA_DIR):
     if not infra_path.startswith("taskcluster-hook-"):
         continue
 
     assert any(
-        path == os.path.realpath(os.path.join("infra/bugbug", infra_path))
+        path == os.path.realpath(os.path.join(INFRA_DIR, infra_path))
         for path, payload in parameters
     ), f"{infra_path} not found"
 
