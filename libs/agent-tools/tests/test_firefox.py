@@ -90,7 +90,7 @@ async def test_bootstrap_runs_non_interactively(tmp_path):
     assert result["success"]
     assert result["message"] == "mach bootstrap completed successfully"
     assert (tmp_path / "mach.log").read_text().splitlines() == [
-        "--no-interactive bootstrap --application-choice=browser"
+        "--no-interactive bootstrap --application-choice=browser --no-system-changes"
     ]
 
 
