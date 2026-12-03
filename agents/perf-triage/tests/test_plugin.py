@@ -80,6 +80,19 @@ def test_an_explicit_rankings_path_is_kept(baked, monkeypatch):
     assert os.environ["PERF_TRIAGE_TOP_SITES"] == "/elsewhere.json"
 
 
+def test_a_plugin_without_the_rankings_stops_the_run(baked):
+    (baked / "data" / "top_sites.json").unlink()
+    with pytest.raises(RuntimeError, match="no perf plugin"):
+        plugin.ensure_perf_plugin()
+
+
+def test_a_local_checkout_without_the_rankings_stops_the_run(baked, local, monkeypatch):
+    (local / "data" / "top_sites.json").unlink()
+    monkeypatch.setenv("PERF_PLUGIN_LOCAL_DIR", "/Users/me/checkout/plugins/perf")
+    with pytest.raises(RuntimeError, match="is not the perf plugin"):
+        plugin.ensure_perf_plugin()
+
+
 def test_no_plugin_stops_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin, "BAKED_PERF_PLUGIN_DIR", tmp_path / "missing")
     with pytest.raises(RuntimeError, match="no perf plugin"):
