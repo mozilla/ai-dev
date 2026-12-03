@@ -14,6 +14,26 @@ class RunStatus(str, Enum):
     timed_out = "timed_out"
 
 
+class Source(str, Enum):
+    """Where a run was triggered from."""
+
+    ui = "ui"
+    bugzilla = "bugzilla"
+    phabricator = "phabricator"
+    github = "github"
+    slack = "slack"
+
+
+class IdentityProvider(str, Enum):
+    """The service an account's identity belongs to."""
+
+    google = "google"
+    bugzilla = "bugzilla"
+    phabricator = "phabricator"
+    github = "github"
+    slack = "slack"
+
+
 class AgentInputs(BaseModel):
     """Run-level inputs shared by every agent."""
 
@@ -74,6 +94,7 @@ class RunDoc(BaseModel):
     inputs: dict[str, Any]
     requested_by: str | None = None
     requested_via: str | None = None
+    source: Source | None = None
     dedupe_key: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -82,6 +103,21 @@ class RunDoc(BaseModel):
     summary: RunSummary | None = None
     artifacts: list[ArtifactRef] = []
     error: str | None = None
+
+
+class BugRun(BaseModel):
+    run_id: UUID
+    agent: str
+    status: RunStatus
+    source: Source | None = None
+    origin_note: str
+    bug_id: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BugRuns(BaseModel):
+    runs: list[BugRun]
 
 
 # --- Per-agent input schemas ---

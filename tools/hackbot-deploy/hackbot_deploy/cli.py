@@ -13,7 +13,7 @@ from typing import Annotated, Any
 
 import typer
 
-from hackbot_deploy import deploy, manifest, release
+from hackbot_deploy import build_tokens, deploy, manifest, release
 from hackbot_deploy.gcp import GoogleCloud
 
 EXIT_WAITING_FOR_INFRA = 3
@@ -293,6 +293,60 @@ def release_plan(
     output.write_text("".join(f"{item.line()}\n" for item in planned))
 
 
+@app.command()
+def check_build(agents_dir: AgentsDir = Path("agents")) -> None:
+    """Check every agent's [build] table, as the Tokens step will read it.
+
+    Run by pre-commit, so a bad table fails review rather than a release, where
+    it would stop every agent in the build.
+    """
+    invalid = 0
+    for path in sorted(agents_dir.glob("*/hackbot.toml")):
+        try:
+            build_tokens.load(path)
+        except build_tokens.BuildTokensError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            invalid += 1
+    if invalid:
+        raise typer.Exit(1)
+
+
+@app.command("build-tokens")
+def build_tokens_(
+    plan: Annotated[Path, typer.Option(help="The release plan.")],
+    output: Annotated[
+        Path, typer.Option(help="Where to write one token file per agent.")
+    ],
+    connection: Annotated[
+        str, typer.Option(help="The build's GitHub connection.")
+    ] = "github-mozilla",
+    project: Annotated[str, typer.Option(envvar="PROJECT_ID")] = "",
+    location: Annotated[str, typer.Option(envvar="LOCATION")] = "",
+    root: Root = Path("."),
+) -> None:
+    """Get read tokens for the agents in a plan whose [build] table names a repository.
+
+    Cloud Build only (build_tokens.py). An agent that gets none fails to build,
+    and the release reports it; the rest carry on.
+    """
+    agents = [
+        item.name
+        for line in plan.read_text().splitlines()
+        if line.strip()
+        for item in [release.Planned.parse(line)]
+        if item.name.startswith(f"{deploy.AGENTS}/")
+    ]
+    configs = {a: build_tokens.load(root / a / "hackbot.toml") for a in agents}
+    needing = {a: c for a, c in configs.items() if c.github}
+    if not needing:
+        print("no agent needs a token", file=sys.stderr)
+        return
+    if not (project and location):
+        raise build_tokens.BuildTokensError("needs PROJECT_ID and LOCATION")
+    token = build_tokens.cloud_build_token(project, location, connection)
+    build_tokens.write_tokens(needing, output, token)
+
+
 @app.command("release")
 def release_(
     env: EnvOption,
@@ -458,7 +512,11 @@ def main(argv: list[str] | None = None) -> int:
     except deploy.WaitingForInfra as exc:
         print(f"waiting for infra: {exc}", file=sys.stderr)
         return EXIT_WAITING_FOR_INFRA
-    except (deploy.DeployError, manifest.ManifestError) as exc:
+    except (
+        deploy.DeployError,
+        manifest.ManifestError,
+        build_tokens.BuildTokensError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

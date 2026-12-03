@@ -13,23 +13,28 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import gcs, jobs, pubsub
+from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
 from app.agents import AGENT_REGISTRY, AgentSpec, model_to_env
 from app.auth import require_api_key
 from app.config import settings
 from app.database.connection import get_db
-from app.database.models import Run, RunAction
+from app.database.models import Account, Run, RunAction
 from app.hackbot_client import get_hackbot_client
 from app.jobs import ExecutionStatus
 from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
+    BugRun,
+    BugRuns,
+    IdentityProvider,
     RunActionDoc,
     RunDoc,
     RunRef,
     RunStatus,
     RunSummary,
+    Source,
 )
 
 log = logging.getLogger(__name__)
@@ -105,11 +110,19 @@ async def create_run(
     payload: dict,
     db: Annotated[AsyncSession, Depends(get_db)],
     requested_via: Annotated[str | None, Depends(require_api_key)],
+    account_id: Annotated[int | None, Depends(get_account_id)],
     on_behalf_of: Annotated[
         UserEmail,
         Header(
             alias="X-On-Behalf-Of",
             description="Email of the user this run is requested for.",
+        ),
+    ] = None,
+    source: Annotated[
+        Source | None,
+        Header(
+            alias="Hackbot-Source",
+            description="Where the run was triggered from, e.g. `bugzilla`.",
         ),
     ] = None,
     dedupe_key: Annotated[
@@ -143,8 +156,17 @@ async def create_run(
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
 
+    # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
+    # the UI's email to a google account, as the migration did for past runs.
+    if account_id is None and on_behalf_of:
+        account_id = await find_or_create_account(
+            db, IdentityProvider.google, on_behalf_of, on_behalf_of
+        )
+        source = Source.ui
+
     run_id = uuid.uuid7()
     results_prefix = gcs.run_prefix(str(run_id))
+    dumped_inputs = inputs.model_dump(mode="json")
 
     claim = (
         pg_insert(Run)
@@ -152,9 +174,12 @@ async def create_run(
             run_id=run_id,
             agent=agent.name,
             status=RunStatus.pending.value,
-            inputs=inputs.model_dump(mode="json"),
+            inputs=dumped_inputs,
+            bug_id=dumped_inputs.get("bug_id"),
             requested_by=on_behalf_of,
             requested_via=requested_via,
+            source=source,
+            account_id=account_id,
             dedupe_key=dedupe_key,
             results_prefix=results_prefix,
             artifacts=[],
@@ -273,6 +298,53 @@ async def list_runs(
     )
     result = await db.execute(stmt)
     return [RunDoc.model_validate(r) for r in result.scalars()]
+
+
+_SOURCE_LABELS = {
+    Source.ui: "Hackbot UI",
+    Source.bugzilla: "Bugzilla",
+    Source.phabricator: "Phabricator",
+    Source.github: "GitHub",
+    Source.slack: "Slack",
+}
+
+
+def _origin_note(source: Source | None, username: str | None) -> str:
+    if source is None:
+        return "Hackbot"
+    label = _SOURCE_LABELS.get(source, source.value)
+    if not username:
+        return label
+    # Google usernames are still emails
+    return f"{label} by {username.split('@')[0]}"
+
+
+@router.get("/bugs/{bug_id}/runs")
+async def list_bug_runs(
+    bug_id: int, db: Annotated[AsyncSession, Depends(get_db)]
+) -> BugRuns:
+    stmt = (
+        select(Run, Account.username)
+        .outerjoin(Account, Account.id == Run.account_id)
+        .where(Run.bug_id == bug_id)
+        .order_by(Run.created_at.desc(), Run.run_id.desc())
+    )
+    result = await db.execute(stmt)
+    return BugRuns(
+        runs=[
+            BugRun(
+                run_id=run.run_id,
+                agent=run.agent,
+                status=run.status,
+                source=run.source,
+                origin_note=_origin_note(run.source, username),
+                bug_id=run.bug_id,
+                created_at=run.created_at,
+                updated_at=run.updated_at,
+            )
+            for run, username in result.all()
+        ]
+    )
 
 
 @router.get("/runs/{run_id}")
