@@ -43,6 +43,23 @@ def test_check_build_reports_every_invalid_table(tmp_path, capsys):
     assert "good" not in err and "plain" not in err
 
 
+def test_check_build_names_a_file_that_is_not_valid_toml_and_carries_on(
+    tmp_path, capsys
+):
+    _agent(tmp_path, "a-broken", '[[build.github]]\nrepository = "mozilla/x\n')
+    _agent(
+        tmp_path,
+        "b-bad-rev",
+        '[[build.github]]\nrepository = "mozilla/x"\nrev = "main"\n',
+    )
+
+    assert _run(["check-build", "--agents-dir", str(tmp_path / "agents")]) == 1
+    err = capsys.readouterr().err
+    assert "agents/a-broken/hackbot.toml: not valid TOML" in err
+    # The broken file doesn't stop the check of the ones after it.
+    assert "agents/b-bad-rev/hackbot.toml: invalid [build] table" in err
+
+
 def test_check_build_passes_when_every_table_is_valid(tmp_path):
     _agent(tmp_path, "good", PLUGINS)
     _agent(tmp_path, "plain", NO_BUILD)

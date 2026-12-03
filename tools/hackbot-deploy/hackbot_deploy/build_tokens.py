@@ -47,7 +47,10 @@ class BuildConfig(_Strict):
 def load(path: Path) -> BuildConfig:
     """The ``[build]`` table of one ``hackbot.toml``; empty without one."""
     with path.open("rb") as fh:
-        data = tomllib.load(fh)
+        try:
+            data = tomllib.load(fh)
+        except tomllib.TOMLDecodeError as exc:
+            raise BuildTokensError(f"{path}: not valid TOML: {exc}") from exc
     try:
         return BuildConfig.model_validate(data.get("build", {}))
     except ValidationError as exc:
