@@ -16,16 +16,10 @@ from lando_client import (
 )
 from lando_client import client as client_module
 from pydantic import ValidationError
-from tenacity import wait_none
 
 
 def _client(**kwargs) -> LandoClient:
     return LandoClient(LandoSettings(access_token="token", **kwargs))
-
-
-@pytest.fixture(autouse=True)
-def _no_retry_wait(monkeypatch):
-    monkeypatch.setattr(LandoClient.request.retry, "wait", wait_none())
 
 
 def _capture_post(monkeypatch, *answers: httpx.Response | Exception) -> dict:
@@ -207,7 +201,7 @@ async def _revert(monkeypatch, *answers) -> tuple[dict, int | Exception]:
 
 
 @pytest.mark.parametrize("status", [400, 403, 404])
-async def test_a_rejected_request_is_not_resent(monkeypatch, status):
+async def test_a_rejected_request_raises_a_request_error(monkeypatch, status):
     captured, result = await _revert(
         monkeypatch, httpx.Response(status, json={"details": "no"})
     )
@@ -217,43 +211,10 @@ async def test_a_rejected_request_is_not_resent(monkeypatch, status):
     assert captured["calls"] == 1
 
 
-async def test_a_503_while_lando_deploys_is_resent(monkeypatch):
-    captured, result = await _revert(
-        monkeypatch,
-        httpx.Response(503, text="<html>Service Unavailable</html>"),
-        httpx.Response(202, json={"job_id": 5}),
-    )
-
-    assert result == 5
-    assert captured["calls"] == 2
-
-
-async def test_a_lasting_outage_gives_up_as_unavailable(monkeypatch):
-    captured, result = await _revert(
-        monkeypatch, httpx.Response(503, text="<html>Service Unavailable</html>")
-    )
-
-    assert isinstance(result, LandoUnavailableError)
-    assert result.status == 503
-    assert captured["calls"] == 4
-
-
-@pytest.mark.parametrize("status", [500, 502, 504])
-async def test_a_server_error_that_may_have_queued_the_job_is_not_resent(
-    monkeypatch, status
-):
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+async def test_a_server_error_raises_unavailable_and_is_not_resent(monkeypatch, status):
     captured, result = await _revert(monkeypatch, httpx.Response(status))
 
     assert isinstance(result, LandoUnavailableError)
+    assert result.status == status
     assert captured["calls"] == 1
-
-
-async def test_a_refused_connection_is_resent(monkeypatch):
-    captured, result = await _revert(
-        monkeypatch,
-        httpx.ConnectError("refused"),
-        httpx.Response(202, json={"job_id": 5}),
-    )
-
-    assert result == 5
-    assert captured["calls"] == 2
