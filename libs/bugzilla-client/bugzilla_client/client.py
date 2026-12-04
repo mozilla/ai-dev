@@ -94,10 +94,9 @@ def _is_transient(exc: BaseException, *, is_read: bool) -> bool:
 class BugzillaClient:
     def __init__(self, settings: BugzillaSettings | None = None) -> None:
         self._settings = settings or BugzillaSettings.from_env()
-        headers = {
-            "X-Bugzilla-API-Key": self._settings.api_key,
-            "User-Agent": self._settings.user_agent,
-        }
+        headers = {"User-Agent": self._settings.user_agent}
+        if self._settings.api_key is not None:
+            headers["X-Bugzilla-API-Key"] = self._settings.api_key
         if self._settings.edge_key:
             headers["Mozilla-Edge-Key"] = self._settings.edge_key
         self._http = httpx.AsyncClient(
