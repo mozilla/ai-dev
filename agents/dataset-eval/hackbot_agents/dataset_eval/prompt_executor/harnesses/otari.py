@@ -144,6 +144,14 @@ def new_tag() -> str:
     return f"{TAG}={uuid.uuid4()}"
 
 
+def headers(tag: str) -> dict[str, str]:
+    """A run's request headers; its conversation id keeps it on one provider's cache."""
+    return {
+        "Otari-Tags": tag,
+        "Otari-Conversation-Id": f"hackbot-{tag.partition('=')[2]}",
+    }
+
+
 def usage_of(
     summary: dict, name: str
 ) -> tuple[dict[str, dict[str, int]], float | None]:
