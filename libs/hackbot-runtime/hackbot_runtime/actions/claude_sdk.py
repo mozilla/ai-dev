@@ -10,6 +10,7 @@ from pathlib import Path
 from agent_tools.claude_sdk import build_sdk_server
 from agent_tools.registry import tool_name_for
 
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ACTIONS_SERVER_NAME
 from hackbot_runtime.actions.recorder import ActionsRecorder
 from hackbot_runtime.actions.tools import ACTIONS_INSTRUCTIONS, action_tools
@@ -17,7 +18,7 @@ from hackbot_runtime.actions.tools import ACTIONS_INSTRUCTIONS, action_tools
 
 def actions_server_for(
     recorder: ActionsRecorder | None,
-    types: list[str] | None = None,
+    types: list[ActionType] | None = None,
     *,
     fallback_artifacts_dir: Path = Path("artifacts"),
 ):

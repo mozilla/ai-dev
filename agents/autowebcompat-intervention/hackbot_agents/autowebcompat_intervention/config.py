@@ -1,5 +1,7 @@
 """Tool name lists and the webcompat prefs the agent toggles."""
 
+from hackbot_runtime.action_types import ActionType
+
 BUGZILLA_READ_TOOLS = [
     "mcp__bugzilla__search_bugs",
     "mcp__bugzilla__get_bugs",
@@ -47,14 +49,12 @@ DEVTOOLS_TOOLS = [
 ]
 
 # Allowed actions for new invervention creation
-INTERVENTION_ACTIONS = [
-    "phabricator.submit_patch",
-]
+INTERVENTION_ACTIONS = [ActionType.PHABRICATOR_SUBMIT_PATCH]
 
 # Allowed follow-up actions for existing intervention
 FOLLOW_UP_ACTIONS = [
-    "phabricator.update_patch",
-    "phabricator.add_comment",
+    ActionType.PHABRICATOR_UPDATE_PATCH,
+    ActionType.PHABRICATOR_ADD_COMMENT,
 ]
 
 # Artifact builds download the binaries of the nearest ancestor commit that was

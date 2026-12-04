@@ -16,12 +16,9 @@ from typing import Annotated, Any
 from agent_tools.registry import ToolError, tool, tools_in
 from pydantic import Field
 
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions.recorder import ActionsRecorder, confirmation
 
-UPDATE_BUG_ACTION_TYPE = "bugzilla.update_bug"
-ADD_COMMENT_ACTION_TYPE = "bugzilla.add_comment"
-ADD_ATTACHMENT_ACTION_TYPE = "bugzilla.add_attachment"
-CREATE_BUG_ACTION_TYPE = "bugzilla.create_bug"
 
 _COMMENT_FOOTER = (
     "If you'd like to provide feedback on this comment, please use the 👍 or 👎 "
@@ -61,7 +58,7 @@ async def update_bug(
     Recorded into the run summary for human review — does not modify Bugzilla.
     """
     action = recorder.record(
-        UPDATE_BUG_ACTION_TYPE,
+        ActionType.BUGZILLA_UPDATE_BUG,
         {"bug_id": bug_id, "changes": changes},
         reasoning=reasoning,
     )
@@ -90,7 +87,7 @@ async def add_comment(
     """
     text_with_footer = text.rstrip() + "\n\n---\n\n" + _COMMENT_FOOTER
     action = recorder.record(
-        ADD_COMMENT_ACTION_TYPE,
+        ActionType.BUGZILLA_ADD_COMMENT,
         {"bug_id": bug_id, "text": text_with_footer, "is_private": is_private},
         reasoning=reasoning,
     )
@@ -176,7 +173,7 @@ async def add_attachment(
         params["comment"] = comment
 
     action = recorder.record(
-        ADD_ATTACHMENT_ACTION_TYPE,
+        ActionType.BUGZILLA_ADD_ATTACHMENT,
         params,
         reasoning=reasoning,
         attachments={"file": Path(file_path)},
@@ -225,8 +222,8 @@ async def create_bug(
     for k, v in (extra or {}).items():
         body.setdefault(k, v)
 
-    action = recorder.record(CREATE_BUG_ACTION_TYPE, body, reasoning=reasoning)
+
+    action = recorder.record(ActionType.BUGZILLA_CREATE_BUG, body, reasoning=reasoning)
     return confirmation(action)
 
 
-TOOLS = tools_in(__name__)
