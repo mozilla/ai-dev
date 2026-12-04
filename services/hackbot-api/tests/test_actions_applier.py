@@ -430,6 +430,23 @@ def test_the_real_frontend_triage_spec_asks_for_consent():
     assert spec.auto_apply_requires_consent is True
 
 
+def test_gecko_triage_applies_only_when_hackbot_and_the_team_both_allow_it():
+    # A gecko-triage run reports `findings.auto_apply` true only when its team sets
+    # `auto_apply = true` in team.toml, and false for a team with `auto_apply = false`
+    # (agents/gecko-triage/tests/test_no_team.py). Hackbot's own switch is checked first.
+    off = AGENT_REGISTRY["gecko-triage"]
+    on = replace(off, auto_apply_actions=True)
+    team_allows, team_refuses = (
+        _run_with_findings(auto_apply=True),
+        _run_with_findings(auto_apply=False),
+    )
+    assert off.auto_apply_requires_consent is True
+    assert not _auto_applies(off, team_allows)
+    assert not _auto_applies(off, team_refuses)
+    assert _auto_applies(on, team_allows)
+    assert not _auto_applies(on, team_refuses)
+
+
 def test_which_agents_auto_apply_without_asking_for_consent():
     # `bug-fix` auto-applies whatever it records, and the apply step dispatches
     # against hackbot-api's *global* handler registry — creating bugs, attaching
