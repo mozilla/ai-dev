@@ -8,22 +8,12 @@ either with ``async with`` or by calling :meth:`LandoClient.close`.
 """
 
 import base64
-import logging
 from types import TracebackType
 from typing import Any, Self
 
 import httpx
-from tenacity import (
-    RetryCallState,
-    before_sleep_log,
-    retry,
-    stop_after_attempt,
-    wait_exponential_jitter,
-)
 
 from lando_client.config import LandoSettings
-
-log = logging.getLogger(__name__)
 
 TREEHERDER_URL = "https://treeherder.mozilla.org"
 
@@ -46,22 +36,6 @@ class LandoRequestError(LandoAPIError):
 
 class LandoUnavailableError(LandoAPIError):
     """A 5xx or a rate limit: Lando could not handle the request now, e.g. while deploying."""
-
-
-def _should_retry(state: RetryCallState) -> bool:
-    exc = state.outcome.exception() if state.outcome else None
-    return exc is not None and _never_reached_lando(exc)
-
-
-def _never_reached_lando(exc: BaseException) -> bool:
-    """Whether resending is safe: Lando surely did not act on the request.
-
-    Lando answers 503 while it deploys. After a 500, 502 or 504 the job may have
-    been created, and resending could queue a second backout.
-    """
-    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
-        return True
-    return isinstance(exc, LandoUnavailableError) and exc.status in {429, 503}
 
 
 def encode_patch(patch: bytes) -> str:
@@ -120,20 +94,12 @@ class LandoClient:
             f"&landoCommitID={job_id}"
         )
 
-    @retry(
-        retry=_should_retry,
-        stop=stop_after_attempt(4),
-        wait=wait_exponential_jitter(max=15),
-        before_sleep=before_sleep_log(log, logging.WARNING),
-        reraise=True,
-    )
     async def request(
         self, method: str, path: str, /, *, json: dict[str, Any]
     ) -> dict[str, Any]:
         """Call an API endpoint (relative to ``/api/``) and return its JSON body.
 
-        A request Lando never received (a refused connection, a 503 or a rate
-        limit) is resent with exponential backoff.
+        Nothing is resent: Lando's write endpoints are not idempotent.
 
         Raises :class:`LandoRequestError` for a 4xx, :class:`LandoUnavailableError`
         for a 5xx or a 429, and :class:`LandoAPIError` for an unusable answer.
