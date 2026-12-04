@@ -248,6 +248,13 @@ class GeckoTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+class HackbotCapableInputs(AgentInputs):
+    bug_id: int
+    model: str | None = None
+    max_turns: int | None = None
+    effort: str | None = None
+
+
 class PerfTriageInputs(AgentInputs):
     bug_id: int
     model: str | None = None

@@ -639,6 +639,7 @@ async def test_other_agents_do_not_auto_apply():
         "autowebcompat-intervention",
         "bug-fix",
         "frontend-triage",
+        "hackbot-capable",
         "perf-triage",
     }
     assert AGENT_REGISTRY["test-repair"].always_apply_actions == {
