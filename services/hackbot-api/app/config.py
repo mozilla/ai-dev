@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     gcp_project: str = ""
     gcp_region: str = "us-central1"
     results_bucket: str = ""
+    # Holds the files callers attach to runs, under `uploads/<upload id>/<name>`.
+    inputs_bucket: str = ""
 
     # Cloud SQL Postgres
     cloud_sql_instance: str = ""
@@ -141,6 +143,11 @@ class Settings(BaseSettings):
     # How long a Cloud Batch job may wait for its VM and image before the
     # agent starts, on top of its run time, for the signed upload policy.
     batch_queue_allowance_seconds: int = 10 * 60
+
+    # Largest file a caller may attach to a run.
+    input_attachment_max_bytes: int = 25 * 1024 * 1024
+    # How long a caller has to upload a file once it has its upload URL.
+    input_attachment_upload_url_seconds: int = 15 * 60
 
     # Largest run artifact an action handler downloads unless it asks for a
     # different limit. Guards against loading something like a multi-GB patch
