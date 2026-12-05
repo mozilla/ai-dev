@@ -73,13 +73,20 @@ Two things those files do not tell you:
   `BUGZILLA_WEBHOOK_SECRET` → `bugzilla_webhook.secret`, `SLACK_SIGNING_SECRET` →
   `slack.signing_secret`.
 - **An agent container's env arrives from three places.** Per-execution overrides from the
-  API (`RUN_ID`, the results bucket/prefix/policy, one var per input-schema field, and
-  `PARENT_ARTIFACTS` for a chained run); static
+  API (`RUN_ID`, the results bucket/prefix/policy, one var per input-schema field,
+  `PARENT_ARTIFACTS` for a chained run, and `INPUT_ATTACHMENTS` for a run with
+  attachments); static
   Job env fixed at deploy time (`BROKER_URL`, `SOURCE_REPO`, the Anthropic federation ids,
   `OPENAI_FEDERATION_RULE_ID`, `OTARI_FEDERATION_RULE_ID`, `WEAVE_PROJECT`); and local-only
   fallbacks (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OTARI_API_KEY`, `WANDB_API_KEY`,
   `ARTIFACTS_DIR`). Only the first
   varies per run.
+
+**Run attachments need their own bucket.** Set `INPUTS_BUCKET` on `hackbot-api`. The API's
+service account needs to create and read objects in it, and to sign URLs for them. Agents
+need no access, since they read their files through signed URLs. Browsers upload to it
+directly, so its CORS config must allow `PUT` from the UI's origin with the `Content-Type`
+and `x-goog-content-length-range` headers. Files are kept so retriggers can reuse them.
 
 The listener also honours `DRY_RUN=true`, which logs intended calls without POSTing them.
 

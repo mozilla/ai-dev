@@ -10,6 +10,7 @@ component that knows the agent catalog, and the only writer of run state.
 | Method | Path                              | Does                                                                 |
 | ------ | --------------------------------- | -------------------------------------------------------------------- |
 | GET    | `/agents`                         | The catalog, each with its input JSON schema                         |
+| POST   | `/agents/{agent}/attachments`     | Signed upload URLs for files to attach to a run                      |
 | POST   | `/agents/{agent}/runs`            | Validate inputs, create a run, start an execution                    |
 | GET    | `/runs`                           | List runs; filter by `agent`, `status`, `requested_by`, `dedupe_key` |
 | GET    | `/runs/{run_id}`                  | One run: status, inputs, summary, artifacts                          |
@@ -29,6 +30,9 @@ agent lists in `always_apply_actions`; otherwise, the agent's existing auto-appl
 decides. The value is stored with the run inputs so it remains available at completion,
 but it is not forwarded to the agent environment or prompt. Retriggers preserve the value
 because they reuse the original inputs.
+
+Some agents accept files, such as screenshots or documents, next to their inputs (see
+[Attachments](#attachments)).
 
 Artifact downloads are restricted to artifacts already listed on the run, which both scopes
 the download to that run's prefix and prevents probing unrelated objects.
@@ -62,6 +66,27 @@ it, and it **commits** before the dispatch, so no transaction is held open acros
 Cloud Run (the pool is 5 plus 5 overflow) and the row survives a crash mid-dispatch. Neither
 is what makes deduplication correct, the unique index is. The cost is that a crash in between
 leaves a pending run with no execution, which the stale-run sweep finalizes.
+
+## Attachments
+
+Files never pass through the API. A caller attaches them in three steps:
+
+1. **Ask for upload URLs.** `POST /agents/{agent}/attachments` with
+   `{"files": [{"name", "size", "content_type"}]}`. The API checks there are at most 10
+   files, that their names are unique and safe to use as file names, and that each is under
+   `INPUT_ATTACHMENT_MAX_BYTES`. It answers with a signed `PUT` URL, the headers to send,
+   and a `key` per file. Agents that don't accept attachments answer 422.
+2. **Upload.** `PUT` each file to its URL with exactly those headers. The URLs expire after
+   `INPUT_ATTACHMENT_UPLOAD_URL_SECONDS`, and GCS refuses a file over the size limit.
+3. **Start the run** with `"attachments": [{"key": ...}]` in its inputs.
+
+The API checks each key was uploaded and is under the limit (422 if not), then saves only
+the `name`, `content_type`, `key` and `size` with the run's inputs. The agent gets a signed
+download URL per file in `INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an
+hour. A retrigger sends the saved inputs back, so it reuses the same files with fresh URLs.
+
+Files are stored in `INPUTS_BUCKET` under `uploads/<upload id>/<name>`, one upload id per
+request in step 1.
 
 ## Deduplication
 
