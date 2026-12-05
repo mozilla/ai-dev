@@ -3,7 +3,14 @@ from enum import Enum
 from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 class RunStatus(str, Enum):
@@ -38,6 +45,99 @@ class AgentInputs(BaseModel):
     """Run-level inputs shared by every agent."""
 
     require_review: bool = False
+
+
+# Each name becomes a file name in the agent's folder, so it can't hold a path
+# separator, start with a dot, or end with a space.
+_ATTACHMENT_NAME_PATTERN = r"[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?"
+
+AttachmentName = Annotated[
+    str,
+    StringConstraints(max_length=255, pattern=rf"^{_ATTACHMENT_NAME_PATTERN}$"),
+]
+
+# `uploads/<upload id>/<name>`, as handed out by the attachment upload endpoint.
+INPUT_ATTACHMENT_KEY_PATTERN = rf"^uploads/[0-9a-f]{{32}}/{_ATTACHMENT_NAME_PATTERN}$"
+
+MAX_INPUT_ATTACHMENTS = 10
+
+
+def _reject_duplicate_names(names: list[str]) -> None:
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate attachment names: {', '.join(duplicates)}")
+
+
+class AttachmentUploadFile(BaseModel):
+    """A file the caller is about to upload."""
+
+    name: AttachmentName
+    size: int = Field(ge=0, description="Size of the file in bytes.")
+    content_type: str | None = None
+
+
+class AttachmentUploadRequest(BaseModel):
+    files: Annotated[
+        list[AttachmentUploadFile],
+        Field(min_length=1, max_length=MAX_INPUT_ATTACHMENTS),
+    ]
+
+    @field_validator("files")
+    @classmethod
+    def _validate_unique_names(
+        cls, value: list[AttachmentUploadFile]
+    ) -> list[AttachmentUploadFile]:
+        _reject_duplicate_names([file.name for file in value])
+        return value
+
+
+class AttachmentUpload(BaseModel):
+    """Where and how to upload one file, and the key to start a run with."""
+
+    name: str
+    key: str
+    url: str = Field(description="Signed URL to PUT the file's content to.")
+    headers: dict[str, str] = Field(
+        description="Headers the PUT request must send, exactly as given."
+    )
+
+
+class AttachmentUploads(BaseModel):
+    files: list[AttachmentUpload]
+
+
+class InputAttachment(BaseModel):
+    """A file in the inputs bucket, passed to the agent next to its inputs.
+
+    Callers only send the `key`. The API fills in the rest from the stored
+    object, so a retrigger can send back the stored form as it is.
+    """
+
+    key: str = Field(pattern=INPUT_ATTACHMENT_KEY_PATTERN)
+    name: str = ""
+    content_type: str | None = None
+    size: int | None = None
+
+    @model_validator(mode="after")
+    def _name_from_key(self) -> "InputAttachment":
+        self.name = self.key.rsplit("/", 1)[1]
+        return self
+
+
+class AttachmentInputs(BaseModel):
+    """Inputs for agents that accept files next to their env var inputs."""
+
+    attachments: Annotated[
+        list[InputAttachment], Field(max_length=MAX_INPUT_ATTACHMENTS)
+    ] = []
+
+    @field_validator("attachments")
+    @classmethod
+    def _validate_unique_names(
+        cls, value: list[InputAttachment]
+    ) -> list[InputAttachment]:
+        _reject_duplicate_names([attachment.name for attachment in value])
+        return value
 
 
 class ArtifactRef(BaseModel):
@@ -255,7 +355,7 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
-class TestPlanGeneratorInputs(AgentInputs):
+class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
     feature_description: str
     test_scope: str
