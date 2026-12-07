@@ -52,7 +52,7 @@ triage run but swaps it for `phabricator.update_patch` on a follow-up.
 | `email.send`                 | Email a report about the run               | `to`, `subject`, `body_markdown`                                |
 | `feedback.report_problem`    | Report a problem to the Hackbot developers | `severity`, `title`, `message`                                  |
 | `agents.start_run`           | Start another agent on this run's output   | `agent`                                                         |
-| `lando.backout`              | Back out a landed commit                   | `lando_repo`, `commit`                                          |
+| `lando.backout`              | Back out a landed commit                   | `repo_name`, `commit`                                           |
 
 All but `testrail.submit_test_plan` take a **`reasoning`** argument — a free-text audit trail
 stored on the action and shown in the UI beside the proposed change. Each tool returns the

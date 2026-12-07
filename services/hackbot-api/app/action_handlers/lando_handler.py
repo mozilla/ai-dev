@@ -22,13 +22,13 @@ class BackoutHandler:
     """Applies ``lando.backout``: Lando reverts the commit on the repo's head."""
 
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        lando_repo = params["lando_repo"]
+        repo_name = params["repo_name"]
         commit = params["commit"]
         try:
             client = _client()
-            job_id = await client.revert_commit(lando_repo, commit)
+            job_id = await client.revert_commit(repo_name, commit)
         except Exception as exc:
-            log.exception("Failed to back out %s from %s", commit, lando_repo)
+            log.exception("Failed to back out %s from %s", commit, repo_name)
             return ActionResult.failed(str(exc))
 
         return ActionResult.ok(

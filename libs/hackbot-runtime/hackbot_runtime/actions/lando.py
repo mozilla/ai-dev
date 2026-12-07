@@ -15,16 +15,16 @@ BACKOUT_ACTION_TYPE = "lando.backout"
 def record_backout(
     recorder: ActionsRecorder,
     *,
-    lando_repo: str,
+    repo_name: str,
     commit: str,
     reasoning: str | None = None,
 ) -> dict:
-    """Record a backout of ``commit`` (a full git sha) from ``lando_repo``.
+    """Record a backout of ``commit`` (a full git sha) from ``repo_name``.
 
-    ``lando_repo`` is Lando's name for the repo, e.g. ``firefox-autoland``.
+    ``repo_name`` is the repo's name in Lando and Phabricator, e.g. ``firefox-autoland``.
     """
     return recorder.record(
         BACKOUT_ACTION_TYPE,
-        {"lando_repo": lando_repo, "commit": commit},
+        {"repo_name": repo_name, "commit": commit},
         reasoning=reasoning,
     )

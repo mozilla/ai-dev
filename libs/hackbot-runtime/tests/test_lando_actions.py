@@ -8,13 +8,13 @@ def test_record_backout_records_the_commit():
     rec = ActionsRecorder()
 
     action = lando.record_backout(
-        rec, lando_repo="firefox-autoland", commit="c" * 40, reasoning="regression"
+        rec, repo_name="firefox-autoland", commit="c" * 40, reasoning="regression"
     )
 
     action.pop("action_id")
     assert rec.actions == [action]
     assert action == {
         "type": "lando.backout",
-        "params": {"lando_repo": "firefox-autoland", "commit": "c" * 40},
+        "params": {"repo_name": "firefox-autoland", "commit": "c" * 40},
         "reasoning": "regression",
     }

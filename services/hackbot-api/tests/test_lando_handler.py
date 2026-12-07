@@ -5,7 +5,7 @@ from app.action_handlers import ApplyContext, lando_handler
 from app.action_handlers.registry import get_handler
 from lando_client import LandoClient
 
-_PARAMS = {"lando_repo": "firefox-autoland", "commit": "c" * 40}
+_PARAMS = {"repo_name": "firefox-autoland", "commit": "c" * 40}
 
 
 @pytest.fixture(autouse=True)
