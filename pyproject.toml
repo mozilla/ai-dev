@@ -51,7 +51,7 @@ dependencies = [
     "requests-html~=0.10.0",
     "rs-parsepatch~=0.4.6",
     "searchfox>=0.20.3",
-    "scikit-learn~=1.7.2",
+    "scikit-learn~=1.9.1",
     "scipy>=1.17.1,<1.19.0",
     "sendgrid~=6.12.5",
     "shap[plots]>=0.51,<0.55",
@@ -73,7 +73,7 @@ nlp = [
 nn = []
 perf-regression-predictor = [
     "torch==2.15.0",
-    "transformers==5.24.0",
+    "transformers==5.24.1",
 ]
 perf-simulation = [
     "optuna>=5.0.0",
@@ -82,7 +82,7 @@ perf-simulation = [
 [dependency-groups]
 test = [
     "coverage==7.17.5",
-    "hypothesis==6.170.19",
+    "hypothesis==6.170.23",
     "igraph==1.0.0",
     "jsonschema==4.26.0",
     "pre-commit==4.7.0",
@@ -144,9 +144,10 @@ packages = ["bugbug", "scripts"]
 override-dependencies = ["nvidia-nccl-cu13; sys_platform == 'never'"]
 
 [tool.uv.workspace]
-members = ["http_service", "agents/*", "libs/*", "services/*", "tools/*"]
+members = ["agents/*", "libs/*", "services/*", "tools/*"]
 exclude = [
-    # JavaScript package (no pyproject.toml).
+    # JavaScript packages (no pyproject.toml).
+    "services/bugbug-ui",
     "services/hackbot-ui",
     # Compose configuration, not a Python package.
     "services/github-mcp",
@@ -156,7 +157,7 @@ exclude = [
 
 [tool.uv.sources]
 hackbot-runtime = { workspace = true }
-agent-tools = { workspace = true }
+moz-agent-tools = { workspace = true }
 torch = [
     { index = "pytorch-cpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
@@ -178,7 +179,7 @@ ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"http_service/**" = ["D"]
+"services/bugbug-api/**" = ["D"]
 # Agents currently run sequentially, so blocking calls in async functions are harmless there; tracked in #7008.
 "agents/**" = ["ASYNC"]
 "libs/agent-tools/**" = ["ASYNC"]

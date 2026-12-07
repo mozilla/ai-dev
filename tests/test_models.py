@@ -6,7 +6,10 @@
 from datetime import datetime, timezone
 from logging import INFO, basicConfig, getLogger
 
-from bugbug import model
+import pytest
+from sklearn.utils.validation import check_is_fitted
+
+from bugbug import commit_features, model
 from bugbug.models import MODELS, get_model_class
 
 basicConfig(level=INFO)
@@ -21,6 +24,26 @@ def test_import_all_models():
     for model_name in MODELS:
         logger.info("Try loading model %s", model_name)
         get_model_class(model_name)
+
+
+@pytest.mark.parametrize("model_name", MODELS)
+def test_extraction_pipeline_is_stateless(model_name):
+    """The extraction pipelines are applied before splitting, so they must not need fitting (#3818)."""
+    # Some models (e.g. transformer-based ones) have no extraction pipeline.
+    extraction_pipeline = getattr(
+        get_model_class(model_name)(), "extraction_pipeline", None
+    )
+    if extraction_pipeline is not None:
+        check_is_fitted(extraction_pipeline)
+
+
+def test_extractor_rejects_features_requiring_fitting():
+    class FittedFeature:
+        def fit(self, data):
+            pass
+
+    with pytest.raises(AssertionError, match="requiring fitting"):
+        commit_features.CommitExtractor([FittedFeature()], [])
 
 
 def test_component_is_bugmodel():
@@ -129,3 +152,14 @@ def test_bug_model_rollback_training_items():
     ]
     assert [bug["severity"] for bug in bugs] == ["S3", "--", "S3", "S3"]
     assert [len(bug["comments"]) for bug in bugs] == [3, 1, 2, 2]
+
+
+def test_browsername_labels(monkeypatch):
+    model = get_model_class("browsername")()
+    issues = [
+        {"number": 1, "labels": [{"name": "browser-firefox"}]},
+        {"number": 2, "labels": [{"name": "browser-chrome"}]},
+    ]
+    monkeypatch.setattr(model.github, "get_issues", lambda: iter(issues))
+
+    assert model.get_labels() == ({1: 1, 2: 0}, [0, 1])
