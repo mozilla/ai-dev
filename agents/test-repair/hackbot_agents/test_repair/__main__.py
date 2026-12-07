@@ -114,15 +114,15 @@ def _record_backout(
     """Propose backing out the culprit; it lands only once a human applies it."""
     if result.recommendation != "backout" or not result.culprit_commit:
         return
-    lando_repo = LANDO_REPOS.get(investigation.project)
-    if lando_repo is None:
+    repo_name = LANDO_REPOS.get(investigation.project)
+    if repo_name is None:
         logger.info(
             "No Lando repo for %s; not proposing a backout", investigation.project
         )
         return
     record_backout(
         ctx.actions,
-        lando_repo=lando_repo,
+        repo_name=repo_name,
         commit=result.culprit_commit,
         reasoning=result.summary or None,
     )
