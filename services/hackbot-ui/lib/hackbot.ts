@@ -1,5 +1,6 @@
 import "server-only";
 
+import { type Requester, requesterHeaders } from "./requester";
 import type { AgentDescriptor, RunAction, RunDoc, RunRef } from "./types";
 
 // Thin server-side client for the hackbot-api. The API key lives here and is
@@ -70,12 +71,12 @@ export function listAgents(): Promise<AgentDescriptor[]> {
 export function createRun(
   agentName: string,
   inputs: Record<string, unknown>,
-  requestedBy?: string | null
+  requester?: Requester | null
 ): Promise<RunRef> {
   return request<RunRef>(`/agents/${encodeURIComponent(agentName)}/runs`, {
     method: "POST",
     body: JSON.stringify(inputs),
-    headers: requestedBy ? { "X-On-Behalf-Of": requestedBy } : undefined,
+    headers: requester ? requesterHeaders(requester) : undefined,
   });
 }
 
