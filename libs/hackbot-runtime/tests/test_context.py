@@ -517,3 +517,122 @@ def test_publish_changes_names_the_agents_commit_after_a_github_title(
     hb.publish_changes()
 
     assert messages == ["Fix it"]
+
+
+def _fake_download(fetched):
+    def download(urls, dest):
+        fetched.append(dict(urls))
+        for name in urls:
+            (dest / name).write_text(f"content of {name}")
+
+    return download
+
+
+def _with_attachments(monkeypatch, tmp_path, urls, fetched):
+    monkeypatch.setattr(
+        "hackbot_runtime.context.artifacts.download_all", _fake_download(fetched)
+    )
+    monkeypatch.setenv("INPUT_ATTACHMENTS", json.dumps(urls))
+    return HackbotContext(run_id="run", artifacts_dir=tmp_path / "artifacts")
+
+
+def test_a_run_without_attachments_has_none(tmp_path):
+    hb = HackbotContext(run_id="run", artifacts_dir=tmp_path / "artifacts")
+
+    assert hb.input_attachment_names == []
+    assert hb.download_input_attachments(tmp_path / "inputs") == []
+
+
+def test_attachments_are_listed_by_name_without_downloading(tmp_path, monkeypatch):
+    fetched = []
+    hb = _with_attachments(
+        monkeypatch,
+        tmp_path,
+        {"shot.png": "https://u/shot", "notes.txt": "https://u/notes"},
+        fetched,
+    )
+
+    assert hb.input_attachment_names == ["notes.txt", "shot.png"]
+    assert fetched == []
+
+
+def test_all_attachments_are_downloaded_by_default(tmp_path, monkeypatch):
+    fetched = []
+    hb = _with_attachments(
+        monkeypatch,
+        tmp_path,
+        {"shot.png": "https://u/shot", "notes.txt": "https://u/notes"},
+        fetched,
+    )
+
+    paths = hb.download_input_attachments(tmp_path / "inputs")
+
+    assert paths == [
+        tmp_path / "inputs" / "notes.txt",
+        tmp_path / "inputs" / "shot.png",
+    ]
+    assert fetched == [{"notes.txt": "https://u/notes", "shot.png": "https://u/shot"}]
+    assert paths[1].read_text() == "content of shot.png"
+
+
+def test_an_agent_can_download_only_some_attachments(tmp_path, monkeypatch):
+    fetched = []
+    hb = _with_attachments(
+        monkeypatch,
+        tmp_path,
+        {"shot.png": "https://u/shot", "notes.txt": "https://u/notes"},
+        fetched,
+    )
+
+    paths = hb.download_input_attachments(tmp_path / "inputs", names=["shot.png"])
+
+    assert paths == [tmp_path / "inputs" / "shot.png"]
+    assert fetched == [{"shot.png": "https://u/shot"}]
+
+
+def test_attachments_go_to_a_new_folder_by_default(tmp_path, monkeypatch):
+    fetched = []
+    hb = _with_attachments(monkeypatch, tmp_path, {"shot.png": "https://u"}, fetched)
+
+    [path] = hb.download_input_attachments()
+
+    assert path.name == "shot.png"
+    assert path.read_text() == "content of shot.png"
+
+
+def test_an_unknown_attachment_name_is_rejected(tmp_path, monkeypatch):
+    fetched = []
+    hb = _with_attachments(monkeypatch, tmp_path, {"shot.png": "https://u"}, fetched)
+
+    with pytest.raises(ValueError, match="unknown attachments: other.png"):
+        hb.download_input_attachments(tmp_path / "inputs", names=["other.png"])
+    assert fetched == []
+
+
+def test_a_failed_download_is_left_to_the_agent(tmp_path, monkeypatch):
+    def fail(urls, dest):
+        raise OSError("connection reset")
+
+    monkeypatch.setattr("hackbot_runtime.context.artifacts.download_all", fail)
+    hb = HackbotContext(
+        run_id="run",
+        input_attachments={"shot.png": "https://u"},
+        artifacts_dir=tmp_path / "artifacts",
+    )
+
+    with pytest.raises(OSError, match="connection reset"):
+        hb.download_input_attachments(tmp_path / "inputs")
+
+
+def test_local_attachments_are_copied_from_their_folder(tmp_path, monkeypatch):
+    local = tmp_path / "local"
+    local.mkdir()
+    (local / "shot.png").write_text("local shot")
+    (local / "subdir").mkdir()
+    monkeypatch.setenv("LOCAL_INPUT_ATTACHMENTS_DIR", str(local))
+    hb = HackbotContext(run_id="run", artifacts_dir=tmp_path / "artifacts")
+
+    assert hb.input_attachment_names == ["shot.png"]
+    [path] = hb.download_input_attachments(tmp_path / "inputs")
+    assert path == tmp_path / "inputs" / "shot.png"
+    assert path.read_text() == "local shot"
