@@ -66,7 +66,7 @@ class Verdict(BaseModel):
     reasoning: str
 
 
-class HackbotCapableResult(HackbotAgentResult):
+class PerfFixScoutResult(HackbotAgentResult):
     bug_id: int
     capable: bool | None = None
     reasoning: str | None = None
@@ -224,7 +224,7 @@ async def judge(
     return verdict, result_msg
 
 
-async def run_hackbot_capable(
+async def run_perf_fix_scout(
     *,
     bugzilla_mcp_server: McpServerConfig,
     bug: int,
@@ -232,13 +232,13 @@ async def run_hackbot_capable(
     fetch_bug=fetch_bug,
     judge=judge,
     **judge_options,
-) -> HackbotCapableResult:
+) -> PerfFixScoutResult:
     """Hand the bug to the bug-fix agent if it is simple enough to fix unattended."""
     bug_fields = await fetch_bug(bugzilla_mcp_server, bug)
     reason = skip_reason(bug_fields)
     if reason:
-        print(f"[hackbot_capable] skipping bug {bug}: {reason}", file=sys.stderr)
-        return HackbotCapableResult(
+        print(f"[perf_fix_scout] skipping bug {bug}: {reason}", file=sys.stderr)
+        return PerfFixScoutResult(
             bug_id=bug, num_turns=0, total_cost_usd=0.0, skip_reason=reason
         )
 
@@ -265,7 +265,7 @@ async def run_hackbot_capable(
             reasoning=verdict.reasoning,
         )
 
-    return HackbotCapableResult(
+    return PerfFixScoutResult(
         bug_id=bug,
         capable=verdict.capable,
         reasoning=verdict.reasoning,

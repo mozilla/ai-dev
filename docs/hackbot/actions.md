@@ -186,7 +186,7 @@ An agent that works from a Bugzilla bug, not from a parent run, is started by al
 no `parent_run_id`, so it starts as it would from the API, with the bug alone. Its run keeps
 `parent-<run id>` as its dedupe key, which is what ties it back to the run that started it.
 Nothing else crosses over, so a run that wants `bug-fix` to start from its analysis posts it
-on the bug first, as `hackbot-capable` does: an earlier action is applied before a later one.
+on the bug first, as `perf-fix-scout` does: an earlier action is applied before a later one.
 
 ## Cross-action references
 

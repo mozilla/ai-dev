@@ -4,12 +4,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hackbot_agents.hackbot_capable.__main__ import AgentInputs
-from hackbot_agents.hackbot_capable.agent import (
+from hackbot_agents.perf_fix_scout.__main__ import AgentInputs
+from hackbot_agents.perf_fix_scout.agent import (
     Verdict,
     parse_bug,
     render_bug,
-    run_hackbot_capable,
+    run_perf_fix_scout,
 )
 from hackbot_runtime import ActionsRecorder, AgentError
 
@@ -39,7 +39,7 @@ async def _run(bug, capable):
         )
 
     recorder = ActionsRecorder()
-    result = await run_hackbot_capable(
+    result = await run_perf_fix_scout(
         bugzilla_mcp_server=SERVER,
         bug=bug["id"],
         actions_recorder=recorder,
@@ -180,9 +180,9 @@ def test_render_bug_includes_the_comments():
 
 def test_broker_serves_only_the_tools_the_agent_reads_with():
     from agent_tools import bugzilla
-    from hackbot_agents.hackbot_capable import broker
-    from hackbot_agents.hackbot_capable.agent import ALLOWED_TOOLS
-    from hackbot_agents.hackbot_capable.config import BUGZILLA_TOOLS
+    from hackbot_agents.perf_fix_scout import broker
+    from hackbot_agents.perf_fix_scout.agent import ALLOWED_TOOLS
+    from hackbot_agents.perf_fix_scout.config import BUGZILLA_TOOLS
 
     app = broker.build_app(
         broker.BrokerInputs(

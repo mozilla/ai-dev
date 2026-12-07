@@ -1,7 +1,7 @@
 [project]
-name = "hackbot-agent-hackbot-capable"
+name = "hackbot-agent-perf-fix-scout"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the hackbot-capable agent for hackbot-api"
+description = "Cloud Run Job image that runs the perf-fix-scout agent for hackbot-api"
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",

@@ -25,7 +25,7 @@ members = [
     "hackbot-agent-dataset-eval",
     "hackbot-agent-frontend-triage",
     "hackbot-agent-gecko-triage",
-    "hackbot-agent-hackbot-capable",
+    "hackbot-agent-perf-fix-scout",
     "hackbot-agent-perf-triage",
     "hackbot-agent-test-plan-generator",
     "hackbot-agent-test-repair",
@@ -2683,8 +2683,8 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [[package]]
-name = "hackbot-agent-hackbot-capable"
-source = { editable = "agents/hackbot-capable" }
+name = "hackbot-agent-perf-fix-scout"
+source = { editable = "agents/perf-fix-scout" }
 dependencies = [
     { name = "moz-agent-tools", extra = ["bugzilla", "searchfox"] },
     { name = "bugzilla-client" },

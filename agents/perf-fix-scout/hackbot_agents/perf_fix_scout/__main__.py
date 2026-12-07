@@ -1,7 +1,7 @@
 from hackbot_runtime import HackbotContext, run_async
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .agent import HackbotCapableResult, run_hackbot_capable
+from .agent import PerfFixScoutResult, run_perf_fix_scout
 
 DEFAULT_MODEL = "claude-opus-5-5"
 # Enough to read the bug and look up the code it names; a bug that needs more
@@ -23,9 +23,9 @@ class AgentInputs(BaseSettings):
         return f"{self.broker_url.rstrip('/')}/mcp"
 
 
-async def main(ctx: HackbotContext) -> HackbotCapableResult:
+async def main(ctx: HackbotContext) -> PerfFixScoutResult:
     inputs = AgentInputs()
-    return await run_hackbot_capable(
+    return await run_perf_fix_scout(
         bugzilla_mcp_server={"type": "http", "url": inputs.bugzilla_mcp_url},
         bug=inputs.bug_id,
         actions_recorder=ctx.actions,

@@ -1,8 +1,8 @@
 services:
-  hackbot-capable-broker:
+  perf-fix-scout-broker:
     build:
       context: ../..
-      dockerfile: agents/hackbot-capable/Dockerfile
+      dockerfile: agents/perf-fix-scout/Dockerfile
       target: broker
     environment:
       BUGZILLA_API_URL: ${BUGZILLA_API_URL}
@@ -21,10 +21,10 @@ services:
       timeout: 3s
       retries: 15
 
-  hackbot-capable-agent:
+  perf-fix-scout-agent:
     build:
       context: ../..
-      dockerfile: agents/hackbot-capable/Dockerfile
+      dockerfile: agents/perf-fix-scout/Dockerfile
       target: agent
     environment:
       - RUN_ID
@@ -32,7 +32,7 @@ services:
       - MODEL
       - MAX_TURNS
       - EFFORT
-      - BROKER_URL=http://hackbot-capable-broker:8765
+      - BROKER_URL=http://perf-fix-scout-broker:8765
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?error}
       # No uploader locally: summary/logs are written under /artifacts/<run_id>,
       # bind-mounted to the host's ~/hackbot/artifacts.
@@ -40,5 +40,5 @@ services:
     volumes:
       - ${HOME}/hackbot/artifacts:/artifacts
     depends_on:
-      hackbot-capable-broker:
+      perf-fix-scout-broker:
         condition: service_healthy

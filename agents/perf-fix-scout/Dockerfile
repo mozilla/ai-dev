@@ -12,11 +12,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=VERSION,target=VERSION \
-    uv sync --frozen --no-dev --no-install-workspace --package hackbot-agent-hackbot-capable
+    uv sync --frozen --no-dev --no-install-workspace --package hackbot-agent-perf-fix-scout
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,target=/app,rw \
-    uv sync --locked --no-dev --no-editable --package hackbot-agent-hackbot-capable
+    uv sync --locked --no-dev --no-editable --package hackbot-agent-perf-fix-scout
 
 FROM python:3.14 AS base
 
@@ -31,14 +31,14 @@ FROM base AS agent
 
 # hackbot.toml lives at the agent root (not inside the package), so copy it into
 # the working dir; the runtime discovers it there (cwd) at startup.
-COPY agents/hackbot-capable/hackbot.toml /app/hackbot.toml
+COPY agents/perf-fix-scout/hackbot.toml /app/hackbot.toml
 
 # No /workspace: this agent never checks out Firefox.
 RUN useradd --create-home --shell /bin/bash agent
 
 USER agent
 
-CMD ["python", "-m", "hackbot_agents.hackbot_capable"]
+CMD ["python", "-m", "hackbot_agents.perf_fix_scout"]
 
 FROM base AS broker
 
@@ -48,4 +48,4 @@ USER broker
 
 EXPOSE 8765
 
-CMD ["python", "-m", "hackbot_agents.hackbot_capable.broker"]
+CMD ["python", "-m", "hackbot_agents.perf_fix_scout.broker"]

@@ -21,7 +21,7 @@ from app.config import settings
 class StartRunHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
         inputs: dict[str, Any] = {"parent_run_id": ctx.run_id}
-        if params.get("bug_id") is not None:
+        if params.get("bug_id"):
             inputs["bug_id"] = params["bug_id"]
         run = await ctx.hackbot_client.trigger_run(
             params["agent"],
