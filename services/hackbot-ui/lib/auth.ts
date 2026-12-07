@@ -23,6 +23,8 @@ export const auth = betterAuth({
       strategy: "jwe",
       refreshCache: true,
       maxAge: 7 * 24 * 60 * 60, // 7 days
+      // Bumped so sessions from before googleId was kept are dropped.
+      version: "2",
     },
   },
   account: {
@@ -31,7 +33,7 @@ export const auth = betterAuth({
   },
   user: {
     // Google's stable account ID, so runs can name the requester by it.
-    additionalFields: { googleId: { type: "string", required: false } },
+    additionalFields: { googleId: { type: "string", required: true } },
   },
   socialProviders: {
     google: {
