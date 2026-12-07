@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { requesterHeaders } from "./requester.ts";
 
-test("the Google account is sent when the session has its ID", () => {
+test("the requester's Google account is sent with the run", () => {
   assert.deepEqual(
     requesterHeaders({ email: "dev@mozilla.com", googleId: "108372044321234567890" }),
     {
@@ -14,11 +14,4 @@ test("the Google account is sent when the session has its ID", () => {
       "Hackbot-Requester-Username": "dev%40mozilla.com",
     }
   );
-});
-
-test("no account is sent without the Google account ID", () => {
-  assert.deepEqual(requesterHeaders({ email: "dev@mozilla.com", googleId: null }), {
-    "X-On-Behalf-Of": "dev@mozilla.com",
-    "Hackbot-Source": "ui",
-  });
 });

@@ -11,14 +11,14 @@ import type { Requester } from "./requester";
 export async function getAuthedUser(): Promise<Requester | null> {
   const session = await auth.api.getSession({ headers: await headers() });
   const email = session?.user?.email ?? null;
-  if (email === null || !isAllowedEmail(email)) {
+  if (session === null || email === null || !isAllowedEmail(email)) {
     return null;
   }
 
   // Sentry keeps one scope per request, so this only tags the current one.
   Sentry.setUser({ email });
 
-  return { email, googleId: session?.user?.googleId ?? null };
+  return { email, googleId: session.user.googleId };
 }
 
 export async function getAuthedEmail(): Promise<string | null> {
