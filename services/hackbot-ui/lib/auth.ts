@@ -13,7 +13,7 @@ export function isAllowedEmail(email: string | null | undefined): boolean {
 export const auth = betterAuth({
   // Sign-in is exclusively via Google; no email/password.
   emailAndPassword: { enabled: false },
-  // The UI never edits the user, and googleSub must only come from Google.
+  // The UI never edits the user, and googleId must only come from Google.
   disabledPaths: ["/update-user"],
   // These are auto-enabled when no database is present, but we set them
   // explicitly so the stateless intent is obvious.
@@ -31,7 +31,7 @@ export const auth = betterAuth({
   },
   user: {
     // Google's stable account ID, so runs can name the requester by it.
-    additionalFields: { googleSub: { type: "string", required: false } },
+    additionalFields: { googleId: { type: "string", required: false } },
   },
   socialProviders: {
     google: {
@@ -50,7 +50,7 @@ export const auth = betterAuth({
             message: "Access is restricted to @mozilla.com accounts.",
           });
         }
-        return { email: profile.email, googleSub: profile.sub };
+        return { email: profile.email, googleId: profile.sub };
       },
     },
   },
