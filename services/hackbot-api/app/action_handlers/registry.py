@@ -15,6 +15,9 @@ from app.action_handlers.github_handler import AddInlineCommentsHandler
 from app.action_handlers.github_handler import (
     SubmitPatchHandler as GitHubSubmitPatchHandler,
 )
+from app.action_handlers.matrix_handler import (
+    PostMessageHandler as MatrixPostMessageHandler,
+)
 from app.action_handlers.phabricator_handler import (
     AddCommentHandler as PhabricatorAddCommentHandler,
 )
@@ -55,6 +58,7 @@ HANDLERS: dict[str, ActionHandler] = {
     "github.submit_patch": GitHubSubmitPatchHandler(),
     "testrail.submit_test_plan": SubmitTestPlanHandler(),
     "slack.post_message": PostMessageHandler(),
+    "matrix.post_message": MatrixPostMessageHandler(),
     "email.send": SendEmailHandler(),
     "try_server.push": PushHandler(),
     "feedback.report_problem": ReportProblemHandler(),
