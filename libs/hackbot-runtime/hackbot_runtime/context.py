@@ -13,8 +13,10 @@ its capability declarations come from the agent's ``hackbot.toml``
 import datetime
 import logging
 import os
+import shutil
 import tempfile
 import uuid
+from collections.abc import Iterable
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -90,6 +92,13 @@ class HackbotContext(BaseSettings):
     # Signed download URLs for the parent's artifacts, by key. Unset locally,
     # where the parent's artifacts are read from `artifacts_dir` instead.
     parent_artifacts: dict[str, str] | None = None
+    # Signed download URLs for the files the run was started with, by name.
+    # Unset locally, where the files are read from `local_input_attachments_dir`
+    # instead.
+    input_attachments: dict[str, str] | None = None
+    # A folder of files to use as the run's attachments in local runs, which
+    # have no URLs. Overridable via LOCAL_INPUT_ATTACHMENTS_DIR.
+    local_input_attachments_dir: Path | None = None
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -273,6 +282,47 @@ class HackbotContext(BaseSettings):
         if self._parent_artifacts_dir is None:
             raise RuntimeError("this run was not started by another run")
         return self._parent_artifacts_dir
+
+    @property
+    def input_attachment_names(self) -> list[str]:
+        """Names of the files the run was started with, sorted. Empty if none."""
+        if self.input_attachments is not None:
+            return sorted(self.input_attachments)
+        if self.local_input_attachments_dir is not None:
+            return sorted(
+                path.name
+                for path in self.local_input_attachments_dir.iterdir()
+                if path.is_file()
+            )
+        return []
+
+    def download_input_attachments(
+        self, dest: Path | None = None, names: Iterable[str] | None = None
+    ) -> list[Path]:
+        """Download the run's attachments into ``dest`` and return their paths.
+
+        Downloads all of them unless ``names`` picks some, into a new temporary
+        folder unless ``dest`` is given. Nothing is downloaded until an agent
+        calls this, so the agent decides which files it needs, when, and what
+        to do if a download fails. Locally, the files are copied from
+        `local_input_attachments_dir`.
+        """
+        available = self.input_attachment_names
+        wanted = available if names is None else sorted(set(names))
+        unknown = sorted(set(wanted) - set(available))
+        if unknown:
+            raise ValueError(f"unknown attachments: {', '.join(unknown)}")
+        if dest is None:
+            dest = Path(tempfile.mkdtemp(prefix=f"hackbot-{self.run_id}-inputs-"))
+        dest.mkdir(parents=True, exist_ok=True)
+        if self.input_attachments is not None:
+            artifacts.download_all(
+                {name: self.input_attachments[name] for name in wanted}, dest
+            )
+        elif self.local_input_attachments_dir is not None:
+            for name in wanted:
+                shutil.copyfile(self.local_input_attachments_dir / name, dest / name)
+        return [dest / name for name in wanted]
 
     @cached_property
     def actions(self) -> ActionsRecorder:

@@ -87,6 +87,22 @@ A run started by another run's `agents.start_run` action gets `PARENT_RUN_ID` an
 published them with; a failed download fails the run. Locally there are no URLs, and the
 directory is the parent's own `artifacts_dir/<parent_run_id>`, so treat it as read-only.
 
+### Input attachments
+
+A run started with attachments gets `INPUT_ATTACHMENTS` (signed download URLs by name).
+Unlike a parent's artifacts, nothing is downloaded before `main()`, so the agent decides
+which files it needs, when, and what to do if a download fails:
+
+- `ctx.input_attachment_names` lists the files, without downloading them.
+- `ctx.download_input_attachments(dest=None, names=None)` downloads all of them, or only
+  `names`, into `dest` (a new temporary folder if unset), and returns their paths. A failed
+  download raises, which fails the run unless the agent catches it.
+- `input_attachments_prompt(paths)` lists the downloaded files for the model, which only
+  knows about them if its prompt says where they are. It returns `""` for no files.
+
+Locally there are no URLs. Set `LOCAL_INPUT_ATTACHMENTS_DIR` to a folder of files, and
+they are copied from there instead.
+
 ## Capturing source changes
 
 After the agent runs, its work may be committed locally, uncommitted, or untracked.
