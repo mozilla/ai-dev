@@ -3,7 +3,6 @@ import contextlib
 import inspect
 import logging
 import os
-import sys
 import traceback
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -13,6 +12,7 @@ import sentry_sdk
 from pydantic import ValidationError
 
 from hackbot_runtime import wif
+from hackbot_runtime.cloud_logging import configure_logging
 from hackbot_runtime.config import HackbotConfig, load_config
 from hackbot_runtime.context import HackbotContext
 from hackbot_runtime.results import HackbotAgentResult
@@ -62,11 +62,7 @@ def _configure_sentry(entrypoint: Callable) -> None:
 
 def _configure_logging() -> None:
     if not logging.getLogger().handlers:
-        logging.basicConfig(
-            level=logging.INFO,
-            stream=sys.stderr,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        )
+        configure_logging()
 
 
 def _ok_payload(ctx: HackbotContext, findings: dict) -> dict:

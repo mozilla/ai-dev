@@ -8,6 +8,7 @@ both miss those lines and leave its per-task chatter unfiltered.
 
 import contextlib
 import logging
+import os
 
 from app.config import settings
 
@@ -21,11 +22,25 @@ def _forward_to_stdlib(message) -> None:
 
 
 def configure() -> None:
-    logging.basicConfig(
-        level=settings.log_level.upper(),
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    # On Cloud Run (worker pools get CLOUD_RUN_WORKER_POOL), log Cloud Logging
+    # structured JSON on stderr. Locally, keep human-readable text.
+    if "CLOUD_RUN_WORKER_POOL" in os.environ:
+        # Imported only here so local runs don't load the library.
+        from google.cloud.logging.handlers import StructuredLogHandler
+
+        # The handler builds the JSON itself, the format only keeps the default
+        # formatter from prefixing each message.
+        logging.basicConfig(
+            level=settings.log_level.upper(),
+            format="%(message)s",
+            handlers=[StructuredLogHandler()],
+        )
+    else:
+        logging.basicConfig(
+            level=settings.log_level.upper(),
+            format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
     # httpx logs every request at INFO, which drowns out our own lines.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     _capture_loguru()

@@ -19,6 +19,7 @@ from agent_tools import bugzilla
 from agent_tools.bugzilla import BugzillaContext
 from agent_tools.claude_sdk import build_sdk_server
 from bugzilla_client import BugzillaClient, BugzillaSettings
+from hackbot_runtime.cloud_logging import configure_logging
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.applications import Starlette
@@ -68,10 +69,7 @@ def build_app(inputs: BrokerInputs) -> Starlette:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
+    configure_logging()
     inputs = BrokerInputs()
     uvicorn.run(build_app(inputs), host=inputs.host, port=inputs.port, log_config=None)
 
