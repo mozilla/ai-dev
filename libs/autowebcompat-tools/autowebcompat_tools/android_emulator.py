@@ -93,9 +93,10 @@ class AndroidEmulator:
     exit.
     """
 
-    def __init__(self, logcat: Path | None = None) -> None:
-        self.logcat = logcat
+    def __init__(self, logcat_path: Path | None = None) -> None:
+        self.logcat_path = logcat_path
         self.process: subprocess.Popen | None = None
+        self.logcat_process: subprocess.Popen | None = None
         self.device: mozdevice.ADBDevice | None = None
 
     def __enter__(self) -> Self:
@@ -135,32 +136,52 @@ class AndroidEmulator:
             )
             self.stop()
             raise
+        if self.logcat_path is not None:
+            self.start_logcat()
+
+    def start_logcat(self) -> None:
+        assert self.logcat_path is not None
+        with self.logcat_path.open("a") as f:
+            f.write(f"--- emulator {AVD_NAME} booted ---\n")
+            f.flush()
+            self.logcat_process = subprocess.Popen(
+                [
+                    "adb",
+                    "-s",
+                    DEVICE_SERIAL,
+                    "logcat",
+                    "-v",
+                    "threadtime",
+                    "Trace:S",
+                    "StrictMode:S",
+                    "ExchangeService:S",
+                ],
+                stdout=f,
+                stderr=subprocess.STDOUT,
+            )
 
     def stop(self) -> None:
-        """Save the Android log, then stop the emulator."""
+        """Stop the logcat stream, then stop the emulator."""
+        if self.logcat_process is not None:
+            self.terminate(self.logcat_process)
+            self.logcat_process = None
         if self.process is None:
             return
-        if (
-            self.logcat is not None
-            and self.device is not None
-            and self.process.poll() is None
-        ):
-            try:
-                with self.logcat.open("a") as f:
-                    f.write("\n".join(self.device.get_logcat()) + "\n")
-            except (mozdevice.ADBError, mozdevice.ADBTimeoutError, OSError) as e:
-                logger.warning("Could not save logcat: %s", e)
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        self.terminate(self.process)
         self.process = None
         self.device = None
         # mozdevice keeps the device object it created. Remove it, so the
         # next device() call connects to the new emulator.
         ADBDEVICES.pop(DEVICE_SERIAL, None)
+
+    @staticmethod
+    def terminate(process: subprocess.Popen, timeout: int = 30) -> None:
+        process.terminate()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
     def restart(self) -> None:
         logger.warning("Restarting the Android emulator")
