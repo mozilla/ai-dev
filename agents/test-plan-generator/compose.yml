@@ -12,9 +12,12 @@ services:
       - MODEL
       - MAX_TURNS
       - EFFORT
+      # Files to attach to a local run, read from the folder mounted at /inputs.
+      - LOCAL_INPUT_ATTACHMENTS_DIR
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?error}
       # No uploader locally: summary/logs/attachments are written under
       # /artifacts/<run_id>, bind-mounted to the host's ~/hackbot/artifacts.
       - ARTIFACTS_DIR=/artifacts
     volumes:
       - ${HOME}/hackbot/artifacts:/artifacts
+      - ${HOME}/hackbot/inputs:/inputs:ro

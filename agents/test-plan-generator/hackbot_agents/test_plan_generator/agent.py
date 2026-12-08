@@ -9,7 +9,12 @@ from claude_agent_sdk import (
     McpServerConfig,
     ResultMessage,
 )
-from hackbot_runtime import ActionsRecorder, AgentError, HackbotAgentResult
+from hackbot_runtime import (
+    ActionsRecorder,
+    AgentError,
+    HackbotAgentResult,
+    input_attachments_prompt,
+)
 from hackbot_runtime.actions import ACTIONS_SERVER_NAME
 from hackbot_runtime.actions.claude_sdk import actions_server_for, actions_to_tool_names
 from hackbot_runtime.actions.testrail import ACTION_TYPE as TESTRAIL_SUBMIT_TEST_PLAN
@@ -32,13 +37,17 @@ def load_system_prompt() -> str:
 
 
 def build_user_prompt(
-    feature_name: str, feature_description: str, test_scope: str
+    feature_name: str,
+    feature_description: str,
+    test_scope: str,
+    attachments: list[Path] | None = None,
 ) -> str:
     return (
         "Generate and run a Firefox QA test plan from these inputs.\n\n"
         f"Feature name:\n{feature_name}\n\n"
         f"Feature description:\n{feature_description}\n\n"
         f"Test scope:\n{test_scope}\n\n"
+        f"{input_attachments_prompt(attachments or [])}"
         "Use the provided feature name as the TestRail action feature. "
         "Keep all generated test cases within the provided test scope.\n\n"
         "Follow the required workflow exactly: before execution, generate no more than 30 "
@@ -53,6 +62,7 @@ async def run_test_plan_generator(
     feature_name: str,
     feature_description: str,
     test_scope: str,
+    attachments: list[Path] | None = None,
     model: str | None = None,
     max_turns: int | None = None,
     effort: str | None = None,
@@ -101,7 +111,9 @@ async def run_test_plan_generator(
         reporter.header(subject)
         async with ClaudeSDKClient(options=options) as client:
             await client.query(
-                build_user_prompt(feature_name, feature_description, test_scope)
+                build_user_prompt(
+                    feature_name, feature_description, test_scope, attachments
+                )
             )
             async for msg in client.receive_response():
                 reporter.message(msg)
