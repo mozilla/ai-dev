@@ -11,7 +11,6 @@ export function requesterHeaders(requester: Requester): Record<string, string> {
     "Hackbot-Source": "ui",
     "Hackbot-Requester-Identity-Provider": "google",
     "Hackbot-Requester-Id": requester.googleId,
-    // Headers are ASCII-only, so the name is percent-encoded.
-    "Hackbot-Requester-Username": encodeURIComponent(requester.email),
+    "Hackbot-Requester-Username": requester.email,
   };
 }

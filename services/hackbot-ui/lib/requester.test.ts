@@ -11,7 +11,7 @@ test("the requester's Google account is sent with the run", () => {
       "Hackbot-Source": "ui",
       "Hackbot-Requester-Identity-Provider": "google",
       "Hackbot-Requester-Id": "108372044321234567890",
-      "Hackbot-Requester-Username": "dev%40mozilla.com",
+      "Hackbot-Requester-Username": "dev@mozilla.com",
     }
   );
 });
