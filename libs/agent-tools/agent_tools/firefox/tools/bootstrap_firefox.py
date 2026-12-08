@@ -99,11 +99,14 @@ async def bootstrap_firefox(
                 "stderr": "",
             }
 
+        args = ["--no-interactive", "bootstrap", f"--application-choice={application}"]
+        # Installing system packages runs `su`, which fails in the agent images.
+        # Desktop needs none of them; Android gets its SDK and NDK in that step.
+        if not application.startswith("mobile_android"):
+            args.append("--no-system-changes")
         process = await asyncio.create_subprocess_exec(
             "./mach",
-            "--no-interactive",
-            "bootstrap",
-            f"--application-choice={application}",
+            *args,
             cwd=firefox_dir,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
