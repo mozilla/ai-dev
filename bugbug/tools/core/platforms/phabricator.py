@@ -1019,12 +1019,21 @@ class PhabricatorPatch(Patch):
         return sorted(self._all_comments, key=lambda c: c.date_created)
 
     async def _get_transactions(self) -> list[dict]:
-        return (
-            await _conduit(
+        """Return every transaction on the revision, following the result pages."""
+        transactions: list[dict] = []
+        cursor_params: dict[str, str] = {}
+        while True:
+            response = await _conduit(
                 "transaction.search",
                 objectIdentifier=self._revision_metadata["phid"],
+                **cursor_params,
             )
-        )["data"]
+            transactions.extend(response["data"])
+
+            after = (response.get("cursor") or {}).get("after")
+            if after is None:
+                return transactions
+            cursor_params = {"after": after}
 
     async def get_comments(
         self,

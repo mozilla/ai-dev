@@ -911,3 +911,29 @@ def test_sanitizing_untrusted_inline_comment_drops_its_suggestion() -> None:
     assert sanitized[0].suggestion_text is None
     # The sanitizer works on a copy, so the original keeps its suggestion.
     assert comment.suggestion_text == "payload"
+
+
+@pytest.mark.asyncio
+async def test_get_transactions_follows_result_pages(monkeypatch) -> None:
+    pages = {
+        None: {"data": [{"id": 1}, {"id": 2}], "cursor": {"after": "2"}},
+        "2": {"data": [{"id": 3}], "cursor": {"after": None}},
+    }
+    calls = []
+
+    async def conduit(method, **params):
+        calls.append(params.get("after"))
+        return pages[params.get("after")]
+
+    monkeypatch.setattr(phab_platform, "_conduit", conduit)
+    patch = phab_platform.PhabricatorPatch(revision_id=1)
+    patch._revision_metadata = {"phid": "PHID-DREV-test"}
+
+    transactions = await patch._get_transactions()
+
+    assert [transaction["id"] for transaction in transactions] == [1, 2, 3], (
+        "`_get_transactions` should return the transactions from every page."
+    )
+    assert calls == [None, "2"], (
+        "`_get_transactions` should request the next page with the previous cursor."
+    )
