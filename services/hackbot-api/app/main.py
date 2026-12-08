@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import sentry_sdk
@@ -22,10 +23,29 @@ if settings.sentry_dsn:
         send_default_pii=True,
     )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
+# On Cloud Run (which sets K_SERVICE), log Cloud Logging structured JSON on
+# stderr. Locally, keep human-readable text.
+if "K_SERVICE" in os.environ:
+    # Imported only here so local runs don't load the library.
+    from google.cloud.logging.handlers import StructuredLogHandler
+
+    # The handler builds the JSON itself, the format only keeps the default
+    # formatter from prefixing each message.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(message)s",
+        handlers=[StructuredLogHandler()],
+    )
+    # The uvicorn CLI gives its own loggers plain-text handlers that don't
+    # propagate, so route them through the root logger too.
+    for _uvicorn_logger in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        logging.getLogger(_uvicorn_logger).handlers.clear()
+        logging.getLogger(_uvicorn_logger).propagate = True
+else:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    )
 
 
 @asynccontextmanager
