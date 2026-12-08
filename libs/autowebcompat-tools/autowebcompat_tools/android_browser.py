@@ -5,7 +5,6 @@ import tempfile
 import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -15,99 +14,6 @@ from . import android_emulator
 from .android_emulator import device
 
 logger = logging.getLogger(__name__)
-FIREFOX_MARIONETTE_PORT = 2829
-FIREFOX_BIDI_PORT = 9223
-CHROME_DEVTOOLS_PORT = 9222
-CHROME_PACKAGE = "com.android.chrome"
-CHROME_SOCKET = "chrome_devtools_remote"
-FENIX_PACKAGES = {"nightly": "org.mozilla.fenix", "stable": "org.mozilla.firefox"}
-
-
-def prepare_chrome() -> None:
-    """Configure the mobile Chrome preinstalled in the system image."""
-    # Select Chrome as the debug app so it reads our startup flags,
-    # which skip welcome screens and configure its remote debugging socket
-    destination = "/data/local/tmp/chrome-command-line"
-    device().shell_output(
-        "echo 'chrome --disable-fre --no-first-run --no-default-browser-check "
-        f"--remote-debugging-socket-name={CHROME_SOCKET}' > {destination}"
-    )
-    device().chmod(destination, mask="644")
-    device().shell_output(f"am set-debug-app --persistent {CHROME_PACKAGE}")
-
-
-def wait_for_firefox(timeout: int = 120) -> None:
-    """Wait for the Marionette greeting, without creating a session."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        # adb forward accepts the connection even when nothing listens on the
-        # device, then closes it, so only a greeting proves Firefox is ready.
-        try:
-            with socket.create_connection(
-                ("127.0.0.1", FIREFOX_MARIONETTE_PORT), timeout=2
-            ) as connection:
-                greeting = b""
-                while b'"applicationType":"gecko"' not in greeting:
-                    chunk = connection.recv(256)
-                    if not chunk or len(greeting) > 4096:
-                        break
-                    greeting += chunk
-                else:
-                    logger.info("Firefox Marionette is ready for MCP attachment")
-                    return
-        except OSError:
-            pass
-        time.sleep(1)
-    raise android_emulator.AndroidError(
-        f"Firefox Marionette did not become ready within {timeout}s"
-    )
-
-
-def chrome_ready(port: int = CHROME_DEVTOOLS_PORT) -> bool:
-    try:
-        with urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as response:
-            version = json.load(response)
-    except OSError, ValueError:
-        return False
-    if not version.get("webSocketDebuggerUrl"):
-        return False
-    logger.info("%s DevTools ready on port %s", version.get("Browser"), port)
-    return True
-
-
-def forward_chrome_devtools(port: int = CHROME_DEVTOOLS_PORT) -> None:
-    """Expose Chrome's on-device DevTools socket on a host port."""
-    device().forward(f"tcp:{port}", f"localabstract:{CHROME_SOCKET}")
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if chrome_ready(port):
-            return
-        time.sleep(1)
-    raise android_emulator.AndroidError(
-        f"Chrome DevTools on port {port} did not become ready"
-    )
-
-
-def install_fenix(channel: str) -> None:
-    package = FENIX_PACKAGES[channel]
-    if device().is_app_installed(package):
-        return
-    with tempfile.TemporaryDirectory(prefix="fenix-") as tmp:
-        options = (
-            {"branch": "mozilla-central"}
-            if channel == "nightly"
-            else {"version": "latest"}
-        )
-        scraper = mozdownload.FactoryScraper(
-            "daily" if channel == "nightly" else "release",
-            application="fenix",
-            platform="android-x86_64",
-            destination=tmp,
-            **options,
-        )
-        apk = scraper.download()
-        logger.info("installing %s", apk)
-        device().install_app(apk, timeout=600)
 
 
 class AndroidBrowser(ABC):
@@ -151,25 +57,77 @@ class AndroidBrowser(ABC):
         device().stop_application(self.package)
 
 
-@dataclass(frozen=True)
 class AndroidFirefox(AndroidBrowser):
-    channel: str = "stable"
     name = "firefox"
-    ports = (FIREFOX_MARIONETTE_PORT, FIREFOX_BIDI_PORT)
+    packages = {
+        "nightly": "org.mozilla.fenix",
+        "stable": "org.mozilla.firefox",
+    }
+    marionette_port = 2829
+    bidi_port = 9223
+
+    def __init__(self, channel: str = "stable") -> None:
+        self.channel = channel
 
     def __str__(self) -> str:
         return f"{super().__str__()}:{self.channel}"
 
     @property
     def package(self) -> str:
-        return FENIX_PACKAGES[self.channel]
+        return self.packages[self.channel]
 
     @property
     def endpoint(self) -> str:
-        return f"ws://127.0.0.1:{FIREFOX_BIDI_PORT}/session"
+        return f"ws://127.0.0.1:{self.bidi_port}/session"
 
     def is_ready(self) -> bool:
         return self.is_alive()
+
+    def install(self) -> None:
+        if device().is_app_installed(self.package):
+            return
+        with tempfile.TemporaryDirectory(prefix="fenix-") as tmp:
+            options = (
+                {"branch": "mozilla-central"}
+                if self.channel == "nightly"
+                else {"version": "latest"}
+            )
+            scraper = mozdownload.FactoryScraper(
+                "daily" if self.channel == "nightly" else "release",
+                application="fenix",
+                platform="android-x86_64",
+                destination=tmp,
+                **options,
+            )
+            apk = scraper.download()
+            logger.info("installing %s", apk)
+            device().install_app(apk, timeout=600)
+
+    def wait_for_marionette(self, timeout: int = 120) -> None:
+        """Wait for the Marionette greeting, without creating a session."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            # adb forward accepts the connection even when nothing listens on the
+            # device, then closes it, so only a greeting proves Firefox is ready.
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", self.marionette_port), timeout=2
+                ) as connection:
+                    greeting = b""
+                    while b'"applicationType":"gecko"' not in greeting:
+                        chunk = connection.recv(256)
+                        if not chunk or len(greeting) > 4096:
+                            break
+                        greeting += chunk
+                    else:
+                        logger.info("Firefox Marionette is ready for MCP attachment")
+                        return
+            except OSError:
+                pass
+            time.sleep(1)
+        raise android_emulator.AndroidError(
+            f"Firefox Marionette did not become ready within {timeout}s"
+        )
 
     def start(self, *, fresh: bool = False) -> None:
         """Launch a browser with automation enabled.
@@ -177,10 +135,10 @@ class AndroidFirefox(AndroidBrowser):
         ``fresh`` wipes Firefox's app data first, giving it a clean profile.
         Relaunches within a task keep the profile.
         """
-        install_fenix(self.channel)
+        self.install()
         # Nightly and release use the same device ports. Stopping only the
         # requested package lets a previous channel answer the new connection.
-        channels = [AndroidFirefox(channel) for channel in FENIX_PACKAGES]
+        channels = [AndroidFirefox(channel) for channel in self.packages]
         for firefox in channels:
             firefox.stop()
         # force-stop can return before the process exits; a survivor would
@@ -206,18 +164,18 @@ class AndroidFirefox(AndroidBrowser):
             "args": [
                 "--marionette",
                 "--remote-debugging-port",
-                str(FIREFOX_BIDI_PORT),
+                str(self.bidi_port),
                 "--remote-allow-hosts",
                 "localhost,127.0.0.1",
             ],
-            "prefs": {"marionette.port": FIREFOX_MARIONETTE_PORT},
+            "prefs": {"marionette.port": self.marionette_port},
         }
 
         destination = f"/data/local/tmp/{self.package}-geckoview-config.yaml"
         device().shell_output(f"echo '{json.dumps(config)}' > {destination}")
         device().chmod(destination, mask="644")
         device().shell_output(f"am set-debug-app --persistent {self.package}")
-        for port in self.ports:
+        for port in (self.marionette_port, self.bidi_port):
             device().forward(f"tcp:{port}", f"tcp:{port}")
         device().launch_application(
             self.package,
@@ -228,29 +186,66 @@ class AndroidFirefox(AndroidBrowser):
             fail_if_running=False,
             grant_runtime_permissions=False,
         )
-        wait_for_firefox()
+        self.wait_for_marionette()
 
 
-@dataclass(frozen=True)
 class AndroidChrome(AndroidBrowser):
     name = "chrome"
+    devtools_port = 9222
+    devtools_socket = "chrome_devtools_remote"
 
     @property
     def package(self) -> str:
-        return CHROME_PACKAGE
+        return "com.android.chrome"
 
     @property
     def endpoint(self) -> str:
-        return f"http://127.0.0.1:{CHROME_DEVTOOLS_PORT}"
+        return f"http://127.0.0.1:{self.devtools_port}"
 
     def is_ready(self) -> bool:
-        return chrome_ready()
+        try:
+            with urlopen(f"{self.endpoint}/json/version", timeout=2) as response:
+                version = json.load(response)
+        except OSError, ValueError:
+            return False
+        if not version.get("webSocketDebuggerUrl"):
+            return False
+        logger.info(
+            "%s DevTools ready on port %s", version.get("Browser"), self.devtools_port
+        )
+        return True
+
+    def apply_flags(self) -> None:
+        """Configure the mobile Chrome preinstalled in the system image."""
+        # Select Chrome as the debug app so it reads our startup flags,
+        # which skip welcome screens and configure its remote debugging socket
+        destination = "/data/local/tmp/chrome-command-line"
+        device().shell_output(
+            "echo 'chrome --disable-fre --no-first-run --no-default-browser-check "
+            f"--remote-debugging-socket-name={self.devtools_socket}' > {destination}"
+        )
+        device().chmod(destination, mask="644")
+        device().shell_output(f"am set-debug-app --persistent {self.package}")
+
+    def forward_devtools(self) -> None:
+        """Expose Chrome's on-device DevTools socket on a host port."""
+        device().forward(
+            f"tcp:{self.devtools_port}", f"localabstract:{self.devtools_socket}"
+        )
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if self.is_ready():
+                return
+            time.sleep(1)
+        raise android_emulator.AndroidError(
+            f"Chrome DevTools on port {self.devtools_port} did not become ready"
+        )
 
     def start(self, *, fresh: bool = False) -> None:
-        prepare_chrome()
+        self.apply_flags()
         self.stop()
         android_emulator.start_app(self.package, "about:blank")
-        forward_chrome_devtools()
+        self.forward_devtools()
 
 
 class AndroidFirefoxBrowsers:
