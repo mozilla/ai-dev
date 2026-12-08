@@ -23,7 +23,6 @@ export const auth = betterAuth({
       strategy: "jwe",
       refreshCache: true,
       maxAge: 7 * 24 * 60 * 60, // 7 days
-      // Bumped so sessions from before googleId was kept are dropped.
       version: "2",
     },
   },
