@@ -71,12 +71,12 @@ export function listAgents(): Promise<AgentDescriptor[]> {
 export function createRun(
   agentName: string,
   inputs: Record<string, unknown>,
-  requester?: Requester | null
+  requester: Requester
 ): Promise<RunRef> {
   return request<RunRef>(`/agents/${encodeURIComponent(agentName)}/runs`, {
     method: "POST",
     body: JSON.stringify(inputs),
-    headers: requester ? requesterHeaders(requester) : undefined,
+    headers: requesterHeaders(requester),
   });
 }
 
