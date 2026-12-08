@@ -1,3 +1,5 @@
+from hackbot_runtime.action_types import ActionType
+
 # Tools that can modify the source repo — blocked under dry-run.
 SOURCE_WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
@@ -19,15 +21,15 @@ PHABRICATOR_READ_TOOLS = [
 
 # Action types that the agent may record in any bug-fix workflow.
 BUG_FIX_ACTIONS = [
-    "bugzilla.update_bug",
-    "bugzilla.add_comment",
-    "bugzilla.add_attachment",
-    "bugzilla.create_bug",
-    "try_server.push",
-    "phabricator.submit_patch",
-    "phabricator.update_patch",
-    "phabricator.add_comment",
-    "feedback.report_problem",
+    ActionType.BUGZILLA_UPDATE_BUG,
+    ActionType.BUGZILLA_ADD_COMMENT,
+    ActionType.BUGZILLA_ADD_ATTACHMENT,
+    ActionType.BUGZILLA_CREATE_BUG,
+    ActionType.TRY_SERVER_PUSH,
+    ActionType.PHABRICATOR_SUBMIT_PATCH,
+    ActionType.PHABRICATOR_UPDATE_PATCH,
+    ActionType.PHABRICATOR_ADD_COMMENT,
+    ActionType.FEEDBACK_REPORT_PROBLEM,
 ]
 
 # Firefox build/test tools.
