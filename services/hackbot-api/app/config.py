@@ -116,6 +116,8 @@ class Settings(BaseSettings):
     gcp_project: str = ""
     gcp_region: str = "us-central1"
     results_bucket: str = ""
+    # Holds the files callers attach to runs, under `uploads/<upload id>/<name>`.
+    inputs_bucket: str = ""
 
     # Cloud SQL Postgres
     cloud_sql_instance: str = ""
@@ -131,6 +133,11 @@ class Settings(BaseSettings):
     job_execution_timeout_seconds: int = 8 * 60 * 60
     signed_policy_max_bytes: int = 5 * 1024 * 1024 * 1024
     signed_policy_grace_seconds: int = 60 * 60
+
+    # Largest file a caller may attach to a run.
+    input_attachment_max_bytes: int = 25 * 1024 * 1024
+    # How long a caller has to upload a file once it has its upload URL.
+    input_attachment_upload_url_seconds: int = 15 * 60
 
     # Largest run artifact an action handler downloads unless it asks for a
     # different limit. Guards against loading something like a multi-GB patch
