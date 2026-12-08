@@ -14,11 +14,7 @@ from pathlib import Path
 from claude_agent_sdk import McpServerConfig, create_sdk_mcp_server, tool
 from claude_agent_sdk.types import McpStdioServerConfig
 
-from autowebcompat_tools.android_browser import (
-    CHROME_DEVTOOLS_PORT,
-    FIREFOX_MARIONETTE_PORT,
-    AndroidBrowser,
-)
+from autowebcompat_tools.android_browser import AndroidBrowser, AndroidFirefox
 from autowebcompat_tools.android_emulator import AndroidEmulator
 
 NODE_MODULES = Path("/app/node_modules")
@@ -165,7 +161,7 @@ def build_android_firefox_devtools_server(
     args = [
         "--connect-existing",
         "--marionette-port",
-        str(FIREFOX_MARIONETTE_PORT),
+        str(AndroidFirefox.marionette_port),
         "--enable-script",
     ]
     if enable_privileged_context:
@@ -182,7 +178,7 @@ def build_android_chrome_devtools_server(
         "chrome-devtools-mcp",
         [
             "--browserUrl",
-            f"http://127.0.0.1:{CHROME_DEVTOOLS_PORT}",
+            browser.endpoint,
             "--usageStatistics=false",
             "--performanceCrux=false",
         ],
