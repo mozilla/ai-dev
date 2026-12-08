@@ -35,6 +35,9 @@ local `.env`.
 - `CHANNEL` (optional) - the Firefox build to test: `nightly` (default), `beta`,
   `release` or `esr` (the newest ESR).
 - `MODEL`, `MAX_TURNS`, `EFFORT` (optional) - Claude settings.
+- Attachments (optional) - files such as screenshots or documents. The agent
+  downloads all of them before it starts and lists them in its prompt. Locally,
+  put them in a folder and set `LOCAL_INPUT_ATTACHMENTS_DIR` (see below).
 
 The same fields are the agent's input schema in hackbot-api
 (`TestPlanGeneratorInputs` in
@@ -69,3 +72,6 @@ TEST_SCOPE='Entering and leaving Reader View on an article page.' \
 ```
 
 Artifacts are written to `~/hackbot/artifacts/`.
+
+To test with attachments, put the files in `~/hackbot/inputs/` and add
+`LOCAL_INPUT_ATTACHMENTS_DIR=/inputs` before `docker compose`.
