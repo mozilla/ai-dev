@@ -828,7 +828,13 @@ def _to_md(comments: list) -> str:
             "real_name": "Test Author",
             "is_trusted": True,
             "is_trusted_bot": False,
-        }
+        },
+        phab_platform.REVIEWHELPER_PHID: {
+            "email": "reviewhelper@mozilla.com",
+            "real_name": "Review Helper",
+            "is_trusted": False,
+            "is_trusted_bot": True,
+        },
     }
 
     with (
@@ -936,4 +942,109 @@ async def test_get_transactions_follows_result_pages(monkeypatch) -> None:
     )
     assert calls == [None, "2"], (
         "`_get_transactions` should request the next page with the previous cursor."
+    )
+
+
+def test_review_helper_comment_is_recognised_by_author() -> None:
+    transaction = _inline_transaction("Consider checking for `None` here.")
+    transaction["authorPHID"] = phab_platform.REVIEWHELPER_PHID
+    comment = phab_platform.PhabricatorInlineComment(transaction)
+
+    assert comment.is_review_helper, (
+        "A comment authored by the Review Helper bot should be recognised as "
+        "Review Helper's."
+    )
+    assert not comment.is_generated, (
+        "A comment the bot posted itself was not approved by a reviewer, so it "
+        "should not be `is_generated`."
+    )
+
+
+def test_legacy_review_helper_comment_is_recognised_by_marker() -> None:
+    transaction = _inline_transaction(
+        f"Consider checking for `None` here.\n\n"
+        f"{phab_platform.GENERATED_COMMENT_MARKER} a reviewer."
+    )
+    transaction["authorPHID"] = phab_platform.REVIEWBOT_PHID
+    comment = phab_platform.PhabricatorInlineComment(transaction)
+
+    assert comment.is_review_helper, (
+        "A legacy comment with the approval marker should be recognised as "
+        "Review Helper's."
+    )
+    assert comment.is_generated, (
+        "A legacy comment with the approval marker should be `is_generated`."
+    )
+
+
+def test_human_comment_is_not_review_helper() -> None:
+    comment = phab_platform.PhabricatorInlineComment(
+        _inline_transaction("Consider checking for `None` here.")
+    )
+
+    assert not comment.is_review_helper, (
+        "A comment by a human without the marker should not be Review Helper's."
+    )
+    assert not comment.is_generated, (
+        "A comment by a human without the marker should not be `is_generated`."
+    )
+
+
+def test_to_md_tags_review_helper_comments_as_generated() -> None:
+    transaction = _inline_transaction("Consider checking for `None` here.")
+    transaction["authorPHID"] = phab_platform.REVIEWHELPER_PHID
+
+    markdown = _to_md([phab_platform.PhabricatorInlineComment(transaction)])
+
+    assert "[AI-GENERATED]" in markdown, (
+        "A comment posted by the Review Helper bot should be tagged `[AI-GENERATED]`."
+    )
+
+
+def test_to_md_does_not_tag_human_comments_as_generated() -> None:
+    markdown = _to_md(
+        [
+            phab_platform.PhabricatorInlineComment(
+                _inline_transaction("Consider checking for `None` here.")
+            )
+        ]
+    )
+
+    assert "[AI-GENERATED]" not in markdown, (
+        "A comment by a human should not be tagged `[AI-GENERATED]`."
+    )
+
+
+def test_inline_comment_dataset_skips_unapproved_bot_comments() -> None:
+    human = _inline_transaction("Human: " + "x" * 60)
+    human["id"] = 1
+    review_helper = _inline_transaction("Review Helper: " + "x" * 60)
+    review_helper["id"] = 2
+    review_helper["authorPHID"] = phab_platform.REVIEWHELPER_PHID
+    legacy = _inline_transaction(
+        f"Legacy: {'x' * 60}\n\n{phab_platform.GENERATED_COMMENT_MARKER} a reviewer."
+    )
+    legacy["id"] = 3
+    legacy["authorPHID"] = phab_platform.REVIEWBOT_PHID
+    revision = {"transactions": [human, review_helper, legacy]}
+
+    with (
+        mock_patch("bugbug.db.download"),
+        mock_patch.object(phabricator, "get_revisions", return_value=[revision]),
+        mock_patch.object(phabricator, "count_revisions", return_value=1),
+    ):
+        diff_comments = list(
+            phab_platform.PhabricatorReviewData().get_all_inline_comments(
+                lambda comment: True
+            )
+        )
+
+    contents = [
+        comment.content.split(":")[0]
+        for _, comments in diff_comments
+        for comment in comments
+    ]
+    assert contents == ["Human", "Legacy"], (
+        "The dataset should keep human and approved legacy comments, and skip "
+        "comments the Review Helper bot posted itself."
     )
