@@ -1,0 +1,12 @@
+# perf-confirm-culprit needs no source checkout and no Firefox build.
+# It reads HGMO and Bugzilla through the broker; no large assets are needed.
+
+[deploy]
+runtime = "cloud_run_job"
+cpu = "2"
+memory = "2Gi"
+timeout_seconds = 1800
+
+[deploy.broker]
+cpu = "1"
+memory = "512Mi"
