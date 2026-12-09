@@ -8,6 +8,8 @@ from typing import Self
 import mozdevice
 from mozdevice.adb import ADBDEVICES
 
+from .helpers import terminate
+
 logger = logging.getLogger(__name__)
 AVD_NAME = "autowebcompat"
 EMULATOR_LOG = Path("/tmp/android-emulator.log")
@@ -163,25 +165,16 @@ class AndroidEmulator:
     def stop(self) -> None:
         """Stop the logcat stream, then stop the emulator."""
         if self.logcat_process is not None:
-            self.terminate(self.logcat_process)
+            terminate(self.logcat_process)
             self.logcat_process = None
         if self.process is None:
             return
-        self.terminate(self.process)
+        terminate(self.process)
         self.process = None
         self.device = None
         # mozdevice keeps the device object it created. Remove it, so the
         # next device() call connects to the new emulator.
         ADBDEVICES.pop(DEVICE_SERIAL, None)
-
-    @staticmethod
-    def terminate(process: subprocess.Popen, timeout: int = 30) -> None:
-        process.terminate()
-        try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
 
     def restart(self) -> None:
         logger.warning("Restarting the Android emulator")
