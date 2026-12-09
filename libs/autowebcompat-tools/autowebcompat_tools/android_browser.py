@@ -182,7 +182,7 @@ class AndroidFirefox(AndroidBrowser):
             "org.mozilla.fenix.IntentReceiverActivity",
             "android.intent.action.VIEW",
             url="about:blank",
-            extras={"automationtest": True, "performancetest": True},
+            extras={"automationtest": True},
             fail_if_running=False,
             grant_runtime_permissions=False,
         )
