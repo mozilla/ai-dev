@@ -18,6 +18,13 @@ class ReviewStatus(str, Enum):
         return self is ReviewStatus.PUBLISHED or self is ReviewStatus.FAILED
 
 
+class CommentDisposition(str, Enum):
+    """What happened to a generated comment after the de-duplication gate."""
+
+    POSTED = "posted"
+    DROPPED_DUPLICATE = "dropped_duplicate"
+
+
 class FeedbackType(str, Enum):
     UP = "up"
     DOWN = "down"

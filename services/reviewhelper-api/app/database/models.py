@@ -18,6 +18,7 @@ from sqlalchemy.sql import func
 
 from app.enums import (
     ActingCapacity,
+    CommentDisposition,
     FeedbackType,
     Platform,
     ReviewerStatus,
@@ -154,6 +155,17 @@ class GeneratedComment(Base):
 
     # ID assigned by the platform after posting the comment
     platform_comment_id: Mapped[int | None] = mapped_column(BigInteger)
+
+    # Whether the comment was posted, or dropped because it repeats a thread.
+    disposition: Mapped[CommentDisposition] = mapped_column(
+        Enum(CommentDisposition, name="comment_disposition_enum"),
+        default=CommentDisposition.POSTED,
+        server_default=CommentDisposition.POSTED.name,
+    )
+
+    # The Phabricator id of the thread a dropped comment repeats. Not a foreign
+    # key, since the thread may have been started by a human.
+    duplicate_of_id: Mapped[int | None] = mapped_column(BigInteger)
 
     # Additional metadata
     details: Mapped[dict | None] = mapped_column(JSONB)
