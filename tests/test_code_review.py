@@ -50,6 +50,11 @@ from bugbug.tools.code_review.review_context_schema import (
 from bugbug.tools.code_review.review_context_schema import (
     main as validate_review_context_main,
 )
+from bugbug.tools.code_review.review_state import (
+    ReviewState,
+    ReviewThread,
+    ThreadAuthorKind,
+)
 from bugbug.tools.code_review.stack import PatchStack, StackEntry
 from bugbug.tools.code_review.utils import (
     convert_generated_comments_to_inline,
@@ -2360,6 +2365,105 @@ def test_run_appends_scope_suggestion_last():
     assert last.category == CommentCategory.SCOPE, (
         "The split suggestion should always be in the `scope` category."
     )
+
+
+def _make_gated_tool(regular, scope, decisions):
+    """Build a `CodeReviewTool` whose review, scope check and gate are mocked."""
+    tool = _make_scope_tool(PatchScopeResponse(comments=[scope]))
+    tool.count_tokens = MagicMock(return_value=10)
+    tool._agent_model = "model-x"
+    tool.patch_summarizer = MagicMock()
+    tool.patch_summarizer.run = MagicMock(return_value="summary")
+    tool.generate_review_comments = AsyncMock(
+        return_value=(AgentResponse(comments=regular, general_comment="ok"), [])
+    )
+    tool.suggestion_filterer = MagicMock()
+    tool.suggestion_filterer.run = MagicMock(return_value=regular)
+    tool.comment_deduplicator = MagicMock()
+    tool.comment_deduplicator.run = AsyncMock(return_value=decisions)
+    return tool
+
+
+def _make_gated_patch():
+    patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+    patch.raw_diff = "diff"
+    patch.load = AsyncMock()
+    return patch
+
+
+def _make_suggestion(comment, code_line=1):
+    return GeneratedReviewComment(
+        file="b/f.txt",
+        code_line=code_line,
+        comment=comment,
+        explanation="",
+        order=1,
+        severity=CommentSeverity.MAJOR,
+        category=CommentCategory.CORRECTNESS,
+    )
+
+
+def _make_thread(comment_id, category=None):
+    return ReviewThread(
+        comment_id=comment_id,
+        comment_phid=f"PHID-XCMT-{comment_id}",
+        diff_id=100,
+        filename="f.txt",
+        start_line=1,
+        end_line=1,
+        on_removed_code=False,
+        author_phid="PHID-USER-reviewhelper",
+        author_kind=ThreadAuthorKind.REVIEW_HELPER,
+        content="An earlier comment.",
+        is_done=False,
+        replies=(),
+        category=category,
+    )
+
+
+def test_run_drops_suggestions_that_repeat_a_thread():
+    pytest.importorskip("langchain")
+    from bugbug.tools.comment_dedup import DedupDecision
+
+    regular = [_make_suggestion("Repeated."), _make_suggestion("New.", code_line=2)]
+    scope = _make_suggestion("Split this patch.")
+    tool = _make_gated_tool(
+        regular, scope, {0: DedupDecision(candidate_index=0, duplicate_of=7)}
+    )
+    review_state = ReviewState(
+        threads=(_make_thread(7), _make_thread(8, category=CommentCategory.SCOPE))
+    )
+
+    result = asyncio.run(tool.run(_make_gated_patch(), review_state=review_state))
+
+    assert [comment.content for comment in result.review_comments] == ["New."], (
+        "Only the suggestion that repeats no thread should be posted."
+    )
+    assert [
+        (duplicate.comment.content, duplicate.duplicate_of)
+        for duplicate in result.duplicate_comments
+    ] == [("Split this patch.", 8), ("Repeated.", 7)], (
+        "Each dropped suggestion should name the thread it repeats, and the scope "
+        "suggestion should be dropped for an existing scope comment."
+    )
+    assert result.details["num_duplicate_suggestions"] == 2, (
+        "The details should count the dropped suggestions."
+    )
+    candidates = tool.comment_deduplicator.run.await_args.args[0]
+    assert candidates == regular, "The scope suggestion should skip the gate."
+
+
+def test_run_without_review_state_skips_the_gate():
+    pytest.importorskip("langchain")
+
+    regular = [_make_suggestion("New.")]
+    tool = _make_gated_tool(regular, _make_suggestion("Split this patch."), {})
+
+    result = asyncio.run(tool.run(_make_gated_patch()))
+
+    assert len(result.review_comments) == 2, "Every suggestion should be posted."
+    assert result.duplicate_comments == [], "Nothing should be dropped."
+    tool.comment_deduplicator.run.assert_not_awaited()
 
 
 def test_system_prompt_describes_every_severity_and_category():

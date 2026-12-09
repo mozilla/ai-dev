@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
+from bugbug.tools.core.data_types import CommentCategory
 from bugbug.tools.core.platforms.phabricator import (
     TRUSTED_BOT_PHIDS,
     PhabricatorComment,
@@ -90,6 +91,17 @@ class ReviewThread:
     # Only Review Helper comments collect thumbs.
     feedback: ThreadFeedback = field(default_factory=ThreadFeedback)
 
+    # The category Review Helper gave the comment, when it is known.
+    category: CommentCategory | None = None
+
+    @property
+    def is_scope_comment(self) -> bool:
+        """Whether this is Review Helper's suggestion to split the patch."""
+        return (
+            self.author_kind is ThreadAuthorKind.REVIEW_HELPER
+            and self.category is CommentCategory.SCOPE
+        )
+
 
 @dataclass(frozen=True)
 class ReviewState:
@@ -102,12 +114,14 @@ async def build_review_state(
     patch: PhabricatorPatch,
     include_human_comments: bool,
     feedback: Mapping[int, ThreadFeedback] | None = None,
+    categories: Mapping[int, CommentCategory] | None = None,
 ) -> ReviewState:
     """Build the review state of the revision `patch` belongs to.
 
     When `include_human_comments` is `False`, only Review Helper's own comments
-    are kept, so no text written by a person reaches a prompt. `feedback` maps
-    a Review Helper comment's Phabricator id to its thumbs.
+    are kept, so no text written by a person reaches a prompt. `feedback` and
+    `categories` map a Review Helper comment's Phabricator id to its thumbs and
+    category.
     """
     logger.debug("Loading the comments on %s.", patch.display_id)
     comments = await patch.get_sanitized_comments()
@@ -117,6 +131,7 @@ async def build_review_state(
     logger.debug("Reading the anchor text of %s threads.", len(threads))
     threads = await attach_anchor_text(patch, threads)
     threads = attach_feedback(threads, feedback or {})
+    threads = attach_categories(threads, categories or {})
 
     logger.info(
         "Built a review state with %s threads for %s.", len(threads), patch.display_id
@@ -261,6 +276,19 @@ def attach_feedback(
         replace(thread, feedback=feedback[thread.comment_id])
         if thread.author_kind is ThreadAuthorKind.REVIEW_HELPER
         and thread.comment_id in feedback
+        else thread
+        for thread in threads
+    ]
+
+
+def attach_categories(
+    threads: list[ReviewThread], categories: Mapping[int, CommentCategory]
+) -> list[ReviewThread]:
+    """Attach the category of each Review Helper thread's first comment."""
+    return [
+        replace(thread, category=categories[thread.comment_id])
+        if thread.author_kind is ThreadAuthorKind.REVIEW_HELPER
+        and thread.comment_id in categories
         else thread
         for thread in threads
     ]

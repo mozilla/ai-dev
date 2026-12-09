@@ -23,6 +23,7 @@ from bugbug.tools.base import GenerativeModelTool
 from bugbug.tools.code_review.data_types import (
     AgentResponse,
     CodeReviewToolResponse,
+    DuplicateComment,
     GeneratedReviewComment,
     PatchScopeResponse,
     Skill,
@@ -45,9 +46,11 @@ from bugbug.tools.code_review.prompts import (
     TEMPLATE_PATCH_STACK,
 )
 from bugbug.tools.code_review.protocols import (
+    CommentDeduplicator,
     PatchSummarizer,
     SuggestionFilterer,
 )
+from bugbug.tools.code_review.review_state import ReviewState
 from bugbug.tools.code_review.stack import (
     PatchStack,
     format_stack_context,
@@ -90,6 +93,7 @@ class CodeReviewTool(GenerativeModelTool):
         review_context_branch: str = "main",
         extra_context_toml: Optional[str] = None,
         content_overrides: Optional[dict[str, str]] = None,
+        comment_deduplicator: Optional[CommentDeduplicator] = None,
     ) -> None:
         super().__init__()
 
@@ -113,6 +117,7 @@ class CodeReviewTool(GenerativeModelTool):
 
         self.patch_summarizer = patch_summarizer
         self.suggestion_filterer = suggestion_filterer
+        self.comment_deduplicator = comment_deduplicator
 
         tools = list(SEARCHFOX_TOOLS)
 
@@ -204,6 +209,11 @@ class CodeReviewTool(GenerativeModelTool):
             from bugbug.tools.suggestion_filtering import SuggestionFilteringTool
 
             kwargs["suggestion_filterer"] = SuggestionFilteringTool.create()
+
+        if "comment_deduplicator" not in kwargs:
+            from bugbug.tools.comment_dedup import CommentDedupTool
+
+            kwargs["comment_deduplicator"] = CommentDedupTool.create()
 
         if "skills" not in kwargs:
             from bugbug.tools.code_review.prompts import REVIEW_SKILLS
@@ -315,7 +325,55 @@ class CodeReviewTool(GenerativeModelTool):
         )
         return result["structured_response"].comments[:1]
 
-    async def run(self, patch: Patch) -> CodeReviewToolResponse:
+    async def drop_duplicate_suggestions(
+        self,
+        suggestions: list[GeneratedReviewComment],
+        scope_suggestions: list[GeneratedReviewComment],
+        review_state: ReviewState,
+    ) -> tuple[list[GeneratedReviewComment], list[tuple[GeneratedReviewComment, int]]]:
+        """Split the suggestions into those to post and those that repeat a thread.
+
+        Each duplicate is paired with the id of the thread it repeats. An existing
+        scope comment is found in code, so the scope suggestion skips the gate.
+        """
+        assert self.comment_deduplicator is not None, (
+            "The gate needs a `comment_deduplicator`."
+        )
+        duplicates: list[tuple[GeneratedReviewComment, int]] = []
+
+        scope_thread = next(
+            (thread for thread in review_state.threads if thread.is_scope_comment),
+            None,
+        )
+        if scope_thread is not None:
+            logger.debug("A scope comment exists, dropping the scope suggestion.")
+            duplicates.extend(
+                (suggestion, scope_thread.comment_id)
+                for suggestion in scope_suggestions
+            )
+            scope_suggestions = []
+
+        decisions = await self.comment_deduplicator.run(suggestions, review_state)
+        kept_suggestions = [
+            suggestion
+            for index, suggestion in enumerate(suggestions)
+            if index not in decisions
+        ]
+        duplicates.extend(
+            (suggestions[index], decision.duplicate_of)
+            for index, decision in sorted(decisions.items())
+        )
+
+        return kept_suggestions + scope_suggestions, duplicates
+
+    async def run(
+        self, patch: Patch, review_state: Optional[ReviewState] = None
+    ) -> CodeReviewToolResponse:
+        """Review the patch.
+
+        When `review_state` is given, suggestions that repeat one of its threads
+        are returned as `duplicate_comments` instead of being posted.
+        """
         await patch.load()
         if self.count_tokens(patch.raw_diff) > 21000:
             raise LargeDiffError("The diff is too large")
@@ -341,11 +399,26 @@ class CodeReviewTool(GenerativeModelTool):
             suggestion.severity = CommentSeverity.MINOR
             suggestion.category = CommentCategory.SCOPE
 
-        inline_comments = list(
-            convert_generated_comments_to_inline(
-                filtered_suggestions + scope_suggestions, patch.patch_set
+        suggestions_to_post = filtered_suggestions + scope_suggestions
+        duplicates: list[tuple[GeneratedReviewComment, int]] = []
+        if review_state is not None:
+            suggestions_to_post, duplicates = await self.drop_duplicate_suggestions(
+                filtered_suggestions, scope_suggestions, review_state
             )
+
+        inline_comments = list(
+            convert_generated_comments_to_inline(suggestions_to_post, patch.patch_set)
         )
+        duplicate_comments = [
+            DuplicateComment(comment=inline_comment, duplicate_of=duplicate_of)
+            for inline_comment, (_, duplicate_of) in zip(
+                convert_generated_comments_to_inline(
+                    [suggestion for suggestion, _ in duplicates], patch.patch_set
+                ),
+                duplicates,
+                strict=True,
+            )
+        ]
 
         return CodeReviewToolResponse(
             review_comments=inline_comments,
@@ -355,8 +428,10 @@ class CodeReviewTool(GenerativeModelTool):
                 "model": self._agent_model_name,
                 "num_unfiltered_suggestions": len(unfiltered_suggestions),
                 "num_scope_suggestions": len(scope_suggestions),
+                "num_duplicate_suggestions": len(duplicate_comments),
                 "external_content": external_content_manifest,
             },
+            duplicate_comments=duplicate_comments,
         )
 
     def _get_generated_examples(self, patch, created_before: datetime | None = None):
