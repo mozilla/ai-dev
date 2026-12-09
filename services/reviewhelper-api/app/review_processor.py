@@ -1,15 +1,24 @@
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Collection, Iterable
 
 import yaml
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database.models import GeneratedComment, ReviewRequest
-from app.enums import Platform
+from app.database.models import Feedback, GeneratedComment, ReviewRequest
+from app.enums import FeedbackType, Platform
+from bugbug.tools.code_review.review_state import (
+    ReviewState,
+    ThreadAuthorKind,
+    ThreadFeedback,
+    build_review_state,
+)
 from bugbug.tools.core.data_types import CommentSeverity, InlineComment
 from bugbug.tools.core.exceptions import LargeDiffError, RecursionLimitError
 from bugbug.tools.core.platforms.phabricator import (
@@ -25,6 +34,14 @@ logger = logging.getLogger(__name__)
 # task using the queue's exponential backoff. On the first attempt after the
 # deadline, a still-private revision fails permanently; failed rows stay intact.
 VISIBILITY_TIMEOUT = timedelta(minutes=30)
+
+
+@dataclass(frozen=True)
+class StoredThreadData:
+    """What the database knows about Review Helper comments posted on a revision."""
+
+    # Thumbs per comment, keyed by Phabricator comment id.
+    feedback: Mapping[int, ThreadFeedback] = field(default_factory=dict)
 
 
 class ReviewProcessingError(Exception):
@@ -47,11 +64,13 @@ def get_code_review_tool():
 
 async def process_review(
     review_request: ReviewRequest,
+    stored_threads: StoredThreadData,
 ) -> tuple[list[GeneratedComment], str, str, dict]:
     """Process a review request and generate comments.
 
     Args:
         review_request: The review request to process.
+        stored_threads: The thumbs on Review Helper comments on the revision.
 
     Returns:
         A tuple of (generated comments, patch summary, general comment, review
@@ -83,6 +102,8 @@ async def process_review(
             "the revision is private or has restricted visibility."
         )
 
+    review_state = await load_review_state(patch, stored_threads)
+
     tool = get_code_review_tool()
 
     try:
@@ -105,8 +126,110 @@ async def process_review(
         generated_comments,
         result.patch_summary,
         result.general_comment,
-        result.details,
+        {**result.details, "review_state": summarize_review_state(review_state)},
     )
+
+
+async def load_review_state(
+    patch: PhabricatorPatch, stored_threads: StoredThreadData
+) -> ReviewState | None:
+    """Build the revision's review state, or return `None` when it is disabled.
+
+    The review does not read the state yet, so a failure to build it is logged
+    rather than failing the review.
+    """
+    if not settings.review_state_enabled:
+        logger.debug("The review state is disabled, skipping it.")
+        return None
+
+    try:
+        return await build_review_state(
+            patch,
+            include_human_comments=settings.review_state_include_human_comments,
+            feedback=stored_threads.feedback,
+        )
+    except Exception:
+        logger.exception("Could not build the review state for %s.", patch.display_id)
+        return None
+
+
+def summarize_review_state(review_state: ReviewState | None) -> dict | None:
+    """Summarize the review state for the request's details."""
+    if review_state is None:
+        return None
+
+    threads = review_state.threads
+    return {
+        "threads": len(threads),
+        "review_helper_threads": sum(
+            thread.author_kind is ThreadAuthorKind.REVIEW_HELPER for thread in threads
+        ),
+        "done_threads": sum(thread.is_done for thread in threads),
+        "threads_without_anchor_text": sum(
+            thread.anchor_text is None for thread in threads
+        ),
+    }
+
+
+async def load_stored_thread_data(
+    db: AsyncSession, review_request: ReviewRequest
+) -> StoredThreadData:
+    """Load the thumbs on Review Helper comments on the revision.
+
+    Nothing is loaded when the review state is disabled.
+    """
+    if not settings.review_state_enabled:
+        return StoredThreadData()
+
+    return StoredThreadData(
+        feedback=await load_thread_feedback(db, review_request),
+    )
+
+
+async def load_thread_feedback(
+    db: AsyncSession, review_request: ReviewRequest
+) -> dict[int, ThreadFeedback]:
+    """Count the thumbs on each Review Helper comment posted on the request's revision.
+
+    The result is keyed by the comment's Phabricator id.
+    """
+    stmt = (
+        select(
+            GeneratedComment.platform_comment_id,
+            Feedback.feedback_type,
+            func.count(),
+        )
+        .join(Feedback, Feedback.generated_comment_id == GeneratedComment.id)
+        .join(ReviewRequest, ReviewRequest.id == GeneratedComment.review_request_id)
+        .where(
+            ReviewRequest.platform == review_request.platform,
+            ReviewRequest.revision_id == review_request.revision_id,
+            GeneratedComment.platform_comment_id.is_not(None),
+        )
+        .group_by(GeneratedComment.platform_comment_id, Feedback.feedback_type)
+    )
+    rows = (await db.execute(stmt)).all()
+    return count_thread_feedback(rows)
+
+
+def count_thread_feedback(
+    rows: Iterable[tuple[int, FeedbackType, int]],
+) -> dict[int, ThreadFeedback]:
+    """Fold `(comment id, feedback type, count)` rows into thumbs per comment."""
+    thumbs_up: Counter[int] = Counter()
+    thumbs_down: Counter[int] = Counter()
+    for comment_id, feedback_type, count in rows:
+        if feedback_type is FeedbackType.UP:
+            thumbs_up[comment_id] += count
+        else:
+            thumbs_down[comment_id] += count
+
+    return {
+        comment_id: ThreadFeedback(
+            thumbs_up=thumbs_up[comment_id], thumbs_down=thumbs_down[comment_id]
+        )
+        for comment_id in thumbs_up.keys() | thumbs_down.keys()
+    }
 
 
 def build_generated_comment(
