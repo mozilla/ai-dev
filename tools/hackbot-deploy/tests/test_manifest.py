@@ -253,6 +253,11 @@ def test_classify_treats_a_runtime_change_as_a_contract() -> None:
             Change.EXPAND,
         ),
         ((OTHER,), ({**OTHER, "name": "huge"},), Change.CONTRACT),  # a rename
+        # The agent's first broker, even on a new runner: older builds have
+        # no broker image to roll back to.
+        ((), ({**OTHER, "broker": {}},), Change.CONTRACT),
+        # Its last broker going away, with the runner that had it.
+        (({**OTHER, "broker": {}},), (), Change.CONTRACT),
     ],
 )
 def test_classify_runners(before: tuple, after: tuple, expected: Change) -> None:
@@ -263,6 +268,12 @@ def test_classify_runners(before: tuple, after: tuple, expected: Change) -> None
         )
         is expected
     )
+
+
+def test_classify_a_new_runner_with_a_broker_the_agent_already_has() -> None:
+    before = config(broker={}).manifest_entry()
+    after = config(broker={}, runners=({**OTHER, "broker": {}},)).manifest_entry()
+    assert classify(before, after) is Change.EXPAND
 
 
 def test_any_runners_broker_needs_a_broker_image() -> None:

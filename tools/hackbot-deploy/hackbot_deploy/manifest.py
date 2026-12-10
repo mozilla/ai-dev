@@ -31,8 +31,9 @@ from pydantic import ValidationError
 from hackbot_deploy.deploy import ENVIRONMENTS, split_image
 from hackbot_deploy.schema import DEFAULT_RUNNER, NAME_PATTERN, DeployConfig
 
-# A Cloud Run Job name is a DNS label. 63 is the usual limit for one; confirm it
-# against Cloud Run before relying on names near it.
+# A Cloud Run Job name is a DNS label, so at most 63 characters (tested: Cloud
+# Run creates and runs a Job with a 63-character name, shortening its
+# executions' names to fit). 49 is the limit for services, not Jobs.
 MAX_JOB_NAME = 63
 
 # 2: the shape is a list of runners. A version 1 manifest (one runtime per
@@ -151,10 +152,14 @@ def classify(previous: dict[str, Any], current: dict[str, Any]) -> Change:
     A contract is anything an image built for the old shape might not survive:
     a runner taken away, or one that changed runtime or container set (a
     broker added or removed); a workspace taken away; or a secret it may read
-    taken away or pointed at a different secret. Everything else, added
-    runners, sizing and added secrets included, is an expand.
+    taken away or pointed at a different secret. So is a change to the images
+    the agent needs, even through an added runner: a build from before the
+    agent's first broker has no broker image to roll back to. Everything
+    else, added runners, sizing and added secrets included, is an expand.
     """
     if _secret_removed_or_changed(previous, current):
+        return Change.CONTRACT
+    if required_containers(previous) != required_containers(current):
         return Change.CONTRACT
     after = {r["name"]: r for r in current["runner"]}
     for old in previous["runner"]:

@@ -112,14 +112,17 @@ uv run --package hackbot-deploy python -m hackbot_deploy manifest \
 shapes a rollback can still reach) is carried forward from it. The summary on
 stderr classifies every agent:
 
-| change                            | meaning                                                                                                                       | rollback                         |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `expand`                          | added runner, sizing, timeout, added secret, added workspace                                                                  | still possible onto older images |
-| `contract`                        | runner removed or renamed, a runner's runtime changed, broker added or removed, secret or workspace removed, secret repointed | cut off                          |
-| `added` / `removed` / `unchanged` | as named                                                                                                                      |                                  |
+| change                            | meaning                                                                                                                                                                                | rollback                         |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `expand`                          | added runner, sizing, timeout, added secret, added workspace                                                                                                                           | still possible onto older images |
+| `contract`                        | runner removed or renamed, a runner's runtime changed, broker added or removed (including the agent's first broker, on an added runner), secret or workspace removed, secret repointed | cut off                          |
+| `added` / `removed` / `unchanged` | as named                                                                                                                                                                               |                                  |
 
 A removal is a contract because an image built for the old shape may read
 what's gone; that includes a whole runner, and a renamed runner is a removal.
+So is the agent's first broker, even on a new runner: builds from before it
+have no broker image, so a rollback onto one couldn't fill the broker's
+container.
 So is pointing an existing variable at a different secret: the
 old image was never run against it. A broker either way changes the container
 set.

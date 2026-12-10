@@ -1234,10 +1234,32 @@ def test_every_runner_job_must_be_fully_applied() -> None:
     assert cloud.updates == []
 
 
-def test_a_job_with_a_container_the_agent_has_no_image_for_is_refused() -> None:
-    cloud = runner_cloud(DEFAULT, jobs={"default": ["agent", "broker"]})
-    with pytest.raises(DeployError, match="only has images for"):
-        deploy_agent(cloud, "repro", DEV, repro_images(cloud, 1, "agent"))
+@pytest.mark.parametrize(
+    ("runners", "jobs", "images"),
+    [
+        # A broker on a Job whose runner has none.
+        ((DEFAULT,), {"default": ["agent", "broker"]}, ("agent",)),
+        # The same, while another runner's broker gives the agent a broker image.
+        (
+            ({**DEFAULT, "broker": {}}, {**DEFAULT, "name": "big"}),
+            {"default": ["agent", "broker"], "big": ["agent", "broker"]},
+            ("agent", "broker"),
+        ),
+        # A Job missing the broker its runner declares.
+        (
+            ({**DEFAULT, "broker": {}}, {**DEFAULT, "name": "big", "broker": {}}),
+            {"default": ["agent", "broker"], "big": ["agent"]},
+            ("agent", "broker"),
+        ),
+    ],
+)
+def test_a_job_must_run_exactly_the_containers_its_runner_declares(
+    runners: tuple, jobs: dict, images: tuple
+) -> None:
+    cloud = runner_cloud(*runners, jobs=jobs)
+    with pytest.raises(DeployError, match="runner declares"):
+        deploy_agent(cloud, "repro", DEV, repro_images(cloud, 1, *images))
+    assert cloud.updates == []
 
 
 def test_images_terraform_put_on_every_runner_job_are_recorded() -> None:

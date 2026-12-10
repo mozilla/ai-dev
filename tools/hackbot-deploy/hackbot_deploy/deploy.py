@@ -369,15 +369,33 @@ def _applied_runners(applied: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"name": DEFAULT_RUNNER, "runtime": applied["runtime"]}]
 
 
-def _job_names(
+def _job_runners(
     env: Environment, agent: str, runners: list[dict[str, Any]]
-) -> list[str]:
-    """The Cloud Run Jobs an agent deploy updates, its default runner's first."""
-    names = sorted(
-        (r["name"] for r in runners if r["runtime"] == "cloud_run_job"),
-        key=lambda name: (name != DEFAULT_RUNNER, name),
+) -> dict[str, dict[str, Any]]:
+    """The Cloud Run Jobs an agent deploy updates, by name, its default runner's first."""
+    jobs = sorted(
+        (r for r in runners if r["runtime"] == "cloud_run_job"),
+        key=lambda r: (r["name"] != DEFAULT_RUNNER, r["name"]),
     )
-    return [env.job_name(agent, name) for name in names]
+    return {env.job_name(agent, r["name"]): r for r in jobs}
+
+
+def _check_job_containers(
+    applied: dict[str, Any], job_name: str, runner: dict[str, Any], running: set[str]
+) -> None:
+    """Refuse a Job whose containers aren't what its runner declares.
+
+    An applied.json from before runners doesn't say what its runner
+    declares, so its Job is taken as it is.
+    """
+    if "runner" not in applied:
+        return
+    declared = {"agent", "broker"} if "broker" in runner else {"agent"}
+    if running != declared:
+        raise DeployError(
+            f"{job_name} runs containers {sorted(running)}, but its {runner['name']!r} runner "
+            f"declares {sorted(declared)}; a Terraform apply looks incomplete"
+        )
 
 
 def _job_images(job: dict[str, Any]) -> dict[str, str]:
@@ -487,7 +505,7 @@ def deploy_agent(
     runners = _applied_runners(applied)
 
     jobs: dict[str, dict[str, str]] = {}
-    for job_name in _job_names(env, agent, runners):
+    for job_name, runner in _job_runners(env, agent, runners).items():
         job = cloud.get_job(env.project_id, REGION, job_name)
         job_hash = job.get("labels", {}).get(JOB_LABEL_CONFIG_HASH)
         if job_hash != applied["applied"]:
@@ -496,6 +514,7 @@ def deploy_agent(
                 "a Terraform apply looks incomplete"
             )
         jobs[job_name] = _job_images(job)
+        _check_job_containers(applied, job_name, runner, set(jobs[job_name]))
     current, generation = _adopt_terraform_deploy(
         cloud, env, key, applied, jobs, current, generation, dry_run=dry_run
     )
@@ -526,11 +545,6 @@ def deploy_agent(
         raise DeployError(
             f"{agent} runs containers {sorted(required)}, but images were given for {sorted(images)}"
         )
-    for job_name, running in jobs.items():
-        if not running.keys() <= required:
-            raise DeployError(
-                f"{job_name} runs containers {sorted(running)}, but {agent} only has images for {sorted(required)}"
-            )
     # Compared with what the Jobs run, not just the record: Terraform can
     # recreate a Job on its placeholder image, and a redeploy must repair that.
     if current and current.get("images") == images and _runs(jobs, images):
