@@ -1,6 +1,5 @@
 import json
 import logging
-import socket
 import tempfile
 import time
 from abc import ABC, abstractmethod
@@ -103,32 +102,6 @@ class AndroidFirefox(AndroidBrowser):
             logger.info("installing %s", apk)
             device().install_app(apk, timeout=600)
 
-    def wait_for_marionette(self, timeout: int = 120) -> None:
-        """Wait for the Marionette greeting, without creating a session."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            # adb forward accepts the connection even when nothing listens on the
-            # device, then closes it, so only a greeting proves Firefox is ready.
-            try:
-                with socket.create_connection(
-                    ("127.0.0.1", self.marionette_port), timeout=2
-                ) as connection:
-                    greeting = b""
-                    while b'"applicationType":"gecko"' not in greeting:
-                        chunk = connection.recv(256)
-                        if not chunk or len(greeting) > 4096:
-                            break
-                        greeting += chunk
-                    else:
-                        logger.info("Firefox Marionette is ready for MCP attachment")
-                        return
-            except OSError:
-                pass
-            time.sleep(1)
-        raise android_emulator.AndroidError(
-            f"Firefox Marionette did not become ready within {timeout}s"
-        )
-
     def start(self, *, fresh: bool = False) -> None:
         """Launch a browser with automation enabled.
 
@@ -186,7 +159,6 @@ class AndroidFirefox(AndroidBrowser):
             fail_if_running=False,
             grant_runtime_permissions=False,
         )
-        self.wait_for_marionette()
 
 
 class AndroidChrome(AndroidBrowser):
