@@ -247,9 +247,11 @@ async def bugzilla_webhook(
         dedupe_key=f"ni{detected.flag_id}",
         source=Source.bugzilla,
         identity=Identity(
-            identity_provider=IdentityProvider.bugzilla,
-            user_id=str(detected.user_id),
-            username=nick,
+            provider=IdentityProvider.bugzilla,
+            id=str(detected.user_id),
+            nick=nick,
+            name=detected.user_real_name,
+            email=detected.user_login,
         ),
     )
     if not run.is_new:

@@ -914,9 +914,11 @@ def test_bugzilla_route_triggers_run(client, bugzilla_authorizer):
         (
             Source.bugzilla,
             Identity(
-                identity_provider=IdentityProvider.bugzilla,
-                user_id="560562",
-                username="sparky",
+                provider=IdentityProvider.bugzilla,
+                id="560562",
+                nick="sparky",
+                name="Greg Mierzwinski [:sparky]",
+                email="gmierzwinski@mozilla.com",
             ),
         )
     ]
