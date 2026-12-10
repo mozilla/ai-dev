@@ -107,7 +107,7 @@ class TestStartAgentRun:
         )
         self.context = AsyncBoltContext({"hackbot_client": self.fake_client})
         self.body = {
-            "user": {"id": "U0CLICKER", "username": "clicker"},
+            "user": {"id": "U0CLICKER"},
             "channel": {"id": "C0TRIAGE"},
             "message": _message(_action()),
         }
@@ -167,9 +167,7 @@ class TestStartAgentRun:
         kwargs = self.fake_client.trigger_run.await_args.kwargs
         assert kwargs["source"] == Source.slack
         assert kwargs["identity"] == Identity(
-            identity_provider=IdentityProvider.slack,
-            user_id="U0CLICKER",
-            username="clicker",
+            provider=IdentityProvider.slack, id="U0CLICKER"
         )
 
     async def test_the_click_is_acknowledged(self):
