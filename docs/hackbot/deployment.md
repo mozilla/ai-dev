@@ -54,18 +54,21 @@ containers run as Batch runnables: the broker as a background runnable, then the
 What follows was measured in hackbot-dev (us-west1, n2-standard-8, December 2026) with an
 Android emulator in the agent container.
 
-What infra provides, per runner:
+What infra provides (the template per runner, the rest shared):
 
 - An instance template with the runner's `machine_type`, and nested virtualization when
   `nested_virtualization = true`. The stock `batch-debian-12-official` image is enough for
   `/dev/kvm`; `host_image` is only for a custom image later.
-- A VM service account with `roles/logging.logWriter`, `roles/batch.agentReporter`,
-  `roles/serviceusage.serviceUsageConsumer` (without it, Batch can't send notifications) and
-  access to the broker's secrets. A job must name the template's service account, or Batch
-  refuses it.
-- A VPC subnet with Private Google Access, since the VMs get no external IP.
-- A Pub/Sub topic for job state changes, which the Batch service agent can publish to,
-  pushed to hackbot-api.
+- The agent account (`hackbot-agent-job`) as the VM's service account, as on Cloud Run, so
+  federation to model providers works unchanged. It gains `roles/logging.logWriter`,
+  `roles/batch.agentReporter` and `roles/serviceusage.serviceUsageConsumer` (without it,
+  Batch can't send notifications), and read on the image repository: a Batch VM pulls
+  images as it, where Cloud Run pulls as its service agent. It already reads the broker's
+  secrets. A job must name the template's service account, or Batch refuses it.
+- A VPC subnet with Private Google Access, since the VMs get no external IP, and Cloud NAT
+  for everything else the containers reach on the internet.
+- A Pub/Sub topic for job state changes, which the Batch service agent (created by infra,
+  since Google only creates it on first use) can publish to, pushed to hackbot-api.
 
 What hackbot-api does when it submits a job:
 
