@@ -22,7 +22,9 @@ _FIELDS = frozenset({"cf_performance_impact", "keywords", "flags"})
 
 # Reviews every high rating and takes disagreements (Bas, 2026-10-27).
 REVIEWER = "bas@basschouten.com"
-REVIEW_FLAGS = [{"name": "needinfo", "status": "?", "requestee": REVIEWER}]
+# `new`: without it Bugzilla updates the bug's existing needinfo when there is
+# exactly one, re-pointing someone else's open question at the reviewer.
+REVIEW_FLAGS = [{"name": "needinfo", "status": "?", "requestee": REVIEWER, "new": True}]
 
 
 FEEDBACK_TAGS = (

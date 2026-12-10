@@ -181,7 +181,12 @@ async def test_failed_bug_lookup_records_nothing_and_skips_triage():
 async def test_high_needinfos_the_reviewer():
     _, r, _ = await run(triage(impact="high", score=60, keywords=[]))
     assert r.actions[1]["params"]["changes"]["flags"] == [
-        {"name": "needinfo", "status": "?", "requestee": "bas@basschouten.com"}
+        {
+            "name": "needinfo",
+            "status": "?",
+            "requestee": "bas@basschouten.com",
+            "new": True,
+        }
     ]
 
 
