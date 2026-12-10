@@ -47,6 +47,51 @@ own runtime, sizing, timeout, workspace and broker. Every agent has a runner cal
 the Job `hackbot-agent-<name>--<runner>`. Images ship separately and never need an infra PR;
 one build serves every runner. See [tools/hackbot-deploy](../../tools/hackbot-deploy/README.md).
 
+## Cloud Batch runners
+
+A `cloud_batch` runner runs each job on its own VM, discarded after the run. The same two
+containers run as Batch runnables: the broker as a background runnable, then the agent.
+What follows was measured in hackbot-dev (us-west1, n2-standard-8, December 2026) with an
+Android emulator in the agent container.
+
+What infra provides, per runner:
+
+- An instance template with the runner's `machine_type`, and nested virtualization when
+  `nested_virtualization = true`. The stock `batch-debian-12-official` image is enough for
+  `/dev/kvm`; `host_image` is only for a custom image later.
+- A VM service account with `roles/logging.logWriter`, `roles/batch.agentReporter`,
+  `roles/serviceusage.serviceUsageConsumer` (without it, Batch can't send notifications) and
+  access to the broker's secrets. A job must name the template's service account, or Batch
+  refuses it.
+- A VPC subnet with Private Google Access, since the VMs get no external IP.
+- A Pub/Sub topic for job state changes, which the Batch service agent can publish to,
+  pushed to hackbot-api.
+
+What hackbot-api does when it submits a job:
+
+- Runs both containers with `--network=host`: by default each gets its own network
+  namespace, and the agent can't reach the broker on localhost.
+- Adds `--device=/dev/kvm` only on runners with nested virtualization. Without it, the
+  container doesn't start and the job fails within seconds.
+- Sets the task's `computeResource` to the VM's size. Batch's default is 2 vCPU and
+  2000 MiB.
+- Keeps every env variable well under 128 KiB. Each one becomes a single `docker run`
+  argument, and Linux refuses longer ones: a 256 KB variable fails, and a 4 MB one left
+  the job in SCHEDULED indefinitely. Large inputs go through GCS.
+- Matches notifications to runs by job id or `JobUID`. The `JobName` attribute uses the
+  project number, not the project id the API submitted with. Only `JOB_STATE_CHANGED` is
+  needed.
+
+The agent waits for the broker to come up, since Batch starts the next runnable without
+waiting for the background one to be ready (about 2 seconds in the spike).
+
+Timing: about 2.5 to 3 minutes from submitting the job to the agent running, mostly VM boot
+and the image pull (64 seconds for a 5.2 GB image). The Android emulator then boots in
+about 40 seconds.
+
+Batch logs the full `docker run` command it builds, with secret and env values; see
+[security.md](security.md#cloud-batch-runners).
+
 ## Environments
 
 `ENVIRONMENT` (`development` / `production`) selects the Sentry environment and, in the
