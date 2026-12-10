@@ -5,6 +5,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.request import urlopen
 
 import mozdownload
@@ -13,6 +14,8 @@ from . import android_emulator
 from .android_emulator import device
 
 logger = logging.getLogger(__name__)
+
+AndroidChannel = Literal["nightly", "stable"]
 
 
 class AndroidBrowser(ABC):
@@ -38,7 +41,9 @@ class AndroidBrowser(ABC):
     @staticmethod
     def parse(value: str) -> AndroidBrowser:
         _, name, *channel = value.split(":")
-        return AndroidChrome() if name == "chrome" else AndroidFirefox(*channel)
+        if name == "chrome":
+            return AndroidChrome()
+        return AndroidFirefox("nightly" if channel == ["nightly"] else "stable")
 
     def is_alive(self) -> bool:
         return bool(device().pidof(self.package))
@@ -58,14 +63,14 @@ class AndroidBrowser(ABC):
 
 class AndroidFirefox(AndroidBrowser):
     name = "firefox"
-    packages = {
+    packages: dict[AndroidChannel, str] = {
         "nightly": "org.mozilla.fenix",
         "stable": "org.mozilla.firefox",
     }
     marionette_port = 2829
     bidi_port = 9223
 
-    def __init__(self, channel: str = "stable") -> None:
+    def __init__(self, channel: AndroidChannel = "stable") -> None:
         self.channel = channel
 
     def __str__(self) -> str:
@@ -102,6 +107,19 @@ class AndroidFirefox(AndroidBrowser):
             logger.info("installing %s", apk)
             device().install_app(apk, timeout=600)
 
+    @classmethod
+    def stop_all(cls) -> None:
+        for package in cls.packages.values():
+            device().stop_application(package)
+
+        deadline = time.monotonic() + 10
+        while running := [p for p in cls.packages.values() if device().pidof(p)]:
+            if time.monotonic() > deadline:
+                raise android_emulator.AndroidError(
+                    f"Firefox packages did not stop: {running}"
+                )
+            time.sleep(0.2)
+
     def start(self, *, fresh: bool = False) -> None:
         """Launch a browser with automation enabled.
 
@@ -109,22 +127,9 @@ class AndroidFirefox(AndroidBrowser):
         Relaunches within a task keep the profile.
         """
         self.install()
-        # Nightly and release use the same device ports. Stopping only the
-        # requested package lets a previous channel answer the new connection.
-        channels = [AndroidFirefox(channel) for channel in self.packages]
-        for firefox in channels:
-            firefox.stop()
-        # force-stop can return before the process exits; a survivor would
-        # answer on the shared ports and the run would test the wrong channel.
-        deadline = time.monotonic() + 10
-        while running := [
-            firefox.package for firefox in channels if firefox.is_alive()
-        ]:
-            if time.monotonic() > deadline:
-                raise android_emulator.AndroidError(
-                    f"Firefox packages did not stop: {running}"
-                )
-            time.sleep(0.2)
+        # As Nightly and stable listen on the same ports, so before
+        # launching, stop any Firefox that is still running to release ports.
+        self.stop_all()
         if fresh:
             output = device().shell_output(f"pm clear {self.package}")
             if "Success" not in output:
