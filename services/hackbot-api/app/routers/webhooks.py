@@ -356,9 +356,9 @@ async def _trigger_github_mention(
         dedupe_key=mention.dedupe_key,
         source=Source.github,
         identity=Identity(
-            identity_provider=IdentityProvider.github,
-            user_id=str(mention.sender["id"]),
-            username=mention.sender["login"],
+            provider=IdentityProvider.github,
+            id=str(mention.sender["id"]),
+            nick=mention.sender["login"],
         ),
     )
     if not run.is_new:
