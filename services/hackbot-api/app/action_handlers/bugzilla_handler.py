@@ -76,6 +76,13 @@ def _with_front_matter(comment: dict[str, Any], ctx: ApplyContext) -> dict[str, 
     return {**comment, "body": front_matter + body}
 
 
+def _groups_added(result: dict[str, Any]) -> set[str]:
+    """The groups that a ``PUT /bug/{id}`` response says it added."""
+    bugs = result.get("bugs") or [{}]
+    added = (bugs[0].get("changes") or {}).get("groups", {}).get("added", "")
+    return {group.strip() for group in added.split(",") if group.strip()}
+
+
 def _comment_body(params: dict[str, Any]) -> dict[str, Any]:
     """Build the ``comment`` object for a PUT /bug/{id}.
 
@@ -99,6 +106,12 @@ class UpdateBugHandler:
         # Copy `changes` so we never mutate the caller's dict when folding in a
         # comment (the coalescer hands us params built from other rows).
         body = dict(params.get("changes", {}))
+        groups = body.get("groups")
+        secure = isinstance(groups, dict) and bool(groups.get("add"))
+        if secure and {"product", "component"} & set(body):
+            return ActionResult.failed(
+                "a move can drop the security group; nothing posted"
+            )
         if params.get("comment"):
             body["comment"] = params["comment"]
             body["comment_tags"] = [ctx.agent]
@@ -106,8 +119,15 @@ class UpdateBugHandler:
         # the Hackbot account too.
         if body.get("comment"):
             body["comment"] = _with_front_matter(body["comment"], ctx)
+        if secure and body.get("comment"):
+            # Temporary, until Hackbot can read every security bug safely: the
+            # analysis goes on as a private comment, in the same PUT as the group.
+            # Bugzilla applies both or neither.
+            body["comment"] = {**body["comment"], "is_private": True}
         try:
-            await _request("PUT", f"bug/{bug_id}", body)
+            result = await _request("PUT", f"bug/{bug_id}", body)
+            if secure and (missing := set(groups["add"]) - _groups_added(result)):
+                raise RuntimeError(f"the bug is not in {sorted(missing)}")
         except Exception as exc:
             log.exception("Failed to update bug %s", bug_id)
             return ActionResult.failed(str(exc))

@@ -423,3 +423,81 @@ def test_merge_resolved_coalesces_flag_change_and_drops_caller_markers():
         "changes": {"flags": [{"id": 42, "status": "X"}]},
         "comment": {"body": "done", "is_private": False, "is_markdown": True},
     }
+
+
+def _secure_bugzilla(monkeypatch, *, added="core-security", fail=False):
+    calls = []
+
+    async def request(method, path, body):
+        calls.append((method, path, body))
+        if fail:
+            raise RuntimeError("user_not_insider")
+        return {"bugs": [{"id": 7, "changes": {"groups": {"added": added}}}]}
+
+    monkeypatch.setattr(bugzilla_handler, "_request", request)
+    return calls
+
+
+_SECURE_PARAMS = {
+    "bug_id": 7,
+    "changes": {"groups": {"add": ["core-security"]}, "severity": "S2"},
+    "comment": {"body": "analysis", "is_private": False, "is_markdown": True},
+}
+
+
+async def test_the_comment_goes_on_as_private_in_the_same_put_as_the_group(
+    monkeypatch,
+):
+    calls = _secure_bugzilla(monkeypatch)
+    result = await bugzilla_handler.UpdateBugHandler().apply(
+        _SECURE_PARAMS, _ctx(agent="gecko-triage")
+    )
+    assert result.status == "applied"
+    assert calls == [
+        (
+            "PUT",
+            "bug/7",
+            {
+                "groups": {"add": ["core-security"]},
+                "severity": "S2",
+                "comment": {**_SECURE_PARAMS["comment"], "is_private": True},
+                "comment_tags": ["gecko-triage"],
+            },
+        )
+    ]
+
+
+async def test_a_put_that_did_not_add_the_group_fails_the_apply(monkeypatch):
+    _secure_bugzilla(monkeypatch, added="")
+    result = await bugzilla_handler.UpdateBugHandler().apply(_SECURE_PARAMS, _ctx())
+    assert result.status == "failed"
+    assert "core-security" in result.error
+
+
+async def test_a_refused_put_posts_nothing_more(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch, fail=True)
+    result = await bugzilla_handler.UpdateBugHandler().apply(_SECURE_PARAMS, _ctx())
+    assert result.status == "failed"
+    assert len(calls) == 1
+
+
+async def test_a_group_only_update_sends_one_put(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch)
+    params = {"bug_id": 7, "changes": {"groups": {"add": ["core-security"]}}}
+    result = await bugzilla_handler.UpdateBugHandler().apply(params, _ctx())
+    assert result.status == "applied"
+    assert calls == [("PUT", "bug/7", {"groups": {"add": ["core-security"]}})]
+
+
+async def test_a_security_group_with_a_move_posts_nothing(monkeypatch):
+    calls = _secure_bugzilla(monkeypatch)
+    params = dict(_SECURE_PARAMS, changes={"groups": {"add": ["x"]}, "product": "Y"})
+    result = await bugzilla_handler.UpdateBugHandler().apply(params, _ctx())
+    assert result.status == "failed"
+    assert calls == []
+
+
+def test_the_groups_added_come_from_the_put_response():
+    reply = {"bugs": [{"changes": {"groups": {"added": "a, b", "removed": ""}}}]}
+    assert bugzilla_handler._groups_added(reply) == {"a", "b"}
+    assert bugzilla_handler._groups_added({"bugs": [{"changes": {}}]}) == set()
