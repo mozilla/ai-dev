@@ -28,7 +28,7 @@ REVIEW_FLAGS = [{"name": "needinfo", "status": "?", "requestee": REVIEWER}]
 FEEDBACK_TAGS = (
     "If you want to categorize your feedback you can add one of the following "
     "tags: perf-triage-{wrong-impact, wrong-component, wrong-cause, "
-    "wrong-severity, hallucination, not-perf}."
+    "hallucination, not-perf}."
 )
 
 
