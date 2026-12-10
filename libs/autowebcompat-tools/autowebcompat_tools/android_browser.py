@@ -186,7 +186,7 @@ class AndroidFirefox(AndroidBrowser):
             fail_if_running=False,
             grant_runtime_permissions=False,
         )
-        self.wait_for_marionette()
+        # self.wait_for_marionette()
 
 
 class AndroidChrome(AndroidBrowser):
