@@ -16,7 +16,13 @@ from app import gcs, jobs, pubsub
 from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
-from app.agents import AGENT_REGISTRY, AgentSpec, model_to_env
+from app.agents import (
+    AGENT_REGISTRY,
+    DEFAULT_RUNNER,
+    AgentSpec,
+    model_to_env,
+    runner_job_name,
+)
 from app.auth import require_api_key
 from app.config import settings
 from app.database.connection import get_db
@@ -157,6 +163,16 @@ async def create_run(
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
 
+    # Checked before the run is claimed, so a request for a runner the agent
+    # doesn't have leaves no failed run holding its dedupe key. A runner's Job
+    # exists once infra has applied it; the default one always does.
+    job_name = runner_job_name(agent, inputs.runner)
+    if inputs.runner != DEFAULT_RUNNER and not await jobs.job_exists(job_name):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{agent.name} has no runner {inputs.runner!r}",
+        )
+
     # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
     # the UI's email to a google account, as the migration did for past runs.
     if account_id is None and on_behalf_of:
@@ -233,12 +249,11 @@ async def create_run(
             "RESULTS_POLICY_URL": policy["url"],
             "RESULTS_POLICY_FIELDS": json.dumps(policy["fields"]),
             "SENTRY_DSN": settings.agents_sentry_dsn,
+            "HACKBOT_RUNNER": inputs.runner,
             **(agent.build_env or model_to_env)(inputs),
             **(await _parent_artifacts_env(parent)),
         }
-        execution_name = await jobs.trigger_execution(
-            agent.job_name, env_overrides, timeout
-        )
+        execution_name = await jobs.trigger_execution(job_name, env_overrides, timeout)
     except Exception as exc:
         log.exception("Failed to start execution for run %s", run_id)
         run.status = RunStatus.failed.value
