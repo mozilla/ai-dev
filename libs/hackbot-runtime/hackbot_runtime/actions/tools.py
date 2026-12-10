@@ -12,6 +12,7 @@ from hackbot_runtime.actions import (
     bugzilla,
     feedback,
     github,
+    matrix,
     phabricator,
     slack,
     testrail,
@@ -37,6 +38,7 @@ def action_tools(types: list[str] | None = None) -> list[ToolDefinition]:
         + github.TOOLS
         + testrail.TOOLS
         + slack.TOOLS
+        + matrix.TOOLS
         + try_server.TOOLS
         + feedback.TOOLS
     )
