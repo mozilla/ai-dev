@@ -38,7 +38,6 @@ class SlackUser(BaseModel):
     """
 
     id: str
-    username: str
 
 
 class BlockActionsPayload(BaseModel):
@@ -156,11 +155,7 @@ async def start_agent_run_callback(
         value.inputs,
         dedupe_key=value.dedupe_key,
         source=Source.slack,
-        identity=Identity(
-            identity_provider=IdentityProvider.slack,
-            user_id=body.user.id,
-            username=body.user.username,
-        ),
+        identity=Identity(provider=IdentityProvider.slack, id=body.user.id),
     )
 
     triggered_by = user if run.is_new else None
