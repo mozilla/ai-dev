@@ -43,16 +43,9 @@ async def _read_json(name: str) -> Any | None:
 
 
 async def applied_runner(agent: str, runner: str) -> dict[str, Any] | None:
-    """The runner as infra applied it (name, runtime, ...), or None if it hasn't.
-
-    An applied.json from before runners has one ``runtime`` per agent, which
-    is its default runner.
-    """
+    """The runner as infra applied it (name, runtime, ...), or None if it hasn't."""
     applied = await _read_json("applied.json") or {}
-    entry = applied.get("agents", {}).get(agent)
-    if entry is None:
-        return None
-    runners = entry.get("runner") or [{"name": "default", "runtime": entry["runtime"]}]
+    runners = applied.get("agents", {}).get(agent, {}).get("runner", [])
     return next((r for r in runners if r["name"] == runner), None)
 
 

@@ -35,15 +35,6 @@ async def test_a_runner_is_found_in_applied_json(objects):
     assert await registry.applied_runner("other", "default") is None
 
 
-async def test_an_applied_json_from_before_runners_has_only_default(objects):
-    objects["applied.json"] = {"agents": {"bug-fix": {"runtime": "cloud_run_job"}}}
-    assert await registry.applied_runner("bug-fix", "default") == {
-        "name": "default",
-        "runtime": "cloud_run_job",
-    }
-    assert await registry.applied_runner("bug-fix", "android") is None
-
-
 async def test_without_applied_json_no_runner_is_applied(objects):
     assert await registry.applied_runner("bug-fix", "android") is None
 
