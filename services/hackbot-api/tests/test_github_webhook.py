@@ -653,9 +653,7 @@ def test_route_triggers_run_for_conversation_comment(
     assert api.identities == [
         (
             Source.github,
-            Identity(
-                identity_provider=IdentityProvider.github, user_id="42", username="dev"
-            ),
+            Identity(provider=IdentityProvider.github, id="42", nick="dev"),
         )
     ]
 
