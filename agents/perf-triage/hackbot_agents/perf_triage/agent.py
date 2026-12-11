@@ -47,6 +47,7 @@ async def run_perf_triage(
     fetch_bug=preflight.fetch_bug,
     fetch_comments=preflight.fetch_comments,
     fetch_attachments=preflight.fetch_attachments,
+    fetch_history=preflight.fetch_history,
     num_turns: Callable[[], int] = lambda: 0,
     total_cost_usd: Callable[[], float | None] = lambda: None,
     run_id: str | None = None,
@@ -71,10 +72,17 @@ async def run_perf_triage(
     existing = bug.get("cf_performance_impact")
     recorder.add_hook("bugzilla.add_comment", add_comment_hook(recorder, bug_id))
     recorder.add_hook("bugzilla.add_comment", feedback_tags_hook)
-    recorder.add_hook("bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode))
 
     attachments = await fetch_attachments(bugzilla_mcp_server, bug_id)
     result = await triage(preflight.profile_urls(bug, comments, attachments))
+
+    move_to = None
+    if result.ok and result.component is not None:
+        history = await fetch_history(bugzilla_mcp_server, bug_id)
+        move_to = preflight.component_move(bug, history, result.component)
+    recorder.add_hook(
+        "bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode, move_to)
+    )
 
     def findings(**kw) -> PerfTriageFindings:
         return PerfTriageFindings(
@@ -97,14 +105,21 @@ async def run_perf_triage(
         "unknown": list(stability.unknown),
     }
 
-    if mode == "comment_only" and result.impact == existing:
+    # Agreeing leaves nothing to say, unless the run moves the bug: a move needs
+    # its comment to say why.
+    if mode == "comment_only" and result.impact == existing and not move_to:
         return findings(
             stability=stability_dict, skipped_reason="agrees with existing rating"
         )
 
     current = f"{bug.get('product', '')} :: {bug.get('component', '')}"
     text = render_comment(
-        result, stability, mode, current_component=current, existing_impact=existing
+        result,
+        stability,
+        mode,
+        current_component=current,
+        existing_impact=existing,
+        moved=move_to is not None,
     )
     await bugzilla.add_comment(
         recorder,
@@ -118,11 +133,20 @@ async def run_perf_triage(
             changes["keywords"] = {"add": list(result.keywords)}
         if result.impact == "high":
             changes["flags"] = REVIEW_FLAGS
+        if move_to:
+            changes["component"] = move_to
         await bugzilla.update_bug(
             recorder,
             bug_id=bug_id,
             changes=changes,
             reasoning="Set from the triage calculator's rating and keywords",
+        )
+    elif move_to:
+        await bugzilla.update_bug(
+            recorder,
+            bug_id=bug_id,
+            changes={"component": move_to},
+            reasoning=f"Moved to the component the triage verified: {move_to}",
         )
     if run_id and not stability.confident:
         notify.record_held(
