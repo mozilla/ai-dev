@@ -22,6 +22,7 @@ import pytest
 import responses
 import rs_parsepatch
 from dateutil.relativedelta import relativedelta
+from mozsystemmonitor.basemonitor import FORWARD_ENV
 
 from bugbug import commit_features, repository, rust_code_analysis_server
 from bugbug.utils import LMDBDict
@@ -227,6 +228,44 @@ def test_get_stack_hgmo(fake_hg_repo, monkeypatch):
     ]
     # Revisions which aren't full nodes are not evaluated as revsets.
     assert repository.get_stack(local, "try", "tip") == [b"hgmo try tip"]
+
+
+def test_pull_profile_markers(fake_hg_repo, tmpdir):
+    hg, local, remote = fake_hg_repo
+    add_file(hg, local, "file1", "1\n")
+    commit(hg)
+    hg.push(dest=remote.encode("ascii"))
+    forward = tmpdir.join("markers.jsonl")
+    forward.write("")
+
+    def pull(env):
+        clone = os.path.join(tmpdir.strpath, f"clone{len(env)}")
+        hglib.init(clone)
+        subprocess.run(
+            [
+                hglib.HGPATH,
+                "--config",
+                f"extensions.profilemarkers={repository.PROFILE_MARKERS_EXTENSION}",
+                "pull",
+                remote,
+            ],
+            cwd=clone,
+            env=env,
+            check=True,
+        )
+
+    pull({k: v for k, v in os.environ.items() if k != FORWARD_ENV})
+    assert forward.read() == ""
+
+    pull({**os.environ, FORWARD_ENV: forward.strpath})
+    markers = [json.loads(line) for line in forward.readlines()]
+    assert [(name, data["text"]) for _, name, _, _, data, _ in markers] == [
+        ("hg pull", "discovery"),
+        ("hg pull", "bundle"),
+        ("hg pull", "phases"),
+        ("hg pull", "obsolescence markers and pushlog"),
+    ]
+    assert all(start <= end for _, _, start, end, _, _ in markers)
 
 
 def test_get_revs(fake_hg_repo):
