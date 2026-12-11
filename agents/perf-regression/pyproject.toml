@@ -9,7 +9,6 @@ dependencies = [
     "hackbot-runtime[claude-sdk]",
     "lando-client",
     "httpx>=0.26.0",
-    "scipy>=1.14.0",
 ]
 
 [tool.uv.sources]

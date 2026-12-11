@@ -11,10 +11,9 @@ other alert metrics remain unverified.
 
 It is a helper for the regression's author: it gathers the evidence, proposes
 one candidate fix, pushes it to try, and reports the suspected root cause, the
-candidate and suggested next steps. Deployed runs end once the try push is
-recorded; following up on its results is planned separately. Local runs wait
-for CI and report whether the candidate brings the numbers back. Everything it
-produces is for a person to review.
+candidate and suggested next steps. Deployed runs end once the Try action is
+recorded. Local runs end once Lando accepts submission. Use the Try link to
+review the measurements when they are available.
 
 ## Android
 
@@ -25,7 +24,7 @@ Autoland runs Simpleperf native-profiling copies of Speedometer 3 only on the A5
 phones (`sp3-p`, `profile_speedometer3.zip` with one profile per workload), so
 emulator (`android-em-*`) alerts are investigated without profiles. Five
 repetitions on the A55 pool take longer to schedule than desktop jobs, and
-emulator results are noisier, which weakens the recovery verdict there.
+emulator results are noisier, which can make the results harder to interpret.
 
 ## Workflow
 
@@ -34,7 +33,7 @@ emulator results are noisier, which weakens the recovery verdict there.
    require an explicit `alert_id` if ambiguous. Check that the alert belongs to the bug.
 2. Select up to three regression metrics by percentage, deduplicating
    identical platform/build/options/subtest signatures. Metrics that no CI task
-   produces, or that lack enough historical jobs to validate, are skipped in
+   produces, or that lack enough historical jobs for comparison, are skipped in
    favour of the next-largest and listed in `excluded_metrics`; if none remain,
    the run stops before any model or Try time is spent. Save their measurements,
    historical per-job data points. Resolve both alert revisions from Mercurial
@@ -103,9 +102,8 @@ emulator results are noisier, which weakens the recovery verdict there.
    The shared async Bugzilla client reads public bug records, comments and
    attachment metadata anonymously, with read retries.
    The candidate is pushed with Hackbot's ordinary `try_server.push` action
-   (see [Try push](#try-push)). Each candidate uses `rebuild: 5`. Validation needs at least two historical jobs per group, which
-   selection already guarantees; an incomplete Try result is inconclusive
-   while retaining available means, sample counts and observed improvements.
+   (see [Try push](#try-push)). Selection requires at least two historical jobs
+   per baseline group for comparison with the resulting Try measurements.
 6. Before submission, run local whitespace, clang-format and lint checks on the
    changed files. Save output in `attempts/<n>/preflight.log`; failures or unavailable
    tooling block the push. The model is instructed to fix lint/format findings first.
@@ -114,45 +112,14 @@ emulator results are noisier, which weakens the recovery verdict there.
    toolchain environment (`agent_tools.firefox_env`). It bootstraps the checkout's clang tools without configuring a
    Firefox build. Lint setup must succeed with the revision's original dependency
    pins; skipped checks and setup failures block submission even with exit code 0.
-   Try lint-job failures are retained as `ignored_lint_failures` but do not reject
-   the candidate or trigger another push. Selected performance failures and
-   failures of their prerequisites (decision, build, toolchain, fetch and
-   docker-image tasks) prevent recovery; available measurements from successful
-   jobs are retained. Unrelated test failures do not reject the selected
-   performance jobs. If every scheduled job finishes but measurements are still
-   missing after the ingestion grace period, or CI times out, the available data
-   is evaluated and the attempt cannot be marked fixed.
-   Deployed runs record the push and exit. Local runs wait for CI, checking
-   successful jobs and all selected measurements. Match platform, suite, subtest, build options, units, framework
-   and score direction, not just the test name. Keep one observation per CI job.
-7. Locally, Python reports every selected metric's observed improvement versus historical
-   bad measurements, residual difference versus historical good measurements,
-   the fraction of the regression recovered, sample counts, and informational
-   confidence bounds (95% family-wise Welch bounds, with a variance floor for
-   Perfherder's 0.01 rounding). Any positive mean change is reported as an
-   improvement.
-8. Stop after the single candidate try run and report its outcome. A metric is
-   back to where it used to be when the candidate's mean recovers at least 80%
-   of the gap between the historical bad and good means. All selected metrics
-   must recover for `fixed`; partial improvements are also reported, together
-   with the model's suggested next steps.
-   `positive_attempts` identifies the candidate when any metric improves; its
-   patch and per-metric results remain under `attempts/`. Mixed improvements and
-   regressions remain visible individually. Missing data cannot establish recovery.
-   The main results include a Markdown investigation report: the affected source
-   paths/functions and processes/threads, the causal chain from the culprit to the
-   metric, supporting observations and inferences, limitations, the candidate change,
-   correctness checks and the CI verdict. It uses the existing dashboard Markdown
-   findings view. The report and structured analysis remain available even when
-   no candidate is found or validation cannot establish recovery.
+7. Record or submit the single Try push and publish the investigation report.
+   The report describes the affected source paths, the suspected cause,
+   observations and limitations, the candidate, and the checks performed.
+   Use the historical baselines and the Try link to compare measurements.
+   The model is instructed to preserve the culprit's intended behavior, add
+   appropriate tests, and report the checks it actually ran. Patches need
+   engineering review.
 
-Historical comparisons may be affected by changes in CI conditions since the alert.
-The legacy `fixed` status and `verified/` artifact path indicate observed recovery
-under this policy, not engineering approval.
-
-Performance validation does not prove functional correctness. The model is
-instructed to preserve the culprit's intended semantics, add appropriate tests,
-and report the checks it actually ran. Patches still need engineering review.
 Harness/CI edits require the exception above. Protected paths are
 `testing/raptor/`, `testing/talos/`, `testing/mozharness/`, `testing/performance/`,
 `python/mozperftest/`, `tools/tryselect/`, `taskcluster/` and `.taskcluster.yml`.
@@ -173,9 +140,7 @@ other action and held for a manual apply when the run requires review. The agent
 job holds no Lando token. The model's shell sees neither the run's artifact upload
 grant (`RESULTS_POLICY_*`) nor, locally, the developer's Lando token. The model
 runs as the same user as the orchestrator, so this keeps out prompt-injected
-commands, not a model determined to tamper with the orchestrator; that is
-acceptable because the results are advisory and the report links the candidate
-commit exactly as it was pushed to Try.
+commands, not a model determined to tamper with the orchestrator.
 
 ## Local run
 
@@ -200,39 +165,30 @@ RUN_ID=perf-2075214 BUG_ID=2075214 docker compose \
 
 This command performs real, billable model calls and real try pushes. The example
 resolves to alert 53155; it was backed out, so the pinned historical base matters.
-The first source checkout is large. A local run then waits for CI in place: it polls
-Treeherder every ten minutes (CI usually takes a few hours, `CI_TIMEOUT_SECONDS`
-caps it at 24 hours by default), waits for Perfherder to ingest the results, and
-exits once the report has its verdict. Deployed Hackbot instead ends the run once the
-push is recorded.
+The first source checkout is large. The local run exits when Lando accepts the
+push and records the Treeherder link in its report.
 
 Optional agent inputs: `ALERT_ID`, `MAX_ATTEMPTS` (fixed at 1), `MODEL`, `MAX_TURNS`
-(per candidate; default 500, range 1–500), `EFFORT` (default high), `CI_TIMEOUT_SECONDS`
-(per push; default 86,400), and `RUN_ID`. Candidate pushes always use `rebuild: 5`,
-with at most three task labels (15 test runs per push).
+(per candidate; default 500, range 1–500), `EFFORT` (default high), and `RUN_ID`.
+Candidate pushes use `rebuild: 5`, with at most three task labels (15 test runs per push).
 
 Artifacts live in `~/hackbot/artifacts/<run_id>/`:
 
 - `summary.json`: the runtime's success/error state. Completed investigations
-  include the outcome, description, attempts, measured confidence bounds and links.
+  include the outcome, description, attempts, and submission details.
 - `investigation/`: bug/alert/history/culprit evidence, profile provenance,
   submission receipts and progress snapshots.
 - `investigation/report.md`: readable investigation report, also stored in the
   `result` finding; updated on progress and retained if the investigation stops.
 - `investigation/candidate-<n>-analysis.json`: the model's structured analysis,
-  retained before local preflight and CI so failures do not discard its findings.
+  published before local preflight so its findings survive later failures.
 - `attempts/<n>/`: candidate patch, model log (`agent.log`) and local check output
   (`preflight.log`), retained for review.
-- `verified/fix.patch` and `verified/description.txt`: produced only for the
-  candidate that passed the performance gate, which only local runs measure.
-- The runtime's `changes/`: the candidate that was pushed to try.
+- The runtime's `changes/`: the candidate patch used for the Try submission.
 
-Lint/setup, submission and CI-wait errors follow the same runtime failure path as
-other agents: `summary.json` reports an error and the container exits with code 1.
-Partial attempts, positive results and the stopping reason remain in
-`investigation/progress.json`; candidate patches and logs are retained. Finding no
-solution or completing the single attempt without recovery is a completed
-investigation, not an error.
+Lint/setup and submission errors follow the normal runtime failure path.
+`summary.json` reports an error, and `investigation/progress.json` retains
+the stopping reason. Finding no candidate is a completed investigation.
 
 Model sessions do not resume after termination. Disable automatic job retries.
 
@@ -285,9 +241,8 @@ uv run --package hackbot-api --extra dev pytest services/hackbot-api/tests
 ```
 
 Tests use recorded-shaped data and mocked network/model/try clients. They cover
-signature identity, missing/invalid observations, score direction, controls,
-confidence bounds, attempt limits, the recorded try push, local CI waits, event
-filtering and durable API dedupe. Real model/try execution and
+signature identity, historical measurements, local preflight, recorded and
+standalone Try submission, event filtering, and durable API dedupe. Real model/try execution and
 Cloud Run deployment require the credentials above and are separate integration
 checks.
 

@@ -13,7 +13,6 @@ services:
       - MODEL
       - MAX_TURNS
       - EFFORT
-      - CI_TIMEOUT_SECONDS
       - ANTHROPIC_API_KEY
       # Local runs push to try themselves, with the developer's own token.
       - LANDO_ACCESS_TOKEN

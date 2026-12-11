@@ -3,15 +3,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
-"""The bounded experiment state machine, independent of model/tool adapters."""
+"""Single-candidate Try submission and investigation reporting."""
 
 from collections.abc import Awaitable, Callable
 
-from .validation import evaluate
-
 
 def format_report(proposal: dict | None, state: dict) -> str:
-    """Render recorded analysis and CI verdicts for Hackbot's Markdown view."""
+    """Render analysis and Try submission details for Hackbot's Markdown view."""
     sections = [f"**Outcome:** {state.get('summary', state['status'])}"]
     if proposal:
         for heading, field in (
@@ -31,64 +29,28 @@ def format_report(proposal: dict | None, state: dict) -> str:
             "## Correctness checks\n\n"
             + ("\n".join(f"- {check}" for check in checks) or "No checks reported.")
         )
-        # Only useful once it is known the candidate did not settle it.
-        if state["status"] not in {"fixed", "running", "try_push_recorded"}:
+        if state["status"] != "running":
             sections.append(
                 "## Suggested next steps\n\n"
                 + (proposal.get("next_steps") or "None suggested.")
             )
-    attempts = state.get("attempts", [])
-    if attempts:
-        attempt = attempts[-1]
-        validation = attempt.get("validation", {})
-        lines = []
-        if validation.get("failure_reason"):
-            lines.append(validation["failure_reason"])
-        for metric in validation.get("metrics", []):
-            lines.append(
-                f"- **{metric['metric']}**: {metric['status']}. {metric['reason']}"
-            )
-            if "counts" in metric:
-                means = [
-                    f"{metric[key]:.2f} {metric.get('unit', '')}".strip()
-                    if metric.get(key) is not None
-                    else "unavailable"
-                    for key in ("good_mean", "bad_mean", "candidate_mean")
-                ]
-                lines.append(
-                    "Means (before regression / regressed / candidate): "
-                    + " / ".join(means)
-                    + ". Independent jobs: "
-                    + " / ".join(str(n) for n in metric["counts"])
-                    + "."
-                )
-                if metric.get("improvement_pct") is not None:
-                    lines.append(
-                        f"Observed improvement over regressed mean: {metric['improvement_pct']:.2f}%."
-                    )
-        if not lines:
-            lines.append(
-                "The Try push is recorded. See the run's actions for its submission status."
-                if state["status"] == "try_push_recorded"
-                else "CI recovery has not been established."
-            )
-        ci_url = attempt.get("ci", {}).get("url")
-        if ci_url:
-            lines.append(f"[Try results]({ci_url})")
-        candidate_url = attempt.get("ci", {}).get("candidate_url")
-        if candidate_url:
-            lines.append(f"[Candidate patch as pushed to Try]({candidate_url})")
-        sections.append("## Performance validation\n\n" + "\n\n".join(lines))
+    if state["status"] == "try_push_recorded":
+        sections.append(
+            "## Try submission\n\n"
+            "See the run's actions for its submission status and Try link."
+        )
+    elif state["status"] == "try_push_submitted":
+        url = state["try_push"]["url"]
+        sections.append(f"## Try submission\n\n[View results in Treeherder]({url})")
     return "\n\n".join(sections) + "\n"
 
 
 async def run_attempts(
-    rows: list[dict],
     *,
     max_attempts: int,
     propose: Callable[[int, list[dict]], Awaitable[dict]],
-    historical_baselines: Callable[[], Awaitable[tuple[dict, dict]]],
-    measure: Callable[[int, dict], Awaitable[dict]],
+    publish_baselines: Callable[[], Awaitable[None]],
+    submit: Callable[[int], Awaitable[dict]],
     checkpoint: Callable[[dict], None],
 ) -> dict:
     if max_attempts != 1:
@@ -100,64 +62,26 @@ async def run_attempts(
             "status": "no_solution",
             "summary": proposal["summary"],
             "attempts": attempts,
-            "positive_attempts": [],
         }
         checkpoint(result)
         return result
     attempt = {"number": 1, "proposal": proposal, "status": "running"}
     attempts.append(attempt)
     checkpoint({"status": "running", "attempts": attempts})
-    good, bad = await historical_baselines()
-    measured = await measure(1, proposal)
-    if measured.get("pending"):
-        attempt.update(status="try_push_recorded", ci=measured)
-        result = {
-            "status": "try_push_recorded",
-            "summary": "Recorded a Try push for the candidate.",
-            "attempts": attempts,
-            "positive_attempts": [],
-        }
-        checkpoint(result)
-        return result
-    result = finish_attempt(rows, good, bad, attempt, measured)
-    checkpoint(result)
-    return result
-
-
-def finish_attempt(
-    rows: list[dict], good: dict, bad: dict, attempt: dict, measured: dict
-) -> dict:
-    """Evaluate the candidate's Try measurements against the baselines."""
-    proposal = attempt["proposal"]
-    verdict = evaluate(rows, good, bad, measured["measurements"])
-    if measured.get("failure_reason"):
-        verdict.update(fixed=False, failure_reason=measured["failure_reason"])
-    positive_attempts = [1] if verdict["positive"] else []
-    attempt.update(
-        status="not_verified"
-        if measured.get("failure_reason")
-        else "fixed"
-        if verdict["fixed"]
-        else "improved"
-        if verdict["positive"]
-        else "not_verified",
-        ci=measured,
-        validation=verdict,
-    )
-    summary = (
-        "Completed one candidate; some metrics improved but recovery was not reached"
-        if verdict["positive"]
-        else "Completed one candidate; no metric improved"
-    )
-    if measured.get("failure_reason"):
-        summary = measured["failure_reason"]
-    elif any(m["status"] == "inconclusive" for m in verdict["metrics"]):
-        summary = "Completed one candidate; performance validation is inconclusive"
+    await publish_baselines()
+    submission = await submit(1)
+    if submission.get("pending"):
+        status = "try_push_recorded"
+        summary = "Recorded a Try push for the candidate."
+    else:
+        status = "try_push_submitted"
+        summary = "Submitted the candidate to Try."
+    attempt.update(status=status, ci=submission)
     result = {
-        "status": "fixed" if verdict["fixed"] else "exhausted",
-        "summary": proposal["summary"] if verdict["fixed"] else summary,
-        **({"winning_attempt": 1} if verdict["fixed"] else {}),
-        "attempts": [attempt],
-        "positive_attempts": positive_attempts,
+        "status": status,
+        "summary": summary,
+        "attempts": attempts,
+        "try_push": submission,
     }
+    checkpoint(result)
     return result

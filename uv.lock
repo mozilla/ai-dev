@@ -2660,7 +2660,6 @@ dependencies = [
     { name = "hackbot-runtime", extra = ["claude-sdk"] },
     { name = "httpx" },
     { name = "lando-client" },
-    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -2670,7 +2669,6 @@ requires-dist = [
     { name = "hackbot-runtime", extras = ["claude-sdk"], editable = "libs/hackbot-runtime" },
     { name = "httpx", specifier = ">=0.26.0" },
     { name = "lando-client", editable = "libs/lando-client" },
-    { name = "scipy", specifier = ">=1.14.0" },
 ]
 
 [[package]]

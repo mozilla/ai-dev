@@ -91,7 +91,7 @@ async def submit_result(ctx: CandidateContext, proposal: Proposal) -> str:
         ctx.proposal = Proposal.model_validate(proposal)
     except ValidationError as exc:
         raise ToolError(str(exc)) from exc
-    return "Candidate recorded; CI validation is performed separately."
+    return "Candidate recorded for submission to Try."
 
 
 async def propose(

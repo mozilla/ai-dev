@@ -3,7 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
-"""Exercise real candidate worktrees and patch publication with fake model/CI."""
+"""Exercise real candidate worktrees and patch publication with a fake model and Try submission."""
 
 import json
 from base64 import b64decode
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from hackbot_agents.perf_regression import __main__ as entry
-from hackbot_agents.perf_regression.evidence import EvidenceError, metric_key
+from hackbot_agents.perf_regression.evidence import EvidenceError
 from hackbot_runtime import HackbotConfig, HackbotContext
 from hackbot_runtime import context as runtime_context
 from hackbot_runtime.runtime import _finish
@@ -20,29 +20,23 @@ from hackbot_runtime.runtime import _finish
 @pytest.mark.parametrize(
     "outcome",
     [
-        "fixed",
-        "harness_fixed",
-        "exhausted",
+        "submitted",
+        "harness_submitted",
         "no_solution",
         "protected",
         "preflight",
-        "ci_error",
-        "ci_failure",
-        "inconclusive",
-        "deferred",
+        "submit_error",
+        "recorded",
     ],
 )
-async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
-    tmp_path, monkeypatch, row, outcome
-):
+async def test_candidate_try_submission(tmp_path, monkeypatch, row, outcome):
     repo = tmp_path / "repo"
     repo.mkdir()
     entry.git(repo, "init")
-    fixed = outcome in {"fixed", "harness_fixed"}
-    deferred = outcome == "deferred"
+    deployed = outcome == "recorded"
     source = (
         "testing/raptor/browsertime/speedometer3.js"
-        if outcome == "harness_fixed"
+        if outcome == "harness_submitted"
         else "layout.cpp"
     )
     (repo / source).parent.mkdir(parents=True, exist_ok=True)
@@ -81,8 +75,8 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
         "tasks": ["test-speedometer3"],
     }
     monkeypatch.setattr(entry.tempfile, "mkdtemp", lambda **_: str(scratch))
-    # Deployed (Cloud Run) investigations record the push; local ones wait.
-    if deferred:
+    # Deployed runs record the action; standalone runs submit directly.
+    if deployed:
         monkeypatch.setenv("CLOUD_RUN_JOB", "hackbot-agent-perf-regression")
     else:
         monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
@@ -96,7 +90,6 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
             model=None,
             max_turns=10,
             effort="high",
-            ci_timeout_seconds=60,
             suites=None,
         ),
     )
@@ -143,7 +136,6 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
 
     monkeypatch.setattr(entry, "check_candidate", preflight)
     submissions = []
-    waits = []
     collect_changes = entry.changes.collect
 
     def collect_candidate(tree, base, repo_url, **kwargs):
@@ -158,57 +150,21 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
         assert tasks == manifest["tasks"]
         assert entry.git(repo, "show", "HEAD:" + source) == "candidate 1"
         submissions.append("candidate-1")
+        if outcome == "submit_error":
+            raise EvidenceError("Try submission failed")
         return {
             "job_id": 123,
             "status_url": "https://lando.moz.tools/landing_jobs/123/",
-            "url": "https://treeherder.mozilla.org/jobs?repo=try&revision=candidate",
+            "url": "https://treeherder.mozilla.org/jobs?repo=try&landoCommitID=123",
             "tasks": tasks,
             "repetitions": 5,
         }
 
     monkeypatch.setattr(entry, "push_to_try", push_to_try)
 
-    class CI:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def wait(self, submission, progress):
-            waits.append(submission)
-            if outcome == "ci_error":
-                raise EvidenceError("CI timed out")
-            value = 100 if fixed else 102
-            state = {
-                "revision": "c" * 40,
-                "url": "https://treeherder.mozilla.org/jobs?repo=try&revision=candidate",
-                "complete": True,
-                "measurements": {
-                    metric_key(row["series_signature"]): [
-                        {"job_id": i, "value": value + i * 0.0001} for i in range(5)
-                    ]
-                },
-            }
-            if outcome == "ci_failure":
-                state["failure_reason"] = "CI build/test failure"
-            progress(state)
-            return state
-
-        async def pushed_candidate(self, revision):
-            pushed.append(revision)
-            return "https://hg.mozilla.org/try/rev/" + "d" * 40
-
-    pushed = []
-
     async def historical_baselines(self, alert, rows):
-        def points(value, count):
-            return [{"job_id": i, "value": value + i * 0.0001} for i in range(count)]
-
-        key = metric_key(row["series_signature"])
-        return {
-            "repository": "autoland",
-            "good": {key: points(100, 1 if outcome == "inconclusive" else 5)},
-            "bad": {key: points(102, 5)},
-            "pushes": {},
-        }
+        assert rows == manifest["metrics"]
+        return {"repository": "autoland", "good": {}, "bad": {}, "pushes": {}}
 
     monkeypatch.setattr(entry.EvidenceClient, "baselines", historical_baselines)
 
@@ -217,14 +173,14 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
         return {
             "culprit_files": [source],
             "culprit_push_skipped": None,
-            "harness_changes_allowed": outcome == "harness_fixed",
+            "harness_changes_allowed": outcome == "harness_submitted",
         }
 
     monkeypatch.setattr(entry.EvidenceClient, "collect", collect)
     monkeypatch.setattr(entry.EvidenceClient, "culprit_changes", culprit_changes)
     monkeypatch.setattr(entry, "propose", propose)
-    monkeypatch.setattr(entry, "TryClient", CI)
-    if outcome in {"protected", "preflight", "ci_error"}:
+    failures = {"protected", "preflight", "submit_error"}
+    if outcome in failures:
         with pytest.raises(EvidenceError) as caught:
             await entry.main(ctx)
         assert _finish(ctx, caught.value) == 1
@@ -232,53 +188,49 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
             (artifacts / "investigation/progress.json").read_text()
         )
         assert saved_progress["status"] == "blocked"
-        if outcome == "ci_error":
-            assert saved_progress["positive_attempts"] == []
+        if outcome == "submit_error":
             assert len(saved_progress["attempts"]) == 1
             assert (artifacts / "attempts/1/candidate.patch").exists()
         if outcome == "preflight":
             assert (artifacts / "attempts/1/preflight.log").exists()
     else:
         result = await entry.main(ctx)
-        if deferred:
-            assert waits == []
+        assert _finish(ctx, result) == 0
+        if deployed:
             assert submissions == []
             assert result.status == "try_push_recorded"
-            assert result.try_push["tasks"] == manifest["tasks"]
-            assert result.try_push["repetitions"] == 5
-            assert not (artifacts / "verified/fix.patch").exists()
-            assert len(proposed) == 1
-            assert _finish(ctx, result) == 0
             investigation = json.loads((artifacts / "summary.json").read_text())
             [push] = investigation["actions"]
-            assert "See the run's actions for its submission status" in result.result
             assert push["type"] == "try_server.push"
             assert push["params"]["tasks"] == manifest["tasks"]
             assert push["params"]["rebuild"] == 5
-            # The runtime publishes what the API's push handler sends to Lando.
             assert (artifacts / "changes/try_push.json").exists()
-            submissions.append("recorded")
-        assert result.status == (
-            "fixed"
-            if fixed
-            else "exhausted"
-            if outcome in {"ci_failure", "inconclusive"}
-            else "try_push_recorded"
-            if deferred
-            else outcome
-        )
-        assert _finish(ctx, result) == 0
+            assert "See the run's actions" in result.result
+        elif outcome == "no_solution":
+            assert result.status == "no_solution"
+            assert result.try_push is None
+        else:
+            assert result.status == "try_push_submitted"
+            assert result.try_push["job_id"] == 123
+            receipt = artifacts / "investigation/candidate-1-submission.json"
+            assert json.loads(receipt.read_text()) == result.try_push
+            assert (
+                f"[View results in Treeherder]({result.try_push['url']})"
+                in result.result
+            )
+        if outcome != "no_solution":
+            assert result.try_push["tasks"] == manifest["tasks"]
+            assert result.try_push["repetitions"] == 5
+            assert (artifacts / "investigation/historical-baselines.json").exists()
+    assert len(proposed) == 1
     summary = json.loads((artifacts / "summary.json").read_text())
-    assert summary["status"] == (
-        "error" if outcome in {"protected", "preflight", "ci_error"} else "ok"
-    )
+    assert summary["status"] == ("error" if outcome in failures else "ok")
     report = (artifacts / "investigation/report.md").read_text()
     assert "layout.cpp: MeasureGrid on the main thread" in report
     assert "Each layout invalidates and repeats the grid measurements." in report
     assert "no network-thread recording" in report
     assert "full suite not run" in report
-    # Next steps help the author only when the candidate did not settle it.
-    assert ("Cache the grid measurements" in report) == (not fixed and not deferred)
+    assert "Cache the grid measurements" in report
     analysis = json.loads(
         (artifacts / "investigation/candidate-1-analysis.json").read_text()
     )
@@ -290,44 +242,15 @@ async def test_only_verified_candidate_reaches_source_and_verified_artifacts(
     else:
         assert saved_progress["result"] == report
         assert str(caught.value) in report
-    if outcome == "inconclusive":
-        assert "Historical good: Need at least 2 independent CI jobs, got 1" in report
-        assert "Independent jobs: 1 / 5 / 5" in report
-        assert "100.00 ms / 102.00 ms / 102.00 ms" in report
-    if outcome == "ci_failure":
-        assert "CI build/test failure" in report
-    if submissions and outcome not in {"ci_error", "deferred"}:
-        assert (
-            "[Try results](https://treeherder.mozilla.org/jobs?repo=try&revision=candidate)"
-            in report
-        )
-    if submissions and outcome not in {"ci_error", "deferred"}:
-        # Local runs link the candidate as pushed to Try.
-        assert "try/rev/" + "d" * 40 in report
-    if fixed:
-        assert result.winning_attempt == 1
+    direct_submissions = {"submitted", "harness_submitted", "submit_error"}
+    candidate_on_checkout = deployed or outcome in direct_submissions
+    assert len(submissions) == (1 if outcome in direct_submissions else 0)
+    assert (artifacts / "changes/changes.patch").exists() == candidate_on_checkout
+    if candidate_on_checkout:
         assert (repo / source).read_text() == "candidate 1\n"
-        assert (artifacts / "verified/fix.patch").exists()
-        assert (artifacts / "verified/description.txt").read_text() == report
-        assert (artifacts / "changes/changes.patch").exists()
-        assert len(submissions) == 1
     else:
-        pushed_outcomes = {
-            "exhausted",
-            "ci_error",
-            "ci_failure",
-            "inconclusive",
-            "deferred",
-        }
-        assert not (artifacts / "verified/fix.patch").exists()
-        assert len(submissions) == (1 if outcome in pushed_outcomes else 0)
-        # changes/ holds the candidate that was pushed, recovered or not.
-        assert (artifacts / "changes/changes.patch").exists() == (
-            outcome in pushed_outcomes
-        )
-        if outcome not in pushed_outcomes:
-            assert entry.git(repo, "rev-parse", "HEAD") == base
-            assert entry.git(repo, "status", "--porcelain") == ""
+        assert entry.git(repo, "rev-parse", "HEAD") == base
+        assert entry.git(repo, "status", "--porcelain") == ""
     assert len(entry.git(repo, "worktree", "list").splitlines()) == 1
 
 
@@ -414,7 +337,7 @@ async def test_out_of_scope_alert_stops_before_checkout_model_and_try(
     )
     monkeypatch.setattr(entry.EvidenceClient, "collect", collect)
     monkeypatch.setattr(entry, "propose", AsyncMock())
-    monkeypatch.setattr(entry, "TryClient", AsyncMock())
+    monkeypatch.setattr(entry, "push_to_try", AsyncMock())
     prepare = AsyncMock()
     monkeypatch.setattr(HackbotContext, "prepare_repo", prepare)
 
@@ -423,7 +346,7 @@ async def test_out_of_scope_alert_stops_before_checkout_model_and_try(
     assert result.status == "out_of_scope"
     assert collect.await_args.args[-1] == ["speedometer3"]
     entry.propose.assert_not_awaited()
-    entry.TryClient.assert_not_called()
+    entry.push_to_try.assert_not_awaited()
     prepare.assert_not_awaited()
     assert _finish(ctx, result) == 0
     report = (ctx.run_artifacts_dir / "investigation/report.md").read_text()

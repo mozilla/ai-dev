@@ -100,36 +100,6 @@ def test_related_alert_rows_included_and_duplicates_removed(row):
         regression_rows({"alerts": [{**row, "is_regression": False}]})
 
 
-@pytest.mark.parametrize("unit", ["ms", None])
-async def test_data_matches_signature_fields_and_dedupes_ci_jobs(row, unit):
-    row["series_signature"]["measurement_unit"] = unit
-    sig = {**row["series_signature"], "id": 10}
-    if unit is None:
-        # Alert signatures serialize a null unit; the signatures API omits it.
-        del sig["measurement_unit"]
-
-    # Signature IDs and hashes may differ between try and autoland.
-    def handler(request):
-        if request.url.path.endswith("/data/"):
-            assert request.url.params["push_id"] == "7"
-            return httpx.Response(
-                200,
-                json={
-                    "try-hash": [
-                        {"signature_id": 10, "job_id": 1, "push_id": 7, "value": 100},
-                        {"signature_id": 10, "job_id": 1, "push_id": 7, "value": 100},
-                        {"signature_id": 10, "job_id": 2, "push_id": 8, "value": 100},
-                    ]
-                },
-            )
-        assert request.url.params.get_list("id") == ["10"]
-        return httpx.Response(200, json={"10": sig})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        result = await EvidenceClient(http).measurements("try", 7, [row])
-    assert len(result[metric_key(sig)]) == 1
-
-
 async def test_profile_fallback_keeps_run_id_and_does_not_extract_zip(tmp_path):
     requests = []
 

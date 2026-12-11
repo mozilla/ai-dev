@@ -478,34 +478,6 @@ class EvidenceClient:
             )
         return rows[0]
 
-    async def measurements(self, repo: str, push_id: int, rows: list[dict]) -> dict:
-        """Return per-job points, matched by complete signature, never just a name."""
-        points = await self.get(
-            f"{TREEHERDER}/api/project/{repo}/performance/data/", push_id=push_id
-        )
-        ids = sorted({p["signature_id"] for group in points.values() for p in group})
-        if not ids:
-            return {}
-        signatures = {}
-        for offset in range(0, len(ids), 100):
-            batch = await self.get(
-                f"{TREEHERDER}/api/project/{repo}/performance/signatures/",
-                id=ids[offset : offset + 100],
-            )
-            signatures.update(batch)
-        wanted = {metric_key(row["series_signature"]) for row in rows}
-        result = {}
-        for group in points.values():
-            for point in group:
-                sig = signatures.get(str(point["signature_id"]))
-                if sig is None or point["push_id"] != push_id:
-                    continue
-                key = metric_key(sig)
-                if key in wanted:
-                    # One observation per CI job, not correlated browser iterations.
-                    result.setdefault(key, {})[point["job_id"]] = point
-        return {key: list(jobs.values()) for key, jobs in result.items()}
-
     async def download_profile(
         self, task_id: str, retry: int, dest: Path, *, suite: str = "speedometer3"
     ) -> dict:
@@ -839,8 +811,8 @@ class EvidenceClient:
                 # Security-restricted regressors are expected; record the gap.
                 culprit_report = {"bug_id": int(culprit), "unavailable": str(exc)}
             write_json(directory / f"culprit-{int(culprit)}.json", culprit_report)
-        # The week of history is evidence for the model; validation derives its
-        # good/bad baselines from the same window. No control pushes are made.
+        # The week of history supports the model's analysis and gives reviewers
+        # reference data for comparison with the candidate's Try results.
         write_json(directory / "historical-data.json", history)
         profiles = []
         seen = set()

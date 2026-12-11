@@ -23,7 +23,6 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agent import propose
-from .ci import REPETITIONS, TryClient
 from .evidence import (
     EvidenceClient,
     EvidenceError,
@@ -37,6 +36,9 @@ from .workflow import format_report, run_attempts
 
 log = logging.getLogger(__name__)
 
+# Every selected task runs this many times on Try.
+REPETITIONS = 5
+
 
 class Inputs(BaseSettings):
     bug_id: int = Field(gt=0)
@@ -45,7 +47,6 @@ class Inputs(BaseSettings):
     model: str | None = None
     max_turns: int = Field(default=500, ge=1, le=500)
     effort: str = "high"
-    ci_timeout_seconds: int = Field(default=86400, ge=60, le=86400)
     # Only investigate these suites (e.g. ["speedometer3"]); all when unset.
     suites: list[str] | None = None
     model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
@@ -58,11 +59,8 @@ class RegressionResult(HackbotAgentResult):
     summary: str
     result: str
     attempts: list[dict] = Field(default_factory=list)
-    positive_attempts: list[int] = Field(default_factory=list)
-    winning_attempt: int | None = None
-    verified_patch_url: str | None = None
     evidence_url: str | None = None
-    # The Try action recorded for hackbot-api to apply.
+    # The recorded action or the Lando submission receipt.
     try_push: dict | None = None
 
 
@@ -116,18 +114,13 @@ def _reject_forbidden(paths: set[str], harness_changes_allowed: bool) -> None:
 
 async def main(ctx: HackbotContext) -> RegressionResult:
     inputs = Inputs()
-    # Deployed runs end once the try push is recorded. Local runs push with the
-    # developer's Lando token, wait in place and report the verdict.
-    wait_for_ci = not os.environ.get("CLOUD_RUN_JOB")
+    deployed = bool(os.environ.get("CLOUD_RUN_JOB"))
     scratch = Path(tempfile.mkdtemp(prefix="perf-regression-"))
     evidence_dir = scratch / "evidence"
     progress: dict = {"status": "collecting", "attempts": []}
     totals = {"num_turns": 0, "total_cost_usd": 0.0}
     candidate_patch = scratch / "candidate.patch"
     manifest = None
-    baselines = {}
-    try_push = None
-    verified_patch_url = None
     evidence_url = None
     analysis: dict | None = None
     report = scratch / "report.md"
@@ -169,7 +162,6 @@ async def main(ctx: HackbotContext) -> RegressionResult:
                     "status": "out_of_scope",
                     "summary": str(exc),
                     "attempts": [],
-                    "positive_attempts": [],
                 }
                 checkpoint(result)
                 return RegressionResult(
@@ -188,7 +180,6 @@ async def main(ctx: HackbotContext) -> RegressionResult:
             )
             write_json(evidence_dir / "manifest.json", manifest)
             evidence_url = ctx.publish_json("investigation/evidence.json", manifest)
-            ci = TryClient(http, manifest, timeout_seconds=inputs.ci_timeout_seconds)
 
             async def candidate(number: int, previous: list[dict]) -> dict:
                 nonlocal analysis
@@ -279,15 +270,14 @@ async def main(ctx: HackbotContext) -> RegressionResult:
                     git(repo, "reset", "-q", "--hard", base)
                     git(repo, "clean", "-qfd")
 
-            async def historical_baselines() -> tuple[dict, dict]:
-                baselines.update(
-                    await collector.baselines(manifest["alert"], manifest["metrics"])
+            async def publish_baselines() -> None:
+                baselines = await collector.baselines(
+                    manifest["alert"], manifest["metrics"]
                 )
                 persist("historical-baselines", baselines)
-                return baselines["good"], baselines["bad"]
 
-            async def measure(number: int, proposal: dict) -> dict:
-                # The try push and changes/ both come from the main checkout.
+            async def submit(number: int) -> dict:
+                # The Try submission and changes/ both use the main checkout.
                 git(
                     repo,
                     "-c",
@@ -298,7 +288,7 @@ async def main(ctx: HackbotContext) -> RegressionResult:
                     str(candidate_patch),
                 )
                 tasks = manifest["tasks"]
-                if not wait_for_ci:
+                if deployed:
                     # Deployed: hackbot-api applies the push with its own Lando
                     # credentials once the run completes.
                     await try_server.push(
@@ -314,47 +304,22 @@ async def main(ctx: HackbotContext) -> RegressionResult:
                 # developer's own Lando token, as `mach try` would.
                 submission = await push_to_try(repo, base, tasks)
                 persist(f"candidate-{number}-submission", submission)
-                state = await ci.wait(
-                    submission,
-                    lambda state: persist(f"candidate-{number}-ci", state),
-                )
-                if state.get("revision"):
-                    try:
-                        state["candidate_url"] = await ci.pushed_candidate(
-                            state["revision"]
-                        )
-                    except httpx.HTTPError, KeyError, IndexError:
-                        log.warning(
-                            "Could not find the pushed candidate", exc_info=True
-                        )
-                return state
+                return submission
 
             result = await run_attempts(
-                manifest["metrics"],
                 max_attempts=inputs.max_attempts,
                 propose=candidate,
-                historical_baselines=historical_baselines,
-                measure=measure,
+                publish_baselines=publish_baselines,
+                submit=submit,
                 checkpoint=checkpoint,
             )
             result["result"] = progress["result"]
-            if result["status"] == "try_push_recorded":
-                try_push = result["attempts"][0]["ci"]
-            elif result["status"] == "fixed":
-                verified_patch_url = publish_verified(
-                    ctx, repo, base, candidate_patch, result["result"]
-                )
     except Exception as exc:
         checkpoint(
             {
                 "status": "blocked",
                 "summary": f"{type(exc).__name__}: {exc}",
                 "attempts": progress.get("attempts", []),
-                "positive_attempts": [
-                    a["number"]
-                    for a in progress.get("attempts", [])
-                    if a.get("validation", {}).get("positive")
-                ],
                 **totals,
             }
         )
@@ -381,8 +346,6 @@ async def main(ctx: HackbotContext) -> RegressionResult:
     return RegressionResult(
         bug_id=inputs.bug_id,
         alert_id=manifest["alert_id"] if manifest else inputs.alert_id,
-        try_push=try_push,
-        verified_patch_url=verified_patch_url,
         evidence_url=evidence_url,
         **totals,
         **result,
@@ -431,27 +394,6 @@ async def push_to_try(repo: Path, base: str, tasks: list[str]) -> dict:
         "tasks": tasks,
         "repetitions": REPETITIONS,
     }
-
-
-def publish_verified(
-    ctx: HackbotContext, repo: Path, base: str, patch: Path, report: str
-) -> str:
-    """Publish a recovered candidate, applying it first if the checkout lacks it."""
-    if changes.base_commit(repo) == base:
-        git(
-            repo,
-            "-c",
-            "user.name=Hackbot",
-            "-c",
-            "user.email=hackbot@mozilla.tld",
-            "am",
-            str(patch),
-        )
-    url = ctx.publish_file("verified/fix.patch", patch, "text/plain")
-    description = patch.parent / "fix-description.txt"
-    description.write_text(report)
-    ctx.publish_file("verified/description.txt", description, "text/plain")
-    return url
 
 
 def run() -> None:
