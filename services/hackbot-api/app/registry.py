@@ -52,10 +52,10 @@ async def _applied_agent(agent: str) -> dict[str, Any] | None:
 
 async def applied_runner(agent: str, runner: str) -> dict[str, Any] | None:
     """The runner as infra applied it (name, runtime, ...), or None if it hasn't."""
-    entry = await _applied_agent(agent)
-    if entry is None:
+    manifest = await _applied_agent(agent)
+    if manifest is None:
         return None
-    return next((r for r in entry["runner"] if r["name"] == runner), None)
+    return next((r for r in manifest["runner"] if r["name"] == runner), None)
 
 
 async def deployed_images(agent: str) -> dict[str, str] | None:
@@ -67,13 +67,13 @@ async def deployed_images(agent: str) -> dict[str, str] | None:
     the next deploy (Terraform puts the new images on Cloud Run Jobs itself),
     so the images Terraform pinned for the shape are taken instead, if any.
     """
-    applied = await _applied_agent(agent)
-    if applied is None:
+    manifest = await _applied_agent(agent)
+    if manifest is None:
         return None
     record = await _read_json(f"deployments/agents/{agent}.json")
-    if record is not None and record["config_hash"] in applied["compatible"]:
+    if record is not None and record["config_hash"] in manifest["compatible"]:
         return record["images"]
-    return applied.get("images")
+    return manifest.get("images")
 
 
 async def batch_job_spec(agent: str, runner: str) -> dict[str, Any] | None:
