@@ -1,17 +1,24 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from app import review_processor
 from app.config import Settings, settings
 from app.database.models import ReviewRequest
-from app.enums import Platform
+from app.enums import FeedbackType, Platform
 from app.review_processor import (
     build_generated_comment,
+    count_thread_feedback,
     create_main_review_comment,
     format_inline_comment_content,
     summarize_severities,
 )
 
+from bugbug.tools.code_review.review_state import (
+    ReviewState,
+    ReviewThread,
+    ThreadAuthorKind,
+    ThreadFeedback,
+)
 from bugbug.tools.core.data_types import (
     CommentCategory,
     CommentSeverity,
@@ -172,3 +179,151 @@ async def test_submit_review_to_phabricator_posts_through_async_helpers(monkeypa
     create_comment.assert_awaited_once()
     assert create_comment.await_args.args == (284711,)
     assert "(Reviewing [Diff 1234567]" in create_comment.await_args.kwargs["message"]
+
+
+def test_review_state_includes_human_comments_by_default():
+    assert Settings.model_fields["review_state_include_human_comments"].default, (
+        "Human comments should be in the review state unless switched off."
+    )
+
+
+def test_count_thread_feedback_folds_rows_per_comment():
+    rows = [
+        (101, FeedbackType.UP, 2),
+        (101, FeedbackType.DOWN, 1),
+        (102, FeedbackType.DOWN, 3),
+    ]
+
+    assert count_thread_feedback(rows) == {
+        101: ThreadFeedback(thumbs_up=2, thumbs_down=1),
+        102: ThreadFeedback(thumbs_up=0, thumbs_down=3),
+    }, "Each comment's up and down counts should be folded into one entry."
+
+
+@pytest.mark.asyncio
+async def test_load_thread_feedback_counts_thumbs_for_the_revision():
+    result = MagicMock()
+    result.all.return_value = [(101, FeedbackType.UP, 1)]
+    db = MagicMock(execute=AsyncMock(return_value=result))
+    review_request = ReviewRequest(platform=Platform.PHABRICATOR, revision_id=284711)
+
+    feedback = await review_processor.load_thread_feedback(db, review_request)
+
+    assert feedback == {101: ThreadFeedback(thumbs_up=1)}, (
+        "`load_thread_feedback` should return the thumbs per Phabricator comment id."
+    )
+    query = str(db.execute.await_args.args[0])
+    assert "review_requests.revision_id" in query, (
+        "The thumbs should be limited to the request's revision."
+    )
+
+
+def make_review_thread(**overrides) -> ReviewThread:
+    fields = {
+        "comment_id": 101,
+        "comment_phid": "PHID-XCMT-101",
+        "diff_id": 1234567,
+        "filename": "dom/base/Document.cpp",
+        "start_line": 42,
+        "end_line": 42,
+        "on_removed_code": False,
+        "author_phid": "PHID-USER-reviewhelper",
+        "author_kind": ThreadAuthorKind.REVIEW_HELPER,
+        "content": "Fix the null check.",
+        "is_done": False,
+        "replies": (),
+        "anchor_text": "if (!mNode) {",
+    }
+    fields.update(overrides)
+    return ReviewThread(**fields)
+
+
+def test_summarize_review_state_counts_threads():
+    review_state = ReviewState(
+        threads=(
+            make_review_thread(is_done=True),
+            make_review_thread(author_kind=ThreadAuthorKind.HUMAN, anchor_text=None),
+        )
+    )
+
+    summary = review_processor.summarize_review_state(review_state)
+
+    assert summary == {
+        "threads": 2,
+        "review_helper_threads": 1,
+        "done_threads": 1,
+        "threads_without_anchor_text": 1,
+    }, "The summary should count the threads by kind, done state and anchor text."
+    assert review_processor.summarize_review_state(None) is None, (
+        "There is nothing to summarize without a review state."
+    )
+
+
+@pytest.mark.asyncio
+async def test_load_review_state_uses_settings_and_stored_threads(monkeypatch):
+    review_state = ReviewState(threads=())
+    build_review_state = AsyncMock(return_value=review_state)
+    monkeypatch.setattr(review_processor, "build_review_state", build_review_state)
+    monkeypatch.setattr(settings, "review_state_include_human_comments", False)
+    stored_threads = review_processor.StoredThreadData(
+        feedback={101: ThreadFeedback(thumbs_up=1)},
+    )
+
+    loaded = await review_processor.load_review_state(MagicMock(), stored_threads)
+
+    assert loaded is review_state, "The built review state should be returned."
+    assert build_review_state.await_args.kwargs == {
+        "include_human_comments": False,
+        "feedback": stored_threads.feedback,
+    }, "The review state should follow the setting and use the stored threads."
+
+
+@pytest.mark.asyncio
+async def test_load_review_state_does_not_fail_the_review(monkeypatch):
+    monkeypatch.setattr(
+        review_processor,
+        "build_review_state",
+        AsyncMock(side_effect=RuntimeError("Conduit is down")),
+    )
+
+    review_state = await review_processor.load_review_state(
+        MagicMock(), review_processor.StoredThreadData()
+    )
+
+    assert review_state is None, (
+        "A failure to build the review state should be logged, not raised."
+    )
+
+
+def test_review_state_is_enabled_by_default():
+    assert Settings.model_fields["review_state_enabled"].default, (
+        "The review state should be built unless switched off."
+    )
+
+
+@pytest.mark.asyncio
+async def test_load_review_state_skipped_when_disabled(monkeypatch):
+    build_review_state = AsyncMock()
+    monkeypatch.setattr(review_processor, "build_review_state", build_review_state)
+    monkeypatch.setattr(settings, "review_state_enabled", False)
+
+    review_state = await review_processor.load_review_state(
+        MagicMock(), review_processor.StoredThreadData()
+    )
+
+    assert review_state is None, "No review state should be built when disabled."
+    build_review_state.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_stored_thread_data_skipped_when_disabled(monkeypatch):
+    db = MagicMock(execute=AsyncMock())
+    monkeypatch.setattr(settings, "review_state_enabled", False)
+    review_request = ReviewRequest(platform=Platform.PHABRICATOR, revision_id=284711)
+
+    stored_threads = await review_processor.load_stored_thread_data(db, review_request)
+
+    assert stored_threads == review_processor.StoredThreadData(), (
+        "Nothing should be loaded when disabled."
+    )
+    db.execute.assert_not_awaited()

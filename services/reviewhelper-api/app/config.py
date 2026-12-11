@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     # if Phabricator cannot render the frontmatter.
     severity_frontmatter_enabled: bool = True
 
+    # Build the review state of the revision on each run. Set this to `False` to
+    # turn the feature off entirely, skipping its Conduit calls and queries.
+    review_state_enabled: bool = True
+
+    # Include human comments in the review state. Set this to `False` so that no
+    # text written by a person reaches a prompt; Review Helper's threads remain.
+    review_state_include_human_comments: bool = True
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

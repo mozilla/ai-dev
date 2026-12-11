@@ -335,6 +335,7 @@ class PhabricatorComment:
     def __init__(self, transaction: dict):
         comment = transaction["comments"][0]
         self.id: int = comment["id"]
+        self.phid: str = comment["phid"]
         # TODO: dates should be datetime objects instead of int
         self.date_created: int = comment["dateCreated"]
         self.date_modified: int = comment["dateModified"]
@@ -366,7 +367,9 @@ class PhabricatorInlineComment(PhabricatorComment):
         self.filename = inline_fields["path"]
         self.start_line = inline_fields["line"]
         self.line_length = inline_fields["length"]
-        self.is_reply = inline_fields["replyToCommentPHID"] is not None
+        # The PHID of the inline comment this one replies to, if any.
+        self.reply_to_phid: str | None = inline_fields["replyToCommentPHID"]
+        self.is_reply = self.reply_to_phid is not None
         self.is_done = inline_fields["isDone"]
         self.suggestion_text: str | None = (
             inline_fields.get("suggestionText")
@@ -1032,6 +1035,14 @@ class PhabricatorPatch(Patch):
     @property
     def comments(self) -> list:
         return sorted(self._all_comments, key=lambda c: c.date_created)
+
+    async def get_sanitized_comments(
+        self,
+    ) -> list[PhabricatorInlineComment | PhabricatorGeneralComment]:
+        """Return the revision's comments, oldest first, with untrusted content redacted."""
+        await self._load_comments()
+        sanitized, _ = _sanitize_comments(self.comments, self._users_info)
+        return sanitized
 
     async def _get_transactions(self) -> list[dict]:
         """Return every transaction on the revision, following the result pages."""
