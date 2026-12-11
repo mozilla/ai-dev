@@ -419,6 +419,26 @@ def test_a_runner_the_agent_lacks_is_refused_before_a_run_exists(
     assert triggered == []
 
 
+def test_the_runner_lookup_comes_before_any_query(client, db, triggered, monkeypatch):
+    # A network call, so no transaction is held across it: it runs before the
+    # parent run is read, which then refuses the unknown parent.
+    looked_up = []
+
+    async def fake_job_exists(job_name):
+        looked_up.append(job_name)
+        return True
+
+    monkeypatch.setattr(jobs, "job_exists", fake_job_exists)
+    resp = client.post(
+        "/agents/test-repair-fix/runs",
+        json={"parent_run_id": str(uuid.uuid4()), "runner": "big"},
+    )
+
+    assert looked_up == ["hackbot-agent-test-repair-fix--big"]
+    assert resp.status_code == 422
+    assert "Unknown parent run" in resp.text
+
+
 @pytest.mark.parametrize("runner", ["Big", "big--x", "a" * 21, ""])
 def test_a_malformed_runner_name_is_refused(client, db, triggered, runner):
     resp = client.post("/agents/bug-fix/runs", json={"bug_id": 1, "runner": runner})

@@ -149,6 +149,17 @@ async def create_run(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # Checked before the run is claimed, so a request for a runner the agent
+    # doesn't have leaves no failed run holding its dedupe key. A runner's Job
+    # exists once infra has applied it; the default one always does. It comes
+    # before any query here, so no transaction is held across the lookup.
+    job_name = runner_job_name(agent, inputs.runner)
+    if inputs.runner != DEFAULT_RUNNER and not await jobs.job_exists(job_name):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{agent.name} has no runner {inputs.runner!r}",
+        )
+
     parent = None
     if "parent_run_id" in inputs.model_fields_set:
         parent = await db.get(Run, inputs.parent_run_id)
@@ -162,16 +173,6 @@ async def create_run(
                 status_code=422,
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
-
-    # Checked before the run is claimed, so a request for a runner the agent
-    # doesn't have leaves no failed run holding its dedupe key. A runner's Job
-    # exists once infra has applied it; the default one always does.
-    job_name = runner_job_name(agent, inputs.runner)
-    if inputs.runner != DEFAULT_RUNNER and not await jobs.job_exists(job_name):
-        raise HTTPException(
-            status_code=422,
-            detail=f"{agent.name} has no runner {inputs.runner!r}",
-        )
 
     # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
     # the UI's email to a google account, as the migration did for past runs.
