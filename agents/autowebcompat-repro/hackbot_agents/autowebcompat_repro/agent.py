@@ -9,7 +9,7 @@ import logging
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from enum import Enum
@@ -17,23 +17,21 @@ from pathlib import Path
 from typing import Any
 
 from autowebcompat_tools import android_emulator
-from autowebcompat_tools.android_browser import AndroidBrowser, AndroidEnvironment
 from autowebcompat_tools.android_emulator import AndroidEmulator
-from autowebcompat_tools.browser import ChromeBrowsers, FirefoxBrowsers
+from autowebcompat_tools.browser import (
+    AndroidEnvironment,
+    Browser,
+    ChromeBrowsers,
+    FirefoxBrowsers,
+    RemoteAndroidBrowser,
+)
 from autowebcompat_tools.environment import Environment
 from autowebcompat_tools.inputs import AutoWebcompatInput, BugDataInput, BugIdInput
-from autowebcompat_tools.mcp_servers import (
-    build_android_chrome_devtools_server,
-    build_android_firefox_devtools_server,
-    build_chrome_devtools_server,
-    build_emulator_server,
-    build_firefox_devtools_server,
-)
+from autowebcompat_tools.mcp_servers import build_emulator_server
 from autowebcompat_tools.result import ResultT
 from autowebcompat_tools.task import RunTracker, TaskConfig
 from autowebcompat_tools.task import Task as BaseTask
 from claude_agent_sdk import McpServerConfig
-from claude_agent_sdk.types import McpStdioServerConfig
 from pydantic import BaseModel
 
 from .config import BUGZILLA_READ_TOOLS, CHROME_DEVTOOLS_TOOLS, DEVTOOLS_TOOLS
@@ -44,7 +42,6 @@ from .result import (
     ReproductionResult,
     TestPlanResult,
 )
-from .setup_profile import setup_profile
 
 HERE = Path(__file__).resolve().parent
 
@@ -52,39 +49,10 @@ logger = logging.getLogger("autowebcompat-repro")
 
 PublishFile = Callable[[str, Path, str | None], str]
 
-Browser = Path | AndroidBrowser
 
-
-def browser_bin(browser: Browser) -> str:
-    """BROWSER_BIN for repro scripts: an executable, or an Android debug endpoint."""
-    return browser.endpoint if isinstance(browser, AndroidBrowser) else str(browser)
-
-
-def firefox_server(
-    browser: Browser,
-    *,
-    headless: bool,
-    privileged: bool = False,
-    extensions: Sequence[str] = (),
-) -> McpStdioServerConfig:
-    """Firefox DevTools MCP for a desktop binary or an Android browser."""
-    if isinstance(browser, AndroidBrowser):
-        return build_android_firefox_devtools_server(
-            browser, enable_privileged_context=privileged, extensions=extensions
-        )
-    return build_firefox_devtools_server(
-        browser,
-        headless=headless,
-        enable_privileged_context=privileged,
-        profile_path=setup_profile(browser, extensions),
-    )
-
-
-def chrome_server(browser: Browser, *, headless: bool) -> McpStdioServerConfig:
-    """Chrome DevTools MCP for a desktop binary or an Android browser."""
-    if isinstance(browser, AndroidBrowser):
-        return build_android_chrome_devtools_server(browser)
-    return build_chrome_devtools_server(browser, headless=headless)
+def script_command(browser: Browser, script_path: Path) -> str:
+    env = " ".join(f"{key}={value}" for key, value in browser.script_env().items())
+    return f"{env} node {script_path}"
 
 
 class AutowebcompatReproResult(BaseModel):
@@ -111,7 +79,7 @@ class Task(BaseTask[ResultT]):
         emulator: AndroidEmulator | None = None,
     ):
         super().__init__(task_config, run_tracker)
-        self.android = isinstance(firefox, AndroidBrowser)
+        self.android = isinstance(firefox, RemoteAndroidBrowser)
         if emulator is not None:
             self.add_mcp_server(
                 "android-emulator",
@@ -132,9 +100,8 @@ def run_confirmation_script(
     headless: bool,
 ) -> ReproductionResult | None:
     script_timeout = 5 * 60
-    if isinstance(firefox, AndroidBrowser):
-        firefox.start(fresh=True)
-    env = {**os.environ, "BROWSER": "firefox", "BROWSER_BIN": browser_bin(firefox)}
+    firefox.reset()
+    env = {**os.environ, **firefox.script_env()}
     if headless:
         env["HEADLESS"] = "1"
 
@@ -251,20 +218,20 @@ class BugReproduction(Task):
     ):
         super().__init__(task_config, run_tracker, firefox, emulator)
         self.input_data = input_data
-        self.firefox_bin = browser_bin(firefox)
-        self.chrome_bin = browser_bin(chrome)
+        self.firefox = firefox
+        self.chrome = chrome
         self.screenshot_path = make_empty_temp_file(
             screenshot_dir, "reproduction=", ".png"
         )
         self.script_path = make_empty_temp_file(self.repro_dir, "reproduction=", ".mjs")
         self.add_mcp_server(
             "firefox-devtools",
-            firefox_server(firefox, headless=task_config.headless),
+            firefox.devtools_server(headless=task_config.headless),
             DEVTOOLS_TOOLS,
         )
         self.add_mcp_server(
             "chrome-devtools",
-            chrome_server(chrome, headless=task_config.headless),
+            chrome.devtools_server(headless=task_config.headless),
             CHROME_DEVTOOLS_TOOLS,
         )
         if self.input_data.type == "bug_id":
@@ -307,8 +274,8 @@ class BugReproduction(Task):
    `{repro_reference}`, write your script to exactly `{self.script_path}`
    (read the file before writing), then run it with
 
-   `BROWSER=firefox BROWSER_BIN={self.firefox_bin} node {self.script_path}`
-   `BROWSER=chrome BROWSER_BIN={self.chrome_bin} node {self.script_path}`
+   `{script_command(self.firefox, self.script_path)}`
+   `{script_command(self.chrome, self.script_path)}`
 
    The script checks one browser per run: the difference is demonstrated
    when the Firefox run exits with 1 (not working) and the Chrome run exits with
@@ -363,7 +330,7 @@ class StepsReproduction(Task):
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
-            firefox_server(firefox, headless=task_config.headless),
+            firefox.devtools_server(headless=task_config.headless),
             DEVTOOLS_TOOLS,
         )
 
@@ -403,8 +370,7 @@ class ChromeMaskReproduction(Task):
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
-            firefox_server(
-                firefox,
+            firefox.devtools_server(
                 headless=task_config.headless,
                 privileged=True,
                 extensions=["chrome-mask"],
