@@ -10,6 +10,7 @@ from app.config import settings
 from app.database.connection import close_db, init_db
 from app.routers import (
     events_router,
+    feedback_router,
     maintenance_router,
     runs_router,
     webhooks_router,
@@ -51,6 +52,7 @@ app = FastAPI(
 
 app.include_router(runs_router)
 app.include_router(events_router)
+app.include_router(feedback_router)
 app.include_router(webhooks_router)
 app.include_router(maintenance_router)
 

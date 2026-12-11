@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -53,6 +54,37 @@ class Identity(BaseModel):
     nick: str | None = None
     name: str | None = None
     email: str | None = None
+
+
+class FeedbackRating(str, Enum):
+    helpful = "helpful"
+    not_helpful = "not_helpful"
+
+
+NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class FeedbackRequest(BaseModel):
+    """A person's feedback on a run, or on one of its actions."""
+
+    run_id: UUID
+    action_id: int | None = None
+    rating: FeedbackRating | None = None
+    text: str | None = None
+    identity_provider: IdentityProvider
+    user_id: NonEmptyStr
+    username: NonEmptyStr | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _blank_text_is_none(cls, text: str | None) -> str | None:
+        return text if text and text.strip() else None
+
+    @model_validator(mode="after")
+    def _require_rating_or_text(self) -> FeedbackRequest:
+        if not self.rating and not self.text:
+            raise ValueError("provide at least one of rating or text")
+        return self
 
 
 class AgentInputs(BaseModel):

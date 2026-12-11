@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import func
 
-from app.schemas import IdentityProvider, Source
+from app.schemas import FeedbackRating, IdentityProvider, Source
 
 
 class Base(AsyncAttrs, DeclarativeBase):
@@ -128,4 +128,64 @@ class Account(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class RunFeedbackRating(Base):
+    """A person's rating of a run, or of one of its actions.
+
+    One per person per source: a new rating replaces the old one.
+    """
+
+    __tablename__ = "run_feedback_ratings"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_id",
+            "action_id",
+            "source",
+            "account_id",
+            name="uq_run_feedback_ratings_run_id_action_id_source_account_id",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("runs.run_id"), nullable=False
+    )
+    action_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[Source] = mapped_column(Enum(Source, name="source"), nullable=False)
+    account_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("accounts.id"), nullable=False
+    )
+    rating: Mapped[FeedbackRating] = mapped_column(
+        Enum(FeedbackRating, name="feedback_rating"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class RunFeedbackComment(Base):
+    """A person's free-text feedback on a run, or on one of its actions."""
+
+    __tablename__ = "run_feedback_comments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("runs.run_id"), nullable=False
+    )
+    action_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[Source] = mapped_column(Enum(Source, name="source"), nullable=False)
+    account_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("accounts.id"), nullable=False
+    )
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
