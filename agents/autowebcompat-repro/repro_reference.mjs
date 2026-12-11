@@ -44,27 +44,28 @@ if (!BROWSER_BIN) {
 const TARGET = "https://example.com/";
 
 async function probe() {
-  // Android identifiers connect to real browsers on the emulator; desktop and
-  // mozregression continue to launch their supplied executable normally.
   const android = /^(ws|http):/.test(BROWSER_BIN);
-  // A hung device browser should fail fast rather than after the 180s default.
-  const connect = { defaultViewport: null, protocolTimeout: 30_000 };
-  const browser = android
-    ? await puppeteer.connect(
-        BROWSER === "firefox"
-          ? {
-              ...connect,
-              browserWSEndpoint: BROWSER_BIN,
-              protocol: "webDriverBiDi",
-            }
-          : { ...connect, browserURL: BROWSER_BIN }
-      )
-    : await puppeteer.launch({
-        browser: BROWSER,
-        executablePath: BROWSER_BIN,
-        headless: process.env.HEADLESS ? true : false,
-        ...(BROWSER === "chrome" ? { args: ["--no-sandbox"] } : {}),
-      });
+  let browser;
+  if (android) {
+    const browserOpts =
+      BROWSER === "firefox"
+        ? { browserWSEndpoint: BROWSER_BIN, protocol: "webDriverBiDi" }
+        : { browserURL: BROWSER_BIN };
+    browser = await puppeteer.connect({
+      defaultViewport: null,
+      // A hung device browser should fail fast rather than after the 180s default.
+      protocolTimeout: 30_000,
+      ...browserOpts,
+    });
+  } else {
+    const browserOpts = BROWSER === "chrome" ? { args: ["--no-sandbox"] } : {};
+    browser = await puppeteer.launch({
+      browser: BROWSER,
+      executablePath: BROWSER_BIN,
+      headless: process.env.HEADLESS ? true : false,
+      ...browserOpts,
+    });
+  }
   let page;
   try {
     page = await browser.newPage();
@@ -76,7 +77,9 @@ async function probe() {
     if (android) {
       await page?.close().catch(() => {});
       await browser.disconnect();
-    } else await browser.close();
+    } else {
+      await browser.close();
+    }
   }
 }
 
