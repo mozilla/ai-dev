@@ -14,13 +14,14 @@ from rq import Worker
 from sentry_sdk.integrations.rq import RqIntegration
 
 import bugbug_http.boot
+from bugbug import profiling
 from bugbug_http.sentry import setup_sentry
 
 if os.environ.get("SENTRY_DSN"):
     setup_sentry(dsn=os.environ.get("SENTRY_DSN"), integrations=[RqIntegration()])
 
 
-def main():
+def run():
     # Refresh the data retrieved at boot in the background, as workers can run for weeks. It runs in
     # its own process, so that the jobs (forked from this one) don't inherit its state.
     subprocess.Popen(["bugbug-http-refresh-data"])
@@ -46,6 +47,13 @@ def main():
     open(bugbug_http.boot.READY_PATH, "w").close()
 
     w.work()
+
+
+def main():
+    with profiling.profile(
+        os.environ.get(profiling.PROFILE_ENV), "bugbug-http-worker", poll_interval=1.0
+    ):
+        run()
 
 
 if __name__ == "__main__":
