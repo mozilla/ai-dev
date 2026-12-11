@@ -20,12 +20,10 @@ from autowebcompat_tools import android_emulator
 from autowebcompat_tools.android_emulator import AndroidEmulator
 from autowebcompat_tools.browser import (
     AndroidChromeBrowsers,
-    AndroidEnvironment,
     AndroidFirefoxBrowsers,
     Browser,
     ChromeBrowsers,
     FirefoxBrowsers,
-    RemoteAndroidBrowser,
 )
 from autowebcompat_tools.environment import Environment
 from autowebcompat_tools.inputs import AutoWebcompatInput, BugDataInput, BugIdInput
@@ -84,11 +82,10 @@ class Task(BaseTask[ResultT]):
         self,
         task_config: TaskConfig,
         run_tracker: RunTracker,
-        firefox: Browser | None = None,
         emulator: AndroidEmulator | None = None,
     ):
         super().__init__(task_config, run_tracker)
-        self.android = isinstance(firefox, RemoteAndroidBrowser)
+        self.android = emulator is not None
         if emulator is not None:
             self.add_mcp_server(
                 "android-emulator",
@@ -227,7 +224,7 @@ class BugReproduction(Task):
         chrome: Browser,
         emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox, emulator)
+        super().__init__(task_config, run_tracker, emulator)
         self.input_data = input_data
         self.firefox = firefox
         self.chrome = chrome
@@ -337,7 +334,7 @@ class StepsReproduction(Task):
         steps: str,
         emulator: AndroidEmulator | None = None,
     ):
-        super().__init__(task_config, run_tracker, firefox, emulator)
+        super().__init__(task_config, run_tracker, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -377,7 +374,7 @@ class ChromeMaskReproduction(Task):
         steps: str,
         emulator: AndroidEmulator | None = None,
     ) -> None:
-        super().__init__(task_config, run_tracker, firefox, emulator)
+        super().__init__(task_config, run_tracker, emulator)
         self.steps = steps
         self.add_mcp_server(
             "firefox_devtools",
@@ -666,10 +663,10 @@ async def run_autowebcompat_repro(
                         publish_file("android-logcat.txt", logcat, "text/plain")
 
                 resources.callback(publish_logcat)
-                emulator, firefox, chrome = resources.enter_context(
-                    AndroidEnvironment(logcat)
+                emulator = resources.enter_context(AndroidEmulator(logcat))
+                android = Platform(
+                    AndroidFirefoxBrowsers(), AndroidChromeBrowsers(), emulator
                 )
-                android = Platform(firefox, chrome, emulator)
                 await next_repro_task(FirefoxChannel.nightly, android, "android")
             else:
                 logger.warning("Android emulator is unavailable; skipping Android")

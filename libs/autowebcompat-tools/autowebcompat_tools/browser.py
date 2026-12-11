@@ -9,7 +9,6 @@ import time
 import zipfile
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -542,9 +541,3 @@ class AndroidFirefoxBrowsers:
 
 class AndroidChromeBrowsers:
     stable = AndroidChrome()
-
-
-@contextmanager
-def AndroidEnvironment(logcat: Path | None = None):
-    with android_emulator.AndroidEmulator(logcat) as emulator:
-        yield emulator, AndroidFirefoxBrowsers(), AndroidChromeBrowsers()
