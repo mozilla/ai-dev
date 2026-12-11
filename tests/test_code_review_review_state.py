@@ -7,10 +7,12 @@ from bugbug.tools.code_review.review_state import (
     ThreadAuthorKind,
     ThreadFeedback,
     attach_anchor_text,
+    attach_categories,
     attach_feedback,
     build_review_state,
     group_inline_threads,
 )
+from bugbug.tools.core.data_types import CommentCategory
 from bugbug.tools.core.platforms import phabricator as phab_platform
 
 HUMAN_PHID = "PHID-USER-human"
@@ -282,4 +284,31 @@ def test_feedback_is_attached_to_review_helper_threads() -> None:
     )
     assert rated[2].feedback == ThreadFeedback(), (
         "A Review Helper thread without thumbs should have none."
+    )
+
+
+def test_categories_mark_review_helper_scope_threads() -> None:
+    threads = group_inline_threads(
+        [
+            make_inline(1, "Split this.", author_phid=phab_platform.REVIEWHELPER_PHID),
+            make_inline(2, "Human comment."),
+            make_inline(3, "Bug.", author_phid=phab_platform.REVIEWHELPER_PHID),
+        ],
+        include_human_comments=True,
+    )
+    categories = {
+        1: CommentCategory.SCOPE,
+        2: CommentCategory.SCOPE,
+        3: CommentCategory.CORRECTNESS,
+    }
+
+    categorized = attach_categories(threads, categories)
+
+    assert [thread.is_scope_comment for thread in categorized] == [
+        True,
+        False,
+        False,
+    ], "Only a Review Helper thread in the `scope` category is a scope comment."
+    assert categorized[1].category is None, (
+        "A human thread should not take a category, even with a matching id."
     )

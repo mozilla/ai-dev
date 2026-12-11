@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # text written by a person reaches a prompt; Review Helper's threads remain.
     review_state_include_human_comments: bool = True
 
+    # Drop generated comments that repeat a review thread, instead of posting
+    # them. The gate reads the review state, so it is off when that is disabled.
+    dedup_gate_enabled: bool = False
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

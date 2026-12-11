@@ -78,6 +78,26 @@ class PatchScopeResponse(BaseModel):
     ]
 
 
+class DedupDecision(BaseModel):
+    """A candidate comment that repeats an existing review thread."""
+
+    candidate_index: Annotated[
+        int, Field(description="The index of the candidate that is a duplicate.")
+    ]
+    duplicate_of: Annotated[
+        int, Field(description="The id of the thread the candidate duplicates.")
+    ]
+
+
+class DuplicateComment(BaseModel):
+    """A review comment that was not posted because it repeats a review thread."""
+
+    comment: InlineComment
+
+    # The Phabricator id of the first comment in the thread it repeats.
+    duplicate_of: int
+
+
 class CodeReviewToolResponse(BaseModel):
     """The response from the CodeReviewTool."""
 
@@ -102,6 +122,12 @@ class CodeReviewToolResponse(BaseModel):
             description="Additional details about the tool's execution, such as which models were used and any relevant metadata."
         ),
     ]
+    duplicate_comments: Annotated[
+        list[DuplicateComment],
+        Field(
+            description="Comments dropped by the de-duplication gate, with the thread each one repeats."
+        ),
+    ] = []
 
 
 class SkillLoadError(Exception):

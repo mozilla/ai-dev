@@ -12,14 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database.models import Feedback, GeneratedComment, ReviewRequest
-from app.enums import FeedbackType, Platform
+from app.enums import CommentDisposition, FeedbackType, Platform
 from bugbug.tools.code_review.review_state import (
     ReviewState,
     ThreadAuthorKind,
     ThreadFeedback,
     build_review_state,
 )
-from bugbug.tools.core.data_types import CommentSeverity, InlineComment
+from bugbug.tools.core.data_types import (
+    CommentCategory,
+    CommentSeverity,
+    InlineComment,
+)
 from bugbug.tools.core.exceptions import LargeDiffError, RecursionLimitError
 from bugbug.tools.core.platforms.phabricator import (
     PhabricatorPatch,
@@ -43,6 +47,9 @@ class StoredThreadData:
     # Thumbs per comment, keyed by Phabricator comment id.
     feedback: Mapping[int, ThreadFeedback] = field(default_factory=dict)
 
+    # Category per comment, keyed by Phabricator comment id.
+    categories: Mapping[int, CommentCategory] = field(default_factory=dict)
+
 
 class ReviewProcessingError(Exception):
     """Custom exception for permanent errors during review processing that should not trigger retries."""
@@ -59,7 +66,13 @@ class RevisionNotYetPublicError(Exception):
 def get_code_review_tool():
     from bugbug.tools.code_review import CodeReviewTool
 
-    return CodeReviewTool.create(todo_enabled=settings.todo_enabled)
+    if settings.dedup_gate_enabled:
+        return CodeReviewTool.create(todo_enabled=settings.todo_enabled)
+
+    logger.debug("The de-duplication gate is disabled, so its tool is not created.")
+    return CodeReviewTool.create(
+        todo_enabled=settings.todo_enabled, comment_deduplicator=None
+    )
 
 
 async def process_review(
@@ -70,7 +83,8 @@ async def process_review(
 
     Args:
         review_request: The review request to process.
-        stored_threads: The thumbs on Review Helper comments on the revision.
+        stored_threads: The thumbs and categories of Review Helper comments on
+            the revision.
 
     Returns:
         A tuple of (generated comments, patch summary, general comment, review
@@ -107,7 +121,9 @@ async def process_review(
     tool = get_code_review_tool()
 
     try:
-        result = await tool.run(patch)
+        result = await tool.run(
+            patch, review_state=review_state if settings.dedup_gate_enabled else None
+        )
     except LargeDiffError as e:
         raise ReviewProcessingError(
             "The diff size exceeds the current processing limits."
@@ -120,6 +136,11 @@ async def process_review(
     generated_comments = [
         build_generated_comment(review_request.id, comment)
         for comment in result.review_comments
+    ] + [
+        build_generated_comment(
+            review_request.id, duplicate.comment, duplicate_of=duplicate.duplicate_of
+        )
+        for duplicate in result.duplicate_comments
     ]
 
     return (
@@ -135,8 +156,8 @@ async def load_review_state(
 ) -> ReviewState | None:
     """Build the revision's review state, or return `None` when it is disabled.
 
-    The review does not read the state yet, so a failure to build it is logged
-    rather than failing the review.
+    When the de-duplication gate is off, nothing depends on the state, so a
+    failure to build it is logged rather than failing the review.
     """
     if not settings.review_state_enabled:
         logger.debug("The review state is disabled, skipping it.")
@@ -147,8 +168,11 @@ async def load_review_state(
             patch,
             include_human_comments=settings.review_state_include_human_comments,
             feedback=stored_threads.feedback,
+            categories=stored_threads.categories,
         )
     except Exception:
+        if settings.dedup_gate_enabled:
+            raise
         logger.exception("Could not build the review state for %s.", patch.display_id)
         return None
 
@@ -174,7 +198,7 @@ def summarize_review_state(review_state: ReviewState | None) -> dict | None:
 async def load_stored_thread_data(
     db: AsyncSession, review_request: ReviewRequest
 ) -> StoredThreadData:
-    """Load the thumbs on Review Helper comments on the revision.
+    """Load the thumbs and categories of Review Helper comments on the revision.
 
     Nothing is loaded when the review state is disabled.
     """
@@ -183,7 +207,26 @@ async def load_stored_thread_data(
 
     return StoredThreadData(
         feedback=await load_thread_feedback(db, review_request),
+        categories=await load_thread_categories(db, review_request),
     )
+
+
+async def load_thread_categories(
+    db: AsyncSession, review_request: ReviewRequest
+) -> dict[int, CommentCategory]:
+    """Return the category of each Review Helper comment posted on the revision."""
+    stmt = (
+        select(GeneratedComment.platform_comment_id, GeneratedComment.category)
+        .join(ReviewRequest, ReviewRequest.id == GeneratedComment.review_request_id)
+        .where(
+            ReviewRequest.platform == review_request.platform,
+            ReviewRequest.revision_id == review_request.revision_id,
+            GeneratedComment.platform_comment_id.is_not(None),
+            GeneratedComment.category.is_not(None),
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+    return {comment_id: category for comment_id, category in rows}
 
 
 async def load_thread_feedback(
@@ -233,9 +276,12 @@ def count_thread_feedback(
 
 
 def build_generated_comment(
-    review_request_id: int, comment: InlineComment
+    review_request_id: int, comment: InlineComment, duplicate_of: int | None = None
 ) -> GeneratedComment:
-    """Build the database row for an inline comment produced by the review tool."""
+    """Build the database row for an inline comment produced by the review tool.
+
+    A comment with `duplicate_of` was dropped by the de-duplication gate.
+    """
     return GeneratedComment(
         review_request_id=review_request_id,
         file_path=comment.filename,
@@ -246,6 +292,12 @@ def build_generated_comment(
         severity=comment.severity,
         category=comment.category,
         details=comment.details,
+        disposition=(
+            CommentDisposition.POSTED
+            if duplicate_of is None
+            else CommentDisposition.DROPPED_DUPLICATE
+        ),
+        duplicate_of_id=duplicate_of,
     )
 
 
@@ -271,7 +323,13 @@ def submit_review_to_platform(
 async def _submit_review_to_phabricator(
     review_request: ReviewRequest, generated_comments: Collection[GeneratedComment]
 ) -> AsyncIterator[tuple[GeneratedComment, int]]:
-    """Submit generated comments to Phabricator."""
+    """Submit generated comments to Phabricator, leaving out dropped duplicates."""
+    generated_comments = [
+        comment
+        for comment in generated_comments
+        if comment.disposition is not CommentDisposition.DROPPED_DUPLICATE
+    ]
+
     for comment in generated_comments:
         if comment.platform_comment_id:
             # This could happen if the submission process is retried after a
