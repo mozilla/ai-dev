@@ -11,7 +11,10 @@ from collections.abc import Awaitable, Callable
 
 from claude_agent_sdk import McpServerConfig
 from hackbot_agents.perf_triage.triage import TriageResult
-from hackbot_agents.perf_triage.triage.stability import check_stability
+from hackbot_agents.perf_triage.triage.stability import (
+    check_stability,
+    reproducing_would_change_rating,
+)
 from hackbot_runtime import HackbotAgentResult
 from hackbot_runtime.actions import ActionsRecorder, bugzilla
 
@@ -31,11 +34,13 @@ TriageFn = Callable[[list[str]], Awaitable[TriageResult]]
 
 
 def repro_ready(result: TriageResult) -> bool:
-    """Enough to try reproducing from: a high rating, a profile or a memory report."""
+    """Worth an attempt to reproduce: a high rating, a profile or a memory report
+    to work from, or a rating that a reproduction attempt would change."""
     return (
         result.impact == "high"
         or bool(result.profile and result.profile.analysed)
         or result.memory_report is not None
+        or reproducing_would_change_rating(result.selections)
     )
 
 
