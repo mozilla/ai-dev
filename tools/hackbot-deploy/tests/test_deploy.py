@@ -1324,3 +1324,26 @@ def test_images_terraform_put_on_every_runner_job_are_recorded() -> None:
     record = cloud.record(DEV, "agents/repro")
     assert (record["images"], record["deployed_by"]) == (pinned, "terraform")
     assert record["runners"] == {"default": "cloud_run_job", "android": "cloud_batch"}
+
+
+def test_terraform_pins_are_adopted_only_once() -> None:
+    # The broker runs only on Batch, so no Job shows that a later deploy
+    # replaced the pinned one.
+    batch = {**ANDROID, "broker": {}}
+    cloud = runner_cloud(DEFAULT, batch, jobs={"default": ["agent"]})
+    pinned = repro_images(cloud, 2, "agent", "broker")
+    cloud.apply(DEV, "repro", "h1", images=pinned, runners=[DEFAULT, batch])
+    cloud.jobs[DEV.job_name("repro")]["template"]["template"]["containers"][0][
+        "image"
+    ] = pinned["agent"]
+    newer = {
+        "agent": pinned["agent"],
+        "broker": repro_images(cloud, 3, "broker")["broker"],
+    }
+
+    deploy_agent(cloud, "repro", DEV, newer, actor="test")
+    assert deploy_agent(cloud, "repro", DEV, newer).action == "unchanged"
+    assert cloud.record(DEV, "agents/repro")["images"] == newer
+
+    result = deploy_agent(cloud, "repro", DEV, rollback=True, actor="test")
+    assert result.images == pinned

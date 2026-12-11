@@ -423,12 +423,18 @@ def _adopt_terraform_deploy(
     for it (``images`` in applied.json), without touching the record. Left
     alone, the record would name the old images, and a rollback would step
     back past them. Each Job runs only the pinned images for its containers.
+
+    Only a record from before that shape is behind. Once a deployment of the
+    shape is recorded, the pins are history: a Job can't tell them apart from
+    a later deploy that changed only images no Job runs (a broker only on
+    Batch), and adopting them again would put the old ones back in the record.
     """
     pinned = applied.get("images")
     if (
         not pinned
         or not _runs(jobs, pinned)
         or (current and current.get("images") == pinned)
+        or (current and current.get("config_hash") == applied["applied"])
     ):
         return current, generation
     runners = applied["runner"]
