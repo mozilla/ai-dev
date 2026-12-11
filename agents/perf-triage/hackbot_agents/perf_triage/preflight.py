@@ -190,7 +190,9 @@ def component_move(bug: dict, history: list[dict] | None, decision) -> str | Non
     when a person has already placed the bug:
 
     - never back into a component the bug was moved out of;
-    - never after anyone but the reporter moved it into a non-perf component.
+    - never when its latest move was by anyone but the reporter into a non-perf
+      component. Earlier stops count for nothing once the bug was routed on:
+      Untriaged -> Firefox :: General -> Performance is routing, not placement.
     """
     if history is None or decision is None:
         return None
@@ -203,9 +205,11 @@ def component_move(bug: dict, history: list[dict] | None, decision) -> str | Non
     if component == bug.get("component"):
         return None
     target = f"{product} :: {component}"
-    for who, before, after in component_moves(bug, history):
-        if before == target:
-            return None
+    moves = component_moves(bug, history)
+    if any(before == target for _, before, _ in moves):
+        return None
+    if moves:
+        who, _, after = moves[-1]
         if who != bug.get("creator") and not _is_perf(after.partition(" :: ")[2]):
             return None
     return component

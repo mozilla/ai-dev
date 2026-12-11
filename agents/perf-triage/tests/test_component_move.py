@@ -118,3 +118,10 @@ def test_other_product_is_left_as_a_suggestion():
 
 def test_already_there_is_not_a_move():
     assert component_move(FILED, [], move("Core :: Performance: General")) is None
+
+
+def test_routing_through_a_general_component_is_not_a_placement():
+    # 2061533: Untriaged -> Firefox :: General -> Firefox :: Performance ->
+    # Core :: Performance: General, all incoming-bug routing.
+    bug, history = load(2061533)
+    assert component_move(bug, history, move("Core :: Layout")) == "Layout"
