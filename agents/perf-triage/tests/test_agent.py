@@ -193,3 +193,11 @@ async def test_high_needinfos_the_reviewer():
 async def test_below_high_sets_no_flag():
     _, r, _ = await run(triage(impact="medium", score=30))
     assert "flags" not in r.actions[1]["params"]["changes"]
+
+
+async def test_pending_needinfo_is_rated_not_just_commented():
+    """BugBot sends a parked bug once its diagnostics needinfo clears."""
+    f, r, _ = await run(triage(keywords=[]), impact="pending-needinfo")
+    assert f.write_mode == "full"
+    assert r.actions[1]["params"]["changes"] == {"cf_performance_impact": "low"}
+    assert "Existing rating" not in r.actions[0]["params"]["text"]
