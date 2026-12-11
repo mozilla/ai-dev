@@ -117,8 +117,9 @@ What can be written depends on the bug's state when the run starts:
 | Already rated by a person     | One comment only if the agent's rating differs. The field is never overwritten                                                            |
 
 Either way, the `[perf-repro]` whiteboard tag is appended when the rating is `high`,
-a profile was analysed, or a memory report was read, so an agent that reproduces
-bugs can find the ones with enough to work from.
+a profile was analysed, a memory report was read, or nobody has tried to reproduce
+the bug and a reproduction attempt would change the rating, so an agent that
+reproduces bugs can find the ones worth its time.
 
 The hooks in `hooks.py` refuse anything else as it is recorded, so a refused
 action never reaches `summary.json`. They are the only bound on what an unattended

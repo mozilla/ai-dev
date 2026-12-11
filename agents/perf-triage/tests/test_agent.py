@@ -259,3 +259,11 @@ async def test_agreeing_and_unsure_holds_the_tag():
     )
     assert _updates(r) == [{"whiteboard": "[perf-repro]"}]
     assert not f.auto_apply
+
+
+
+async def test_a_rating_a_reproduction_would_change_is_tagged():
+    """Bug 2083441's real selections: low now, medium if reproduced."""
+    sel = {"platforms": ["platform-android"], "browser": ["browser-major"], "site": ["site-minor"], "configuration": ["scenario-rare"], "pageload": ["pageload-none"], "pages": ["pages-unclear"], "resource": ["resource-none"], "reproducible": ["reproducible-not-attempted"], "additional": []}
+    _, r, _ = await run(triage(keywords=[], selections=sel))
+    assert _updates(r)[0]["whiteboard"] == "[perf-repro]"
