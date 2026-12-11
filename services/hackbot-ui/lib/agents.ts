@@ -41,3 +41,11 @@ export const AGENT_RUNNERS: Partial<Record<AgentValue, readonly string[]>> = {
 export function runnersFor(agent: string): string[] {
   return [DEFAULT_RUNNER, ...(AGENT_RUNNERS[agent as AgentValue] ?? [])];
 }
+
+// A run's label, naming its runner (a run's `inputs.runner`) unless it's the
+// default one.
+export function labelWithRunner(label: string, runner: unknown): string {
+  return typeof runner === "string" && runner && runner !== DEFAULT_RUNNER
+    ? `${label} (${runner})`
+    : label;
+}

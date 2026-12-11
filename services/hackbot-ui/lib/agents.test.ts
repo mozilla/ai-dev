@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { AGENT_NAMES, DEFAULT_RUNNER, runnersFor } from "./agents.ts";
+import {
+  AGENT_NAMES,
+  DEFAULT_RUNNER,
+  labelWithRunner,
+  runnersFor,
+} from "./agents.ts";
 
 // npm test runs from services/hackbot-ui.
 const AGENTS_DIR = join(process.cwd(), "..", "..", "agents");
@@ -53,4 +58,12 @@ test("every agent's runners match its hackbot.toml", () => {
 test("an agent without other runners has only the default one", () => {
   assert.deepEqual(runnersFor("bug-fix"), [DEFAULT_RUNNER]);
   assert.deepEqual(runnersFor("not-an-agent"), [DEFAULT_RUNNER]);
+});
+
+test("a run's label names its runner unless it's the default one", () => {
+  assert.equal(labelWithRunner("bug 1", "android"), "bug 1 (android)");
+  assert.equal(labelWithRunner("bug 1", DEFAULT_RUNNER), "bug 1");
+  // Runs that don't name a runner (from before runners, or other callers).
+  assert.equal(labelWithRunner("bug 1", undefined), "bug 1");
+  assert.equal(labelWithRunner("bug 1", ""), "bug 1");
 });

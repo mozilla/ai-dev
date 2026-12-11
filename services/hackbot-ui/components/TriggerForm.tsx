@@ -7,6 +7,7 @@ import {
   AGENTS,
   type AgentValue,
   DEFAULT_RUNNER,
+  labelWithRunner,
   runnersFor,
 } from "@/lib/agents";
 import { parseBugId } from "@/lib/bugzilla";
@@ -262,10 +263,7 @@ export function TriggerForm() {
         run_id: run.run_id,
         agent: run.agent,
         status: run.status,
-        label:
-          selectedRunner === DEFAULT_RUNNER
-            ? label
-            : `${label} (${selectedRunner})`,
+        label: labelWithRunner(label, selectedRunner),
         created_at: new Date().toISOString(),
       });
       router.push(`/runs/${run.run_id}`);
