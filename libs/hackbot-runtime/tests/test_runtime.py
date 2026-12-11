@@ -1,4 +1,4 @@
-"""Tests for summary persistence when no uploader is configured."""
+"""Tests for runtime artifact publication and local summary persistence."""
 
 import json
 
@@ -143,6 +143,40 @@ def test_finish_skips_log_when_none_written(tmp_path):
     _finish(ctx, HackbotAgentResult(num_turns=1))
 
     assert not (tmp_path / "artifacts" / "local-test" / "logs" / "agent.log").exists()
+
+
+@pytest.mark.parametrize("failed_key", [None, "logs/agent.log", "changes/changes.patch"])
+def test_finish_uploads_summary_before_other_artifacts(tmp_path, monkeypatch, failed_key):
+    uploaded = {}
+    attempted = []
+
+    class Uploader:
+        def upload_bytes(self, key, data, content_type=None):
+            attempted.append(key)
+            uploaded[key] = data
+
+        def upload_file(self, key, path, content_type=None):
+            attempted.append(key)
+            if key == failed_key:
+                raise TimeoutError("Upload retries exhausted")
+            uploaded[key] = path.read_bytes()
+
+    ctx = _ctx(tmp_path)
+    monkeypatch.setattr(HackbotContext, "uploader", Uploader())
+    ctx.log_path.write_text("agent log")
+    patch = tmp_path / "changes.patch"
+    patch.write_text("patch")
+
+    def publish_changes(self):
+        return self.publish_file("changes/changes.patch", patch)
+
+    monkeypatch.setattr(HackbotContext, "publish_changes", publish_changes)
+
+    assert _finish(ctx, HackbotAgentResult(num_turns=1)) == 0
+    assert attempted == ["summary.json", "logs/agent.log", "changes/changes.patch"]
+    assert json.loads(uploaded["summary.json"])["status"] == "ok"
+    if failed_key is not None:
+        assert failed_key not in uploaded
 
 
 def test_runs_are_namespaced_by_run_id(tmp_path):
