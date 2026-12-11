@@ -15,6 +15,7 @@ from app.schemas import (
     DatasetEvalInputs,
     FrontendTriageInputs,
     GeckoTriageInputs,
+    PerfConfirmCulpritInputs,
     PerfTriageInputs,
     TestPlanGeneratorInputs,
     TestRepairFixInputs,
@@ -168,6 +169,19 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         # reach the bug with nobody in between.
         auto_apply_actions=False,
         auto_apply_requires_consent=True,
+    ),
+    "perf-confirm-culprit": AgentSpec(
+        name="perf-confirm-culprit",
+        description=(
+            "Given a Mercurial revision and a performance change summary, identify "
+            "which commit in that push most plausibly caused the performance regression. "
+            "Read-only: inspects commit diffs and linked Bugzilla bugs. Skips "
+            "confidential bugs and reports them in the output."
+        ),
+        job_name="hackbot-agent-perf-confirm-culprit",
+        input_schema=PerfConfirmCulpritInputs,
+        auto_apply_actions=False,
+        expects_actions=False,
     ),
     "perf-triage": AgentSpec(
         name="perf-triage",

@@ -283,6 +283,18 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+class PerfConfirmCulpritInputs(AgentInputs):
+    revision: str
+    performance_summary_markdown: str
+    repo: str = "autoland"
+    # When set, the agent fetches every push fromchange=base_revision (exclusive)
+    # tochange=revision (inclusive) and analyses all changesets in the range.
+    base_revision: str | None = None
+    model: str | None = None
+    max_turns: int | None = None
+    effort: str | None = None
+
+
 class TestPlanGeneratorInputs(AgentInputs):
     feature_name: str
     feature_description: str
