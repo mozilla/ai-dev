@@ -15,7 +15,7 @@ from hackbot_agents.perf_triage.triage.stability import check_stability
 from hackbot_runtime import HackbotAgentResult
 from hackbot_runtime.actions import ActionsRecorder, bugzilla
 
-from . import preflight
+from . import notify, preflight
 from .comment import render_comment
 from .hooks import (
     REVIEW_FLAGS,
@@ -49,11 +49,22 @@ async def run_perf_triage(
     fetch_attachments=preflight.fetch_attachments,
     num_turns: Callable[[], int] = lambda: 0,
     total_cost_usd: Callable[[], float | None] = lambda: None,
+    run_id: str | None = None,
 ) -> PerfTriageFindings:
+    """Triage the bug; with ``run_id``, report a held or failed run to Slack."""
     bug = await fetch_bug(bugzilla_mcp_server, bug_id)
+    summary = bug.get("summary")
+
+    def failed(reason: str) -> None:
+        if run_id:
+            notify.record_failed(
+                recorder, bug_id, summary, run_id=run_id, reason=reason
+            )
+
     # Fail closed: preflight returns {} on a broker failure, and an empty bug
     # would read as unrated -- letting a confident run overwrite a person's rating.
     if bug.get("id") != bug_id or "cf_performance_impact" not in bug:
+        failed("bug lookup failed")
         return PerfTriageFindings(num_turns=0, skipped_reason="bug lookup failed")
     comments = await fetch_comments(bugzilla_mcp_server, bug_id)
     mode = preflight.write_mode(bug)
@@ -75,6 +86,7 @@ async def run_perf_triage(
         )
 
     if not result.ok:
+        failed(result.failure_reason or "no reason given")
         return findings(skipped_reason=f"triage failed: {result.failure_reason}")
 
     stability = check_stability(result.selections, result.unestablished)
@@ -111,5 +123,14 @@ async def run_perf_triage(
             bug_id=bug_id,
             changes=changes,
             reasoning="Set from the triage calculator's rating and keywords",
+        )
+    if run_id and not stability.confident:
+        notify.record_held(
+            recorder,
+            bug_id,
+            summary,
+            run_id=run_id,
+            impact=result.impact,
+            flipping=list(stability.flipping),
         )
     return findings(stability=stability_dict, auto_apply=stability.confident)

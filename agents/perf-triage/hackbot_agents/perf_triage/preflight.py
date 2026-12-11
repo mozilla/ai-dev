@@ -17,7 +17,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 # `id` is required: `get_bugs` diffs requested against returned ids.
-BUG_FIELDS = "id,product,component,cf_performance_impact,keywords,url"
+BUG_FIELDS = "id,summary,product,component,cf_performance_impact,keywords,url"
 
 WriteMode = Literal["full", "comment_only"]
 

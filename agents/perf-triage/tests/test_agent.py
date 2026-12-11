@@ -39,13 +39,22 @@ def triage(**kw) -> TriageResult:
     return TriageResult(**base)
 
 
-async def run(result: TriageResult, *, impact="?", comments=(), url="", attachments=()):
+async def run(
+    result: TriageResult,
+    *,
+    impact="?",
+    comments=(),
+    url="",
+    attachments=(),
+    run_id=None,
+):
     recorder = ActionsRecorder(artifacts_dir=Path(tempfile.mkdtemp()))
     seen: dict = {}
 
     async def fake_fetch_bug(_server, _bug):
         return {
             "id": BUG,
+            "summary": "Slow scrolling",
             "product": "Core",
             "component": "DOM: Core & HTML",
             "cf_performance_impact": impact,
@@ -71,6 +80,7 @@ async def run(result: TriageResult, *, impact="?", comments=(), url="", attachme
         fetch_bug=fake_fetch_bug,
         fetch_comments=fake_fetch_comments,
         fetch_attachments=fake_fetch_attachments,
+        run_id=run_id,
     )
     return findings, recorder, seen
 
@@ -201,3 +211,75 @@ async def test_pending_needinfo_is_rated_not_just_commented():
     assert f.write_mode == "full"
     assert r.actions[1]["params"]["changes"] == {"cf_performance_impact": "low"}
     assert "Existing rating" not in r.actions[0]["params"]["text"]
+
+
+RUN = "run-123"
+
+
+def slack(recorder):
+    msgs = [a for a in recorder.actions if a["type"] == "slack.post_message"]
+    assert len(msgs) <= 1
+    return msgs[0]["params"] if msgs else None
+
+
+async def test_held_run_posts_to_perf_triage():
+    f, r, _ = await run(triage(unestablished=["pages-affected"]), run_id=RUN)
+    assert not f.auto_apply
+    msg = slack(r)
+    assert msg["channel"] == "#perf-triage"
+    assert "Slow scrolling" in msg["text"]
+    assert "Held for review" in msg["text"]
+    assert "Rated low" in msg["text"]
+    assert "pages-affected" in msg["text"]
+    assert f"/runs/{RUN}" in msg["text"]
+    assert types(r)[-1] == "slack.post_message"
+
+
+async def test_held_disagreement_posts_to_perf_triage():
+    _, r, _ = await run(
+        triage(unestablished=["pages-affected"]), impact="medium", run_id=RUN
+    )
+    assert "Held for review" in slack(r)["text"]
+
+
+async def test_confident_run_posts_nothing():
+    _, r, _ = await run(triage(), run_id=RUN)
+    assert slack(r) is None
+
+
+async def test_unstable_agreement_posts_nothing():
+    # Nothing was recorded for the bug, so nothing waits on a person.
+    _, r, _ = await run(
+        triage(unestablished=["pages-affected"]), impact="low", run_id=RUN
+    )
+    assert r.actions == []
+
+
+async def test_failed_triage_posts_the_reason():
+    _, r, _ = await run(
+        triage(impact="none", score=0, comment="", failure_reason="no calculator"),
+        run_id=RUN,
+    )
+    assert types(r) == ["slack.post_message"]
+    msg = slack(r)["text"]
+    assert "Triage failed:* no calculator" in msg
+    assert f"/runs/{RUN}" in msg
+
+
+async def test_failed_bug_lookup_posts():
+    recorder = ActionsRecorder(artifacts_dir=Path(tempfile.mkdtemp()))
+
+    async def empty(_s, _b):
+        return {}
+
+    f = await run_perf_triage(
+        bug_id=BUG,
+        bugzilla_mcp_server={},
+        recorder=recorder,
+        triage=None,
+        fetch_bug=empty,
+        run_id=RUN,
+    )
+    assert f.skipped_reason == "bug lookup failed"
+    assert types(recorder) == ["slack.post_message"]
+    assert "bug lookup failed" in slack(recorder)["text"]

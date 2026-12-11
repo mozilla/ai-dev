@@ -15,7 +15,11 @@ from hackbot_runtime.actions import ActionHook, ActionsRecorder
 
 from .preflight import WriteMode
 
-ENABLED_ACTION_TYPES = ["bugzilla.add_comment", "bugzilla.update_bug"]
+ENABLED_ACTION_TYPES = [
+    "bugzilla.add_comment",
+    "bugzilla.update_bug",
+    "slack.post_message",
+]
 
 IMPACT_VALUES = frozenset({"none", "low", "medium", "high"})
 _FIELDS = frozenset({"cf_performance_impact", "keywords", "flags"})
