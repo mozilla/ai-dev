@@ -233,11 +233,14 @@ async def test_collector_profiles_each_configuration_once(
                     [row, second, same_configuration],
                     ["test-speedometer3"],
                     [],
+                    {"repository": "autoland"},
                 )
             ),
         )
         manifest = await collector.collect(1, 2, tmp_path)
         assert manifest["metric_row_ids"] == [265000, 265001, 265002]
+        assert (tmp_path / "historical-baselines.json").exists()
+        collector.history.assert_awaited_once()
         assert collector.profile_pair.await_count == 2
         assert not http.is_closed
 
@@ -379,7 +382,14 @@ async def test_private_regressor_does_not_abort_collection(tmp_path, row, monkey
         monkeypatch.setattr(
             collector,
             "select",
-            AsyncMock(return_value=([row], ["test-speedometer3"], [])),
+            AsyncMock(
+                return_value=(
+                    [row],
+                    ["test-speedometer3"],
+                    [],
+                    {"repository": "mozilla-central"},
+                )
+            ),
         )
         await collector.collect(1, 3, tmp_path)
     assert "401 Unauthorized" in (tmp_path / "culprit-2.json").read_text()
@@ -1176,7 +1186,13 @@ async def test_selection_skips_metrics_that_cannot_be_validated(row):
             "test": str(index),
         }
         rows.append(metric)
-    alert = {"id": 1, "push_id": 100, "push_timestamp": 1_800_000_000, "alerts": rows}
+    alert = {
+        "id": 1,
+        "repository": "autoland",
+        "push_id": 100,
+        "push_timestamp": 1_800_000_000,
+        "alerts": rows,
+    }
     history = {}
     for index in range(5):
         # Metric 1 has no data at the culprit push; the rest have enough.
@@ -1188,9 +1204,15 @@ async def test_selection_skips_metrics_that_cannot_be_validated(row):
         client.row_tasks = AsyncMock(
             return_value={265000: "test-a", 265003: "test-b", 265004: "test-b"}
         )
-        selected, tasks, excluded = await client.select(alert, history)
+        selected, tasks, excluded, reported_baselines = await client.select(
+            alert, history
+        )
     assert [r["id"] for r in selected] == [265000, 265003, 265004]
     assert tasks == ["test-a", "test-b"]
+    keys = {metric_key(row["series_signature"]) for row in selected}
+    assert reported_baselines["repository"] == "autoland"
+    assert set(reported_baselines["good"]) == set(reported_baselines["bad"]) == keys
+    assert set(reported_baselines["pushes"]) == keys
     assert [(e["row_id"], e["reason"].split(" ")[0]) for e in excluded] == [
         (265001, "Not"),
         (265002, "No"),

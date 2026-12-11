@@ -398,14 +398,14 @@ class EvidenceClient:
 
     async def select(
         self, alert: dict, history: dict, suites: list[str] | None = None
-    ) -> tuple[list, list, list]:
-        """Pick up to three metrics that can be measured on Try and validated.
+    ) -> tuple[list, list, list, dict]:
+        """Pick up to three metrics and retain the baselines used to select them.
 
         Rows without a resolvable CI task or without enough historical jobs are
         skipped in favour of the next-largest regression, and reported.
         """
         candidates = regression_candidates(alert, suites)[:MAX_CANDIDATES]
-        good, bad, _ = baselines(
+        good, bad, provenance = baselines(
             alert, candidates, history, await self.anchors(alert, candidates)
         )
         excluded, usable = [], []
@@ -417,7 +417,7 @@ class EvidenceClient:
                     {
                         "row_id": row["id"],
                         "metric": metric_label(row),
-                        "reason": "Not enough historical jobs to validate "
+                        "reason": "Not enough historical jobs for comparison "
                         f"(good {counts[0]}, bad {counts[1]}; need {MIN_BASELINE_JOBS})",
                     }
                 )
@@ -438,10 +438,22 @@ class EvidenceClient:
                 rows.append(row)
         if not rows:
             raise EvidenceError(
-                "No regression metric in the alert can be measured and validated: "
+                "No regression metric has both a CI task and enough historical jobs: "
                 + "; ".join(f"{e['metric']}: {e['reason']}" for e in excluded)
             )
-        return rows, sorted({resolved[r["id"]] for r in rows}), excluded
+        keys = [metric_key(row["series_signature"]) for row in rows]
+        selected_baselines = {
+            "repository": alert["repository"],
+            "good": {key: good[key] for key in keys},
+            "bad": {key: bad[key] for key in keys},
+            "pushes": {key: provenance[key] for key in keys},
+        }
+        return (
+            rows,
+            sorted({resolved[r["id"]] for r in rows}),
+            excluded,
+            selected_baselines,
+        )
 
     async def selected(self, alert: dict, row_ids: list[int]) -> tuple[list, list]:
         """Re-derive a previous selection; the rows must still be eligible."""
@@ -456,18 +468,6 @@ class EvidenceClient:
             )
         rows = [by_id[i] for i in row_ids]
         return rows, await self.tasks(alert, rows)
-
-    async def baselines(self, alert: dict, rows: list[dict]) -> dict:
-        history = await self.history(alert, rows)
-        good, bad, provenance = baselines(
-            alert, rows, history, await self.anchors(alert, rows)
-        )
-        return {
-            "repository": alert["repository"],
-            "good": good,
-            "bad": bad,
-            "pushes": provenance,
-        }
 
     async def push(self, repo: str, **params) -> dict:
         data = await self.get(f"{TREEHERDER}/api/project/{repo}/push/", **params)
@@ -801,7 +801,9 @@ class EvidenceClient:
         # stop here.
         candidates = regression_candidates(alert, suites)[:MAX_CANDIDATES]
         history = await self.history(alert, candidates)
-        rows, tasks, excluded = await self.select(alert, history, suites)
+        rows, tasks, excluded, selected_baselines = await self.select(
+            alert, history, suites
+        )
         good_git = await self.git_revision(alert["prev_push_revision"])
         bad_git = await self.git_revision(alert["revision"])
         for culprit in report["bug"].get("regressed_by", []):
@@ -814,6 +816,7 @@ class EvidenceClient:
         # The week of history supports the model's analysis and gives reviewers
         # reference data for comparison with the candidate's Try results.
         write_json(directory / "historical-data.json", history)
+        write_json(directory / "historical-baselines.json", selected_baselines)
         profiles = []
         seen = set()
         for row in rows:
@@ -845,7 +848,7 @@ class EvidenceClient:
             "alert": alert,
             "suites": suites,
             "selection_policy": "Up to 3 regression metrics by percentage "
-            "that have a CI task and enough historical jobs to validate",
+            "that have a CI task and enough historical jobs for comparison",
             "metrics": rows,
             "metric_row_ids": [row["id"] for row in rows],
             "excluded_metrics": excluded,

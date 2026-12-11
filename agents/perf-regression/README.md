@@ -57,6 +57,8 @@ emulator results are noisier, which can make the results harder to interpret.
    `.zip`) through the Taskcluster artifact listing for non-Speedometer suites.
    Unsupported formats, absent profiles, and suites whose task names cannot be
    matched are reported explicitly; no cross-platform substitutes are used.
+   The model downloads Browsertime results for the relevant before/after tasks
+   and uses FFmpeg to inspect video frames when available.
 4. Pin the source checkout to the **regressing revision**, including when the change
    has since been backed out. Claude reads the evidence, always uses `profiler-cli`, prioritizing regressing subtests and counting only
    samples within `sync,async` markers for Speedometer3 (including full-profile

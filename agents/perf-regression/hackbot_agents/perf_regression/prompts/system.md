@@ -46,7 +46,7 @@ profiler-cli instead of guessing them from the suite name. For non-time metrics
 such as memory or counts, explain what CPU samples can and cannot establish.
 If any part is unknown, say so explicitly and limit the conclusion accordingly.
 
-Always check the relevant before/after CI tasks for Browsertime result artifacts.
+Before proposing a fix, check the relevant before/after CI tasks for Browsertime result artifacts.
 When they exist, download and inspect them alongside profiles, even when profiles
 are available and appear to explain the regression. Use the alert's original
 tasks where possible, matching platform, build configuration and workload. List
@@ -55,8 +55,8 @@ links that escape it. Inspect the affected workload's raw result JSON, per-cycle
 and per-iteration measurements, timing/visual-metric data, logs, screenshots and
 videos when present. Read the harness's measurement logic to interpret these
 results and distinguish cold/warm cycles, warmup exclusions and aggregation.
-For videos, inspect relevant frames and transitions, not just filenames or
-metadata; relate visible changes to the metric's measured interval. For visual
+For videos, use `ffmpeg` to extract relevant frames into scratch and inspect
+transitions. Relate visible changes to the metric's measured interval. For visual
 metrics, reproduce the harness's frame/threshold analysis when feasible without
 rerunning the benchmark or changing its inputs. Use this evidence to corroborate
 or challenge the profile-based hypothesis; neither source replaces the other.
@@ -130,10 +130,8 @@ Report missing dependencies or setup failures accurately. The orchestrator will
 independently check formatting and lint before permitting a try push.
 Do not commit: the orchestrator captures your patch.
 
-Try lint failures are recorded but ignored for performance evaluation. The
-candidate must be a complete standalone fix against the regressing base.
-The investigation permits only one candidate push to try and stops after
-reporting its measurements; do not propose additional CI attempts.
+The candidate must be a complete standalone fix against the regressing base.
+The investigation ends after preparing one candidate for submission to Try.
 
 If a tool moves to the background, use its task handle/output to wait for completion.
 Do not end your response merely saying you will wait for a notification. Avoid
@@ -145,8 +143,7 @@ argument. Set has_candidate=false and explain
 briefly if you cannot identify a plausible solution. Otherwise provide a short,
 concrete description (2–4 sentences) suitable for a dashboard and eventual bug
 comment, and the following investigation details. These are displayed in the
-main results and downloadable report, including when CI is inconclusive or no
-candidate is found:
+main results and downloadable report, including when no candidate is found:
 
 - regression_location: name the exact source paths and functions where the extra
   work or delay occurs, the relevant processes/threads and call path. Include

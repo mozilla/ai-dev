@@ -180,6 +180,11 @@ async def main(ctx: HackbotContext) -> RegressionResult:
             )
             write_json(evidence_dir / "manifest.json", manifest)
             evidence_url = ctx.publish_json("investigation/evidence.json", manifest)
+            ctx.publish_file(
+                "investigation/historical-baselines.json",
+                evidence_dir / "historical-baselines.json",
+                "application/json",
+            )
 
             async def candidate(number: int, previous: list[dict]) -> dict:
                 nonlocal analysis
@@ -270,12 +275,6 @@ async def main(ctx: HackbotContext) -> RegressionResult:
                     git(repo, "reset", "-q", "--hard", base)
                     git(repo, "clean", "-qfd")
 
-            async def publish_baselines() -> None:
-                baselines = await collector.baselines(
-                    manifest["alert"], manifest["metrics"]
-                )
-                persist("historical-baselines", baselines)
-
             async def submit(number: int) -> dict:
                 # The Try submission and changes/ both use the main checkout.
                 git(
@@ -309,7 +308,6 @@ async def main(ctx: HackbotContext) -> RegressionResult:
             result = await run_attempts(
                 max_attempts=inputs.max_attempts,
                 propose=candidate,
-                publish_baselines=publish_baselines,
                 submit=submit,
                 checkpoint=checkpoint,
             )

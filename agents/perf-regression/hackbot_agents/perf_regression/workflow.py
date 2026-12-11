@@ -49,7 +49,6 @@ async def run_attempts(
     *,
     max_attempts: int,
     propose: Callable[[int, list[dict]], Awaitable[dict]],
-    publish_baselines: Callable[[], Awaitable[None]],
     submit: Callable[[int], Awaitable[dict]],
     checkpoint: Callable[[dict], None],
 ) -> dict:
@@ -68,7 +67,6 @@ async def run_attempts(
     attempt = {"number": 1, "proposal": proposal, "status": "running"}
     attempts.append(attempt)
     checkpoint({"status": "running", "attempts": attempts})
-    await publish_baselines()
     submission = await submit(1)
     if submission.get("pending"):
         status = "try_push_recorded"

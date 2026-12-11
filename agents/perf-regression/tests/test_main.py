@@ -104,6 +104,9 @@ async def test_candidate_try_submission(tmp_path, monkeypatch, row, outcome):
     async def collect(self, bug_id, alert_id, directory, suites=None):
         directory.mkdir()
         (directory / "bug.json").write_text('{"bug": {"id": 1}}')
+        (directory / "historical-baselines.json").write_text(
+            '{"repository": "autoland"}'
+        )
         (directory / "raw-profile.json").write_text('{"threads": []}')
         return manifest
 
@@ -161,12 +164,6 @@ async def test_candidate_try_submission(tmp_path, monkeypatch, row, outcome):
         }
 
     monkeypatch.setattr(entry, "push_to_try", push_to_try)
-
-    async def historical_baselines(self, alert, rows):
-        assert rows == manifest["metrics"]
-        return {"repository": "autoland", "good": {}, "bad": {}, "pushes": {}}
-
-    monkeypatch.setattr(entry.EvidenceClient, "baselines", historical_baselines)
 
     async def culprit_changes(self, alert, checkout, directory):
         assert checkout == repo

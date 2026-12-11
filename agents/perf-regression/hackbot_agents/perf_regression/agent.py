@@ -142,7 +142,7 @@ async def propose(
     cost = 0.0
     prompt = (
         f"Investigate the evidence in {evidence}. Work in {repo}. "
-        f"Previous attempts and CI results:\n{json.dumps(previous)}"
+        f"Previous candidate attempts:\n{json.dumps(previous)}"
     )
     with Reporter(verbose=True, log_path=log) as reporter:
         try:
@@ -217,7 +217,7 @@ async def propose(
                 raise
             # submit_result is authoritative for the proposal; transport and
             # shutdown failures cannot undo it. The caller still validates the
-            # patch and runs lint/CI before accepting a fix.
+            # patch and runs local preflight before submitting it to Try.
             logger.warning(
                 "SDK failed after submit_result; preserving the proposal and last "
                 "reported usage",
