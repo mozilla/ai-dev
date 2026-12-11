@@ -13,10 +13,10 @@ from hackbot_runtime.actions import ActionsRecorder
 BUG = 1839859
 
 
-def recorder(mode="full") -> ActionsRecorder:
+def recorder(mode="full", whiteboard="") -> ActionsRecorder:
     r = ActionsRecorder(artifacts_dir=Path(tempfile.mkdtemp()))
     r.add_hook("bugzilla.add_comment", add_comment_hook(r, BUG))
-    r.add_hook("bugzilla.update_bug", update_bug_hook(r, BUG, mode))
+    r.add_hook("bugzilla.update_bug", update_bug_hook(r, BUG, mode, whiteboard))
     return r
 
 
@@ -115,3 +115,36 @@ def test_private_or_empty_comment_refused():
     refused(lambda: comment(r, is_private=True))
     refused(lambda: comment(r, text="  "))
     assert r.actions == []
+
+
+
+# --- the [perf-repro] whiteboard tag ------------------------------------- #
+
+
+def test_the_tag_is_appended_to_the_whiteboard():
+    update(recorder(whiteboard="[qf:p1]"), {"whiteboard": "[qf:p1] [perf-repro]"})
+
+
+def test_a_rated_bug_may_gain_only_the_tag():
+    r = recorder("comment_only")
+    update(r, {"whiteboard": "[perf-repro]"})
+    refused(
+        lambda: update(
+            recorder("comment_only"),
+            {"whiteboard": "[perf-repro]", "cf_performance_impact": "low"},
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["[perf-repro]", "[something-else]", "[qf:p1]", ""],
+)
+def test_the_whiteboard_cannot_be_replaced_or_cleared(value):
+    refused(lambda: update(recorder(whiteboard="[qf:p1]"), {"whiteboard": value}))
+
+
+def test_an_already_tagged_whiteboard_is_not_rewritten():
+    refused(
+        lambda: update(recorder(whiteboard="[perf-repro]"), {"whiteboard": "[perf-repro]"})
+    )
