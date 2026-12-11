@@ -99,6 +99,12 @@ The signed upload policy covers the job's run time plus `batch_queue_allowance_s
 (10 minutes), the time a job can wait for its VM and image. Cancelling a Batch run is not
 supported; it ends at its run time.
 
+Known limit: nothing holds a job to that allowance. A job that waits longer for a VM (when
+the region is out of quota, say) still runs its full time, so its last uploads can fail
+once the policy expires, and the run ends without its summary. A VM usually comes in 2.5 to
+3 minutes. The fix is to delete a job that hasn't finished by the run's deadline, which
+needs the same support as cancelling, or to give the agent a fresh policy when it starts.
+
 ## Deduplication
 
 External triggers fan out: 20 build tasks fail on one push, Phabricator retries a delivery,
