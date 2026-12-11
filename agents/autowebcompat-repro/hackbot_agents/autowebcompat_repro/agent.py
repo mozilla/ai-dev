@@ -19,7 +19,9 @@ from typing import Any
 from autowebcompat_tools import android_emulator
 from autowebcompat_tools.android_emulator import AndroidEmulator
 from autowebcompat_tools.browser import (
+    AndroidChromeBrowsers,
     AndroidEnvironment,
+    AndroidFirefoxBrowsers,
     Browser,
     ChromeBrowsers,
     FirefoxBrowsers,
@@ -48,6 +50,13 @@ HERE = Path(__file__).resolve().parent
 logger = logging.getLogger("autowebcompat-repro")
 
 PublishFile = Callable[[str, Path, str | None], str]
+
+
+@dataclass
+class Platform:
+    firefox: FirefoxBrowsers | AndroidFirefoxBrowsers
+    chrome: ChromeBrowsers | AndroidChromeBrowsers
+    emulator: AndroidEmulator | None = None
 
 
 def script_command(browser: Browser, script_path: Path) -> str:
@@ -540,7 +549,7 @@ class ReproductionResults:
             plan_result=self.plan_result,
             reproductions=[
                 (
-                    key[0].value,
+                    "-".join(filter(None, (key[0].value, key[1]))),
                     value.model_copy(
                         update={"screenshot_path": None, "script_path": None}
                     ),
@@ -569,9 +578,6 @@ async def run_autowebcompat_repro(
         if not default_config.headless:
             env.start_xvfb()
 
-        firefox_browser = FirefoxBrowsers()
-        chrome_browser = ChromeBrowsers()
-
         test_plan_task = TestPlan(
             default_config, tracker, input_data, bugzilla_mcp_server
         )
@@ -589,29 +595,13 @@ async def run_autowebcompat_repro(
             result.failure_reason = "unsupported_ios"
             return result
 
-        android_requested = "android" in test_plan_result.affects_platforms
-        android = android_requested and android_emulator.available()
-        emulator = None
-        if android:
-            logcat = Path(tempfile.mkdtemp(prefix="android-")) / "logcat.txt"
-
-            def publish_logcat() -> None:
-                if logcat.exists():
-                    publish_file("android-logcat.txt", logcat, "text/plain")
-
-            resources.callback(publish_logcat)
-            emulator, firefox_browser, chrome_browser = resources.enter_context(
-                AndroidEnvironment(logcat)
-            )
-        elif android_requested:
-            logger.warning("Android emulator is unavailable; using desktop browsers")
-
         async def next_repro_task(
             channel: FirefoxChannel,
+            platform: Platform,
             extra: str | None = None,
             config: TaskConfig = default_config,
         ) -> None:
-            browser = getattr(firefox_browser, channel.value)
+            browser = getattr(platform.firefox, channel.value)
             logger.info(
                 "Trying reproduction in %s%s",
                 channel,
@@ -627,8 +617,8 @@ async def run_autowebcompat_repro(
                     input_data,
                     bugzilla_mcp_server,
                     screenshots_dir,
-                    chrome_browser.stable,
-                    emulator,
+                    platform.chrome.stable,
+                    platform.emulator,
                 )
             else:
                 if initial_repro.script_path is not None:
@@ -650,14 +640,40 @@ async def run_autowebcompat_repro(
                     tracker,
                     browser,
                     initial_repro.steps,
-                    emulator,
+                    platform.emulator,
                 )
             repro_results.set_result(channel, extra, await task.run())
 
         screenshots_dir = Path(tempfile.mkdtemp(prefix="autowebcompat-screenshots-"))
 
-        # Always try in nightly first
-        await next_repro_task(FirefoxChannel.nightly)
+        # Always try in desktop nightly first
+        desktop = Platform(FirefoxBrowsers(), ChromeBrowsers())
+        android: Platform | None = None
+        await next_repro_task(FirefoxChannel.nightly, desktop)
+
+        # Only try Android if it's affected and the issue didn't reproduce on desktop
+        if (
+            not repro_results.reproduced
+            and "android" in test_plan_result.affects_platforms
+        ):
+            if android_emulator.available():
+                logcat = Path(tempfile.mkdtemp(prefix="android-")) / "logcat.txt"
+
+                def publish_logcat() -> None:
+                    if logcat.exists():
+                        publish_file("android-logcat.txt", logcat, "text/plain")
+
+                resources.callback(publish_logcat)
+                emulator, firefox, chrome = resources.enter_context(
+                    AndroidEnvironment(logcat)
+                )
+                android = Platform(firefox, chrome, emulator)
+                await next_repro_task(FirefoxChannel.nightly, android, "android")
+            else:
+                logger.warning("Android emulator is unavailable; skipping Android")
+
+        # The remaining channels run on Android if we switched to it, else on desktop
+        repro_platform = android if android is not None else desktop
 
         # If the reported behavior reproduced in both Firefox and Chrome it is not a
         # Firefox specific issue: stop early.
@@ -687,25 +703,28 @@ async def run_autowebcompat_repro(
             "stable" in test_plan_result.affects_channels
             or "nightly" in test_plan_result.affects_channels
         ):
-            await next_repro_task(FirefoxChannel.stable)
+            await next_repro_task(
+                FirefoxChannel.stable,
+                repro_platform,
+                "android" if android else None,
+            )
 
         if not android and (
             repro_results.reproduced or "esr" in test_plan_result.affects_channels
         ):
             # If we have any result try ESR as a possible regression baseline,
             # otherwise try ESR if we think it's affected
-            await next_repro_task(FirefoxChannel.esr)
+            await next_repro_task(FirefoxChannel.esr, desktop)
 
         if repro_results.initial_repro is not None:
             channel = repro_results.initial_repro.channel
-            browser = getattr(firefox_browser, channel.value)
 
             task = ChromeMaskReproduction(
                 default_config,
                 tracker,
-                browser,
+                getattr(repro_platform.firefox, channel.value),
                 repro_results.initial_repro.steps,
-                emulator,
+                repro_platform.emulator,
             )
             repro_results.set_result(channel, "chrome-mask", await task.run())
 
