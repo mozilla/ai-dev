@@ -40,7 +40,11 @@ async def test_without_applied_json_no_runner_is_applied(objects):
 
 
 async def test_images_and_specs_are_read_by_name(objects):
-    objects["deployments/agents/bug-fix.json"] = {"images": {"agent": "a"}}
+    objects["applied.json"] = _applied(["h1"])
+    objects["deployments/agents/bug-fix.json"] = {
+        "images": {"agent": "a"},
+        "config_hash": "h1",
+    }
     objects["batch/bug-fix--android.json"] = {"taskGroups": []}
     assert await registry.deployed_images("bug-fix") == {"agent": "a"}
     assert await registry.deployed_images("other") is None

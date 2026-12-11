@@ -113,8 +113,11 @@ def _job_name_from_batch_notification(body: dict) -> str | None:
     number where the run stored the project id, which the suffix match on the
     job id in ``_find_run_for_execution`` absorbs.
     """
-    attributes = (body.get("message") or {}).get("attributes") or {}
-    return attributes.get("JobName")
+    match body:
+        case {"message": {"attributes": {"JobName": str(job_name)}}}:
+            return job_name
+        case _:
+            return None
 
 
 @router.post("/batch-job-state-changed", status_code=204)

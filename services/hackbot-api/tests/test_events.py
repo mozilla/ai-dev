@@ -100,3 +100,4 @@ def test_job_name_from_a_batch_notification():
 def test_job_name_missing_from_a_batch_notification():
     assert _job_name_from_batch_notification({"message": {"attributes": {}}}) is None
     assert _job_name_from_batch_notification({}) is None
+    assert _job_name_from_batch_notification({"message": None}) is None

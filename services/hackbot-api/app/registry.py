@@ -42,11 +42,20 @@ async def _read_json(name: str) -> Any | None:
     return await asyncio.to_thread(_read_json_sync, name)
 
 
+async def _applied_agent(agent: str) -> dict[str, Any] | None:
+    """The agent's entry in applied.json, or None if infra hasn't applied it."""
+    applied = await _read_json("applied.json")
+    if applied is None:
+        return None
+    return applied["agents"].get(agent)
+
+
 async def applied_runner(agent: str, runner: str) -> dict[str, Any] | None:
     """The runner as infra applied it (name, runtime, ...), or None if it hasn't."""
-    applied = await _read_json("applied.json") or {}
-    runners = applied.get("agents", {}).get(agent, {}).get("runner", [])
-    return next((r for r in runners if r["name"] == runner), None)
+    entry = await _applied_agent(agent)
+    if entry is None:
+        return None
+    return next((r for r in entry["runner"] if r["name"] == runner), None)
 
 
 async def deployed_images(agent: str) -> dict[str, str] | None:
@@ -58,13 +67,13 @@ async def deployed_images(agent: str) -> dict[str, str] | None:
     the next deploy (Terraform puts the new images on Cloud Run Jobs itself),
     so the images Terraform pinned for the shape are taken instead, if any.
     """
-    applied = (await _read_json("applied.json") or {}).get("agents", {}).get(agent)
+    applied = await _applied_agent(agent)
+    if applied is None:
+        return None
     record = await _read_json(f"deployments/agents/{agent}.json")
-    if record is not None and (
-        applied is None or record.get("config_hash") in applied.get("compatible", [])
-    ):
+    if record is not None and record["config_hash"] in applied["compatible"]:
         return record["images"]
-    return None if applied is None else applied.get("images")
+    return applied.get("images")
 
 
 async def batch_job_spec(agent: str, runner: str) -> dict[str, Any] | None:
