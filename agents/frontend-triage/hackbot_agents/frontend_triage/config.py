@@ -3073,6 +3073,98 @@ TRIAGE_SCOPE = (
             "a bug."
         ),
     ),
+    ScopedComponent(
+        "Firefox",
+        "Enterprise Policies",
+        "#enterprise-policies-triage",
+        trees=(
+            "browser/components/enterprisepolicies/",
+            "toolkit/components/enterprisepolicies/",
+        ),
+        owns=(
+            "browser/components/enterprisepolicies/",
+            "toolkit/components/enterprisepolicies/",
+        ),
+        notes=(
+            "For what a policy accepts, the source of truth is "
+            "`browser/components/enterprisepolicies/schemas/policies-schema.json`; for "
+            "what it does, see its entry in `Policies.sys.mjs`. Each policy's schema "
+            "entry also records the version it was added in for Firefox, ESR and "
+            "Firefox Enterprise (`x-compatibility`, with notes such as platform "
+            "limits) and whether it needs a restart to take effect "
+            "(`x-restart-required`).\n\n"
+            "**Decide first whether the policy or the feature is at fault.** Most "
+            "policies in `browser/components/enterprisepolicies/Policies.sys.mjs` only "
+            "set or lock prefs (`setAndLockPref`, `PoliciesUtils.setDefaultPref`) or "
+            "block an about: page, and the feature reading that pref belongs to "
+            "another component. If the policy writes the pref it should and the "
+            "feature ignores it, recommend moving the bug to the feature's component. "
+            "Only a wrong or missing pref, a bad schema or a callback timing problem "
+            "is this component's.\n\n"
+            "**A policy that silently does nothing is usually dropped on load.** "
+            "`_activatePolicies` in "
+            "`toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs` "
+            "skips a policy name the schema does not know, parameters that fail schema "
+            "validation or the policy's own `validate`, and a name still in the schema "
+            "but no longer implemented (a deprecated policy). The first three appear "
+            "on the about:policies Errors tab, as does an exception thrown by a "
+            "policy's callback; a deprecated policy leaves only an info line in the "
+            "log. A malformed `policies.json` is different, and never reaches the "
+            "Errors tab. If it is the only source, the provider fails and no policy "
+            "applies. If Group Policy or a macOS profile also sets policies, Firefox "
+            "uses those and drops the broken file with only a log line, so only the "
+            "JSON policies disappear. Ask for the about:policies Errors tab, and the "
+            "Browser Console with `browser.policies.loglevel` raised, before blaming "
+            "the policy's code.\n\n"
+            "**Where the policies came from matters.** `_buildProvider` puts every "
+            "source into one `CombinedProvider`: a `policies.json` file, then Windows "
+            "Group Policy or macOS configuration profiles (the last two only with "
+            "`MOZ_SYSTEM_POLICIES`). The later source wins by top-level policy name "
+            "only, so a policy set in both places is taken entirely from Group Policy "
+            "or the profile, with nothing merged from the JSON file. On macOS, "
+            "policies from the user's own preferences or a user-scope profile rank "
+            "below all of those, and are dropped entirely when "
+            "`DisableMacOSUserPolicies` is true. The JSON file is "
+            "`/etc/firefox/policies/policies.json` when it exists on a Linux build "
+            "with `MOZ_SYSTEM_POLICIES`, as distribution packages are; otherwise it is "
+            "`distribution/policies.json` in the install directory. A Linux report of "
+            "a policy not applying is often an edit to the file Firefox is not "
+            "reading. Group Policy values arrive as registry types, so a boolean can "
+            "be `1`. Establish the mechanism and the Firefox version (check the "
+            "policy's `x-compatibility`: ESR and Firefox Enterprise can get a policy "
+            "at a different version from release) before localizing.\n\n"
+            "**Timing bugs look like policy bugs.** Each policy runs in one or more of "
+            "`onBeforeAddons`, `onProfileAfterChange`, `onBeforeUIStartup` and "
+            "`onAllWindowsRestored`. A setting that applies only after a restart, or "
+            "that the user can briefly change, is often a callback in the wrong phase, "
+            "unless the policy's `x-restart-required` is true, in which case needing a "
+            "restart is the documented behavior.\n\n"
+            "**Chrome's extension list policies have no implementation of their own.** "
+            "`ExtensionInstallAllowlist`, `ExtensionInstallBlocklist` and "
+            "`ExtensionInstallForcelist` are folded into `ExtensionSettings` by "
+            "`mergeExtensionListPolicies` in `EnterprisePoliciesParent.sys.mjs`, with "
+            "a configured `ExtensionSettings` winning per property. about:policies "
+            "lists them as set, but a bug in what they install or block is in that "
+            "merge or in `ExtensionSettings`.\n\n"
+            "**Firefox Enterprise is not this tree.** If the reporter's browser is "
+            "managed from the Firefox Enterprise Admin Console, the bug belongs in "
+            "`Enterprise Products :: Firefox`, and its client code lives in the "
+            "`mozilla/enterprise-firefox` fork, not in this checkout. Say so instead "
+            "of localizing it into the upstream policy engine.\n\n"
+            "**Coverage is per policy, but the file names are only close to the policy "
+            "names.** Browser tests are "
+            "`browser/components/enterprisepolicies/tests/browser/browser_policy_*.js` "
+            "and xpcshell tests are `tests/xpcshell/test_*.js` beside them. The policy "
+            "name is lowercased and sometimes split or shortened "
+            "(`browser_policy_app_auto_update.js`, `test_appupdatepin.js`), so list "
+            "the directories and search them instead of guessing a file name. Parsing, "
+            "broken-JSON, Group Policy and source-precedence handling are tested in "
+            "`toolkit/components/enterprisepolicies/tests/`, and the schema's metadata "
+            "in `tests/xpcshell/test_policies_schema.js`. Many policies have no "
+            "dedicated test. When one has none, say so in `relevant_tests` rather than "
+            "citing a neighbor."
+        ),
+    ),
     # The three buckets, which are where a filing lands when the reporter could not pick
     # a component. Grouped at the end rather than beside a related area because they are
     # not an area: they route to one channel for the people who work the unowned queue.
