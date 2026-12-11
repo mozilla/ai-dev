@@ -130,7 +130,9 @@ Recurrence lives in the key, since only the caller knows whether the work may ha
 
 A run keeps its key whatever becomes of it, a failed dispatch included, so a repeated
 trigger gets the failure rather than a silent retry. A transient error therefore spends that
-key: key the work differently, or run unkeyed.
+key: key the work differently, or run unkeyed. The `perf-regression` creation webhook does
+the former: when a redelivery resolves to a failed run, it triggers again under a key
+derived from that run (`perf-regression-created:<bug>:after:<run-id>`).
 
 ## Run states
 

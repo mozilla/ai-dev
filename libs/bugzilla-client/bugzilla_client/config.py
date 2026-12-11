@@ -16,7 +16,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class BugzillaSettings(BaseModel):
     # Bugzilla generates API keys as 40 random letters and digits.
-    api_key: Annotated[str, Field(min_length=40, max_length=40)]
+    # Pass None explicitly for anonymous reads.
+    api_key: Annotated[str, Field(min_length=40, max_length=40)] | None
     # The REST API base, used as is for API calls.
     api_url: str = "https://bugzilla.mozilla.org/rest"
     timeout_seconds: float = 30
