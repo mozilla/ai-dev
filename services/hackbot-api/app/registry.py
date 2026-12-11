@@ -53,7 +53,7 @@ async def _applied_agent(agent: str) -> dict[str, Any] | None:
 async def applied_runner(agent: str, runner: str) -> dict[str, Any] | None:
     """The runner as infra applied it (name, runtime, ...), or None if it hasn't."""
     manifest = await _applied_agent(agent)
-    if manifest is None:
+    if not manifest:
         return None
     return next((r for r in manifest["runner"] if r["name"] == runner), None)
 
@@ -68,7 +68,7 @@ async def deployed_images(agent: str) -> dict[str, str] | None:
     so the images Terraform pinned for the shape are taken instead, if any.
     """
     manifest = await _applied_agent(agent)
-    if manifest is None:
+    if not manifest:
         return None
     record = await _read_json(f"deployments/agents/{agent}.json")
     if record is not None and record["config_hash"] in manifest["compatible"]:
