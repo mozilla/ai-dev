@@ -1,4 +1,3 @@
-// The signed-in person a run is created for.
 export interface Requester {
   email: string;
   googleId: string;
@@ -14,7 +13,6 @@ function jsonStringifyForHeader(value: unknown): string {
   );
 }
 
-// Headers telling hackbot-api where a run comes from and who asked for it.
 export function requesterHeaders(requester: Requester): Record<string, string> {
   return {
     "X-On-Behalf-Of": requester.email,
