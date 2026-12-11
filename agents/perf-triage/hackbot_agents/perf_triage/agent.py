@@ -18,14 +18,25 @@ from hackbot_runtime.actions import ActionsRecorder, bugzilla
 from . import preflight
 from .comment import render_comment
 from .hooks import (
+    REPRO_TAG,
     REVIEW_FLAGS,
     add_comment_hook,
     feedback_tags_hook,
     update_bug_hook,
+    with_repro_tag,
 )
 from .preflight import WriteMode
 
 TriageFn = Callable[[list[str]], Awaitable[TriageResult]]
+
+
+def repro_ready(result: TriageResult) -> bool:
+    """Enough to try reproducing from: a high rating, a profile or a memory report."""
+    return (
+        result.impact == "high"
+        or bool(result.profile and result.profile.analysed)
+        or result.memory_report is not None
+    )
 
 
 class PerfTriageFindings(HackbotAgentResult):
@@ -60,7 +71,10 @@ async def run_perf_triage(
     existing = bug.get("cf_performance_impact")
     recorder.add_hook("bugzilla.add_comment", add_comment_hook(recorder, bug_id))
     recorder.add_hook("bugzilla.add_comment", feedback_tags_hook)
-    recorder.add_hook("bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode))
+    whiteboard = bug.get("whiteboard") or ""
+    recorder.add_hook(
+        "bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode, whiteboard)
+    )
 
     attachments = await fetch_attachments(bugzilla_mcp_server, bug_id)
     result = await triage(preflight.profile_urls(bug, comments, attachments))
@@ -85,9 +99,22 @@ async def run_perf_triage(
         "unknown": list(stability.unknown),
     }
 
+    tag: dict = {}
+    if repro_ready(result) and REPRO_TAG not in whiteboard:
+        tag = {"whiteboard": with_repro_tag(whiteboard)}
+    tag_reason = "Enough evidence to try reproducing it"
+
     if mode == "comment_only" and result.impact == existing:
+        # Nothing to say about the rating, but the tag still helps whoever
+        # picks the bug up for reproduction.
+        if tag:
+            await bugzilla.update_bug(
+                recorder, bug_id=bug_id, changes=tag, reasoning=tag_reason
+            )
         return findings(
-            stability=stability_dict, skipped_reason="agrees with existing rating"
+            stability=stability_dict,
+            skipped_reason="agrees with existing rating",
+            auto_apply=bool(tag) and stability.confident,
         )
 
     current = f"{bug.get('product', '')} :: {bug.get('component', '')}"
@@ -106,10 +133,15 @@ async def run_perf_triage(
             changes["keywords"] = {"add": list(result.keywords)}
         if result.impact == "high":
             changes["flags"] = REVIEW_FLAGS
+        changes.update(tag)
         await bugzilla.update_bug(
             recorder,
             bug_id=bug_id,
             changes=changes,
             reasoning="Set from the triage calculator's rating and keywords",
+        )
+    elif tag:
+        await bugzilla.update_bug(
+            recorder, bug_id=bug_id, changes=tag, reasoning=tag_reason
         )
     return findings(stability=stability_dict, auto_apply=stability.confident)
