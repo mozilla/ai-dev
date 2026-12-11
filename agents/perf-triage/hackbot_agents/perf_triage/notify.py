@@ -1,8 +1,9 @@
-"""Slack messages for the runs that need a person: held and failed.
+"""Slack messages for the runs that need a person: held, failed, and disagreeing.
 
 A confident run lands on the bug and says nothing here; the bug is the record. A
 held run's writes wait in the hackbot UI, and a failed run writes nothing, so in
-both cases this channel is the only signal. hackbot-api applies
+both cases this channel is the only signal. A run that disagrees with a person's
+rating only comments, and nobody watches for that comment. hackbot-api applies
 ``slack.post_message`` even for a held run (``always_apply_actions``).
 
 A run that crashes outright, or times out, never reaches this code, and
@@ -31,14 +32,49 @@ def held_message(
     run_id: str,
     impact: str,
     flipping: list[str],
+    existing: str | None = None,
 ) -> str:
     why = f" Unsettled inputs: {', '.join(flipping)}." if flipping else ""
+    rated = f"Rated {impact}"
+    if existing:
+        rated += f" (existing rating {existing})"
     return "\n".join(
         [
             _headline(bug_id, summary),
-            f":hourglass: *Held for review.* Rated {impact}, not posted.{why}",
+            f":hourglass: *Held for review.* {rated}, not posted.{why}",
             f"<{RUN_URL.format(run_id=run_id)}|Review and apply in hackbot>",
         ]
+    )
+
+
+def disagreement_message(
+    bug_id: int, summary: str | None, *, run_id: str, impact: str, existing: str
+) -> str:
+    return "\n".join(
+        [
+            _headline(bug_id, summary),
+            f":speech_balloon: *Disagrees with the existing rating:* {existing}, "
+            f"this triage {impact}. Commented; the rating is unchanged.",
+            f"<{RUN_URL.format(run_id=run_id)}|Run details>",
+        ]
+    )
+
+
+def record_disagreement(
+    recorder: ActionsRecorder,
+    bug_id: int,
+    summary: str | None,
+    *,
+    run_id: str,
+    impact: str,
+    existing: str,
+) -> dict:
+    return record_message(
+        recorder,
+        CHANNEL,
+        disagreement_message(
+            bug_id, summary, run_id=run_id, impact=impact, existing=existing
+        ),
     )
 
 
@@ -62,6 +98,7 @@ def record_held(
     run_id: str,
     impact: str,
     flipping: list[str],
+    existing: str | None = None,
 ) -> dict | None:
     """Report a held run, if it recorded anything for the bug to wait on."""
     if not any(a["type"] in _BUGZILLA for a in recorder.actions):
@@ -69,7 +106,14 @@ def record_held(
     return record_message(
         recorder,
         CHANNEL,
-        held_message(bug_id, summary, run_id=run_id, impact=impact, flipping=flipping),
+        held_message(
+            bug_id,
+            summary,
+            run_id=run_id,
+            impact=impact,
+            flipping=flipping,
+            existing=existing,
+        ),
     )
 
 

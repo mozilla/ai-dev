@@ -148,6 +148,7 @@ async def run_perf_triage(
             changes={"component": move_to},
             reasoning=f"Moved to the component the triage verified: {move_to}",
         )
+    disagrees = mode == "comment_only" and result.impact != existing
     if run_id and not stability.confident:
         notify.record_held(
             recorder,
@@ -156,5 +157,15 @@ async def run_perf_triage(
             run_id=run_id,
             impact=result.impact,
             flipping=list(stability.flipping),
+            existing=existing if disagrees else None,
+        )
+    elif run_id and disagrees:
+        notify.record_disagreement(
+            recorder,
+            bug_id,
+            summary,
+            run_id=run_id,
+            impact=result.impact,
+            existing=existing,
         )
     return findings(stability=stability_dict, auto_apply=stability.confident)

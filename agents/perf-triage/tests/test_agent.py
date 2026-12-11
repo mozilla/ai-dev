@@ -368,3 +368,24 @@ async def test_agreement_with_a_blocked_move_stays_silent():
     ]
     _, r, _ = await run(triage(component=LAYOUT), impact="low", history=left_layout)
     assert r.actions == []
+
+
+async def test_disagreement_posts_to_perf_triage():
+    _, r, _ = await run(triage(), impact="medium", run_id=RUN)
+    msg = slack(r)["text"]
+    assert "Disagrees with the existing rating:* medium, this triage low" in msg
+    assert f"/runs/{RUN}" in msg
+
+
+async def test_held_disagreement_names_the_existing_rating_once():
+    _, r, _ = await run(
+        triage(unestablished=["pages-affected"]), impact="medium", run_id=RUN
+    )
+    msg = slack(r)["text"]
+    assert "Rated low (existing rating medium), not posted" in msg
+    assert "Disagrees" not in msg
+
+
+async def test_agreement_that_moves_posts_nothing():
+    _, r, _ = await run(triage(component=LAYOUT), impact="low", run_id=RUN)
+    assert slack(r) is None
