@@ -38,7 +38,8 @@ _STATUS = {
     batch_v1.JobStatus.State.RUNNING: ExecutionStatus.running,
     batch_v1.JobStatus.State.SUCCEEDED: ExecutionStatus.succeeded,
     batch_v1.JobStatus.State.FAILED: ExecutionStatus.failed,
-    batch_v1.JobStatus.State.CANCELLATION_IN_PROGRESS: ExecutionStatus.cancelled,
+    # The agent may still be stopping and uploading; CANCELLED ends the run.
+    batch_v1.JobStatus.State.CANCELLATION_IN_PROGRESS: ExecutionStatus.running,
     batch_v1.JobStatus.State.CANCELLED: ExecutionStatus.cancelled,
     batch_v1.JobStatus.State.DELETION_IN_PROGRESS: ExecutionStatus.gone,
 }

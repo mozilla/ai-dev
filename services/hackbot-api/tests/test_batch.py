@@ -79,6 +79,8 @@ def test_batch_jobs_and_cloud_run_executions_are_told_apart() -> None:
         (batch_v1.JobStatus.State.RUNNING, ExecutionStatus.running),
         (batch_v1.JobStatus.State.SUCCEEDED, ExecutionStatus.succeeded),
         (batch_v1.JobStatus.State.FAILED, ExecutionStatus.failed),
+        # Still stopping, and maybe uploading: not over yet.
+        (batch_v1.JobStatus.State.CANCELLATION_IN_PROGRESS, ExecutionStatus.running),
         (batch_v1.JobStatus.State.CANCELLED, ExecutionStatus.cancelled),
         (batch_v1.JobStatus.State.DELETION_IN_PROGRESS, ExecutionStatus.gone),
     ],
