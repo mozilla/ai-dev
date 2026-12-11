@@ -100,6 +100,8 @@ class Task(BaseTask[ResultT]):
         prompt = (HERE / "prompts" / "system.md").read_text()
         if self.android:
             prompt += (HERE / "prompts" / "android.md").read_text()
+        else:
+            prompt += (HERE / "prompts" / "desktop.md").read_text()
         return prompt
 
 
