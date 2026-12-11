@@ -578,7 +578,7 @@ def test_a_batch_runner_without_a_spec_is_unavailable(
     assert db.added is None
 
 
-def test_a_batch_run_with_no_deployment_fails_visibly(
+def test_a_batch_run_with_no_fitting_images_fails_visibly(
     client, db, registry_state, submitted
 ):
     registry_state["images"] = None
@@ -587,5 +587,5 @@ def test_a_batch_run_with_no_deployment_fails_visibly(
 
     assert resp.status_code == 502
     assert db.added.status == RunStatus.failed.value
-    assert "no deployment record" in db.added.error
+    assert "no deployed images that fit its applied shape" in db.added.error
     assert submitted == []

@@ -286,7 +286,9 @@ async def create_run(
         if batch_spec is not None:
             images = await registry.deployed_images(agent.name)
             if images is None:
-                raise RuntimeError(f"{agent.name} has no deployment record")
+                raise RuntimeError(
+                    f"{agent.name} has no deployed images that fit its applied shape"
+                )
             job = batch.build_job(
                 batch_spec,
                 images,

@@ -50,9 +50,21 @@ async def applied_runner(agent: str, runner: str) -> dict[str, Any] | None:
 
 
 async def deployed_images(agent: str) -> dict[str, str] | None:
-    """The images the agent runs now, by container, or None before its first deploy."""
+    """The images a Batch run of the agent takes, by container, or None if none fits.
+
+    Those of its latest deployment, while they still fit the shape Terraform
+    applied (their config_hash is in its ``compatible`` list), so rollbacks
+    and expands keep working. After a contract, the record only catches up on
+    the next deploy (Terraform puts the new images on Cloud Run Jobs itself),
+    so the images Terraform pinned for the shape are taken instead, if any.
+    """
+    applied = (await _read_json("applied.json") or {}).get("agents", {}).get(agent)
     record = await _read_json(f"deployments/agents/{agent}.json")
-    return None if record is None else record["images"]
+    if record is not None and (
+        applied is None or record.get("config_hash") in applied.get("compatible", [])
+    ):
+        return record["images"]
+    return None if applied is None else applied.get("images")
 
 
 async def batch_job_spec(agent: str, runner: str) -> dict[str, Any] | None:

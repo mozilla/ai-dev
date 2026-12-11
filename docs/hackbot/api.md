@@ -87,6 +87,11 @@ and the state-change notifications. The API adds the images the agent is deploye
 (`deployments/agents/<agent>.json`), the run's environment on the `agent` runnable only,
 and `run_id`, `agent` and `runner` labels.
 
+The deployed images are used while they fit the shape Terraform applied (their
+`config_hash` is in its `compatible` list in `applied.json`). After a contract, the record
+only catches up on the agent's next deploy, so until then a run takes the images Terraform
+pinned for the new shape, and fails if there are none.
+
 Batch passes each environment variable to `docker run` as one argument, which Linux caps at
 128 KiB, and a job over it can stay queued without ever failing. So a run whose inputs have
 a variable over 100 KiB is refused with a 422 before it exists; large inputs belong in GCS.
