@@ -33,7 +33,10 @@ ENV TAG="${TAG}"
 ENV BUGBUG_REPO_DIR=/code/bugbug-hg
 ENV BUGBUG_GIT_REPO_DIR=/code/bugbug-git
 
+# Models are downloaded from the index of the Taskcluster deployment the image is built on.
+ARG TASKCLUSTER_ROOT_URL
+
 RUN bash /code/http_service/ensure_models.sh
 
-# Refresh the data retrieved at boot in the background, as workers can run for weeks.
-CMD (bugbug-http-refresh-data &) && bugbug-http-worker high default low
+# The worker starts the process which refreshes its data in the background (see bugbug_http.worker).
+CMD ["bugbug-http-worker", "high", "default", "low"]

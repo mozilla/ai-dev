@@ -5,6 +5,7 @@
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import os
+import subprocess
 import sys
 from urllib.parse import urlparse
 
@@ -20,6 +21,10 @@ if os.environ.get("SENTRY_DSN"):
 
 
 def main():
+    # Refresh the data retrieved at boot in the background, as workers can run for weeks. It runs in
+    # its own process, so that the jobs (forked from this one) don't inherit its state.
+    subprocess.Popen(["bugbug-http-refresh-data"])
+
     # Bootstrap the worker assets
     bugbug_http.boot.boot_worker()
 
@@ -38,7 +43,7 @@ def main():
     w = Worker(qs, connection=redis_conn)
 
     # Write readiness probe file.
-    open("/tmp/ready", "w").close()
+    open(bugbug_http.boot.READY_PATH, "w").close()
 
     w.work()
 

@@ -24,7 +24,7 @@ import sys
 import threading
 from datetime import datetime
 from functools import lru_cache
-from typing import Collection, Iterable, Iterator, NamedTuple, NewType, Set, Union
+from typing import Collection, Iterable, Iterator, NamedTuple, NewType, Set
 
 import hglib
 import lmdb
@@ -52,8 +52,10 @@ COMMITS_DB = "data/commits.json"
 COMMIT_EXPERIENCES_DB = "commit_experiences.lmdb.tar.zst"
 db.register(
     COMMITS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_commits.latest/artifacts/public/commits.json.zst",
-    25,
+    utils.lazy_index_url(
+        "project.bugbug.data_commits.latest/artifacts/public/commits.json.zst"
+    ),
+    26,
     [COMMIT_EXPERIENCES_DB],
 )
 
@@ -1245,9 +1247,13 @@ class Experiences:
     def __init__(self, save):
         self.save = save
 
+        self.lmdb_experiences: LMDBDict | None = None
         try:
+            self.lmdb_experiences = LMDBDict(
+                "data/commit_experiences.lmdb", readonly=not save
+            )
             self.db_experiences = shelve.Shelf(
-                LMDBDict("data/commit_experiences.lmdb", readonly=not save),
+                self.lmdb_experiences,
                 protocol=pickle.DEFAULT_PROTOCOL,
                 writeback=save,
             )
@@ -1259,6 +1265,16 @@ class Experiences:
 
         if not save:
             self.mem_experiences = {}
+
+    def close(self, commit: bool = True) -> None:
+        """Close the DB, saving the experiences, or discarding them when `commit` is False."""
+        if self.lmdb_experiences is None:
+            return
+        if not commit:
+            # The shelf would otherwise write back the experiences it cached.
+            self.db_experiences.cache.clear()
+            self.lmdb_experiences.close(commit=False)
+        self.db_experiences.close()
 
     def __contains__(self, key):
         if self.save:
@@ -1286,9 +1302,30 @@ class Experiences:
 def calculate_experiences(
     commits: Collection[Commit], first_pushdate: datetime, save: bool = True
 ) -> None:
-    logger.info("Analyzing seniorities from %d commits...", len(commits))
+    # The experiences can only be updated in the order of the push dates, while the commits can be
+    # in a different order: e.g. in a clone of autoland, which starts from a bundle of
+    # mozilla-central, the commits landed directly on mozilla-central can come before the autoland
+    # commits merged after them into mozilla-central, while they were pushed later to autoland.
+    # The sort is stable, so the commits pushed together keep their order.
+    commits = sorted(commits, key=lambda commit: commit.pushdate)
 
     experiences = Experiences(save)
+    try:
+        _calculate_experiences(experiences, commits, first_pushdate)
+    except Exception:
+        # Close the DB right away, as the exception can be kept (e.g. by Sentry) with the frames
+        # referencing it, and LMDB can't open it again in the process (or its forks) until then.
+        # Without saving the experiences of the commits before the failure, as they aren't added
+        # to the commits DB, so they'll be counted again when they are mined again.
+        experiences.close(commit=False)
+        raise
+    experiences.close()
+
+
+def _calculate_experiences(
+    experiences: Experiences, commits: Collection[Commit], first_pushdate: datetime
+) -> None:
+    logger.info("Analyzing seniorities from %d commits...", len(commits))
 
     for commit in tqdm(commits):
         key = f"first_commit_time${commit.author}"
@@ -1310,22 +1347,33 @@ def calculate_experiences(
         return f"{exp_type}${commit_type}${item}"
 
     def get_experience(
-        exp_type: str, commit_type: str, item: str, day: int, default: Union[int, tuple]
+        exp_type: str, commit_type: str, item: str, day: int
     ) -> utils.ExpQueue:
         key = get_key(exp_type, commit_type, item)
         try:
             return experiences[key]
         except KeyError:
-            queue = utils.ExpQueue(day, EXPERIENCE_TIMESPAN + 1, default)
+            queue = utils.ExpQueue(day, EXPERIENCE_TIMESPAN + 1, 0)
             experiences[key] = queue
             return queue
+
+    def get_complex_experience(
+        exp_type: str, commit_type: str, item: str, day: int
+    ) -> utils.ExpCommits:
+        key = get_key(exp_type, commit_type, item)
+        try:
+            return experiences[key]
+        except KeyError:
+            exp_commits = utils.ExpCommits(day, EXPERIENCE_TIMESPAN + 1)
+            experiences[key] = exp_commits
+            return exp_commits
 
     def update_experiences(
         experience_type: str, day: int, items: Collection[str]
     ) -> None:
         for commit_type in ("", "backout"):
             exp_queues = tuple(
-                get_experience(experience_type, commit_type, item, day, 0)
+                get_experience(experience_type, commit_type, item, day)
                 for item in items
             )
             total_exps = tuple(exp_queues[i][day] for i in range(len(items)))
@@ -1368,57 +1416,46 @@ def calculate_experiences(
         experience_type: str, day: int, items: Collection[str]
     ) -> None:
         for commit_type in ("", "backout"):
-            exp_queues = tuple(
-                get_experience(experience_type, commit_type, item, day, tuple())
+            exp_commits = tuple(
+                get_complex_experience(experience_type, commit_type, item, day)
                 for item in items
             )
-            all_commit_lists = tuple(exp_queues[i][day] for i in range(len(items)))
-            before_commit_lists = tuple(
-                exp_queues[i][day - EXPERIENCE_TIMESPAN] for i in range(len(items))
+            all_counts = tuple(c.counts[day] for c in exp_commits)
+            before_counts = tuple(
+                c.counts[day - EXPERIENCE_TIMESPAN] for c in exp_commits
             )
-            timespan_commit_lists = tuple(
-                commit_list[len(before_commit_list) :]
-                for commit_list, before_commit_list in zip(
-                    all_commit_lists, before_commit_lists
-                )
+            timespan_counts = tuple(
+                count - before_count
+                for count, before_count in zip(all_counts, before_counts)
             )
 
-            all_commits = set(sum(all_commit_lists, tuple()))
-            timespan_commits = set(sum(timespan_commit_lists, tuple()))
+            all_commits = set().union(
+                *(c.commits[:count] for c, count in zip(exp_commits, all_counts))
+            )
+            timespan_commits = set().union(
+                *(
+                    c.commits[before_count:count]
+                    for c, before_count, count in zip(
+                        exp_commits, before_counts, all_counts
+                    )
+                )
+            )
 
             commit.set_experience(
                 experience_type,
                 commit_type,
                 "total",
                 len(all_commits),
-                max(
-                    (len(all_commit_list) for all_commit_list in all_commit_lists),
-                    default=0,
-                ),
-                min(
-                    (len(all_commit_list) for all_commit_list in all_commit_lists),
-                    default=0,
-                ),
+                max(all_counts, default=0),
+                min(all_counts, default=0),
             )
             commit.set_experience(
                 experience_type,
                 commit_type,
                 EXPERIENCE_TIMESPAN_TEXT,
                 len(timespan_commits),
-                max(
-                    (
-                        len(timespan_commit_list)
-                        for timespan_commit_list in timespan_commit_lists
-                    ),
-                    default=0,
-                ),
-                min(
-                    (
-                        len(timespan_commit_list)
-                        for timespan_commit_list in timespan_commit_lists
-                    ),
-                    default=0,
-                ),
+                max(timespan_counts, default=0),
+                min(timespan_counts, default=0),
             )
 
             # We don't want to consider backed out commits when calculating normal experiences.
@@ -1428,8 +1465,8 @@ def calculate_experiences(
                 or commit_type == "backout"
                 and commit.backedoutby
             ):
-                for i in range(len(items)):
-                    exp_queues[i][day] = all_commit_lists[i] + (commit.node,)
+                for c in exp_commits:
+                    c.append(day, commit.node)
 
     for commit in tqdm(commits):
         # The push date is unreliable, e.g. 4d0e3037210dd03bdb21964a6a8c2e201c45794b was pushed after
@@ -1468,10 +1505,29 @@ def calculate_experiences(
 
 
 def get_ignore_revs(hg: hglib.client, repo_dir: str) -> set[str]:
-    ignore_revs_content = hg.cat(
-        [os.path.join(repo_dir, ".hg-annotate-ignore-revs").encode("ascii")],
-        rev=b"default",
-    ).decode("utf-8")
+    """Get the revisions in .hg-annotate-ignore-revs on the default branch.
+
+    Reading the file reads the manifest of the revision, which takes seconds on mozilla-central
+    (its delta chains are very long), while finding the last revision modifying it is fast: the
+    file is only read again when it changed.
+    """
+    path = os.path.join(repo_dir, ".hg-annotate-ignore-revs")
+    last_rev = hg.rawcommand(
+        hglib.util.cmdbuilder(
+            b"log", rev=f'last(filelog("{path}") and ::default)', template="{node}"
+        )
+    )
+    return _read_ignore_revs(repo_dir, last_rev)
+
+
+@lru_cache(maxsize=1)
+def _read_ignore_revs(repo_dir: str, last_rev: bytes) -> set[str]:
+    # `last_rev` (the last revision modifying the file) is only used as the cache key.
+    with hglib.open(repo_dir) as hg:
+        ignore_revs_content = hg.cat(
+            [os.path.join(repo_dir, ".hg-annotate-ignore-revs").encode("ascii")],
+            rev=b"default",
+        ).decode("utf-8")
     return set(line[:40] for line in ignore_revs_content.splitlines())
 
 
@@ -1713,10 +1769,19 @@ def download_commits(
                 # Fixing https://github.com/mozilla/ai-dev/issues/3131
                 mp_context=mp.get_context("fork"),
             ) as executor:
-                # Large chunks reduce the overhead when mining many commits, but with few of them
-                # (e.g. when updating the DB) they would leave most processes idle: give several
-                # chunks to each process.
-                chunksize = max(1, min(64, commits_num // ((cpu_count or 1) * 4)))
+                # The chunk size balances two things:
+                # - exporting a patch is much faster when its parent's manifest is the one hg
+                #   has cached, i.e. when the previous commit mined by the process is its
+                #   parent, so chunks of contiguous commits should not be too small (only the
+                #   first commit of each chunk pays for rebuilding the manifest);
+                # - with several chunks per process, idle processes can pick up the remaining
+                #   chunks when some ranges contain slower commits.
+                # The commits are split evenly in up to 4 rounds of chunks (of at least 8
+                # commits when possible): e.g. 17 chunks for 16 processes would take two
+                # rounds, but the second one would only use one process.
+                processes = cpu_count or 1
+                rounds = max(1, min(4, commits_num // (processes * 8)))
+                chunksize = min(64, math.ceil(commits_num / (processes * rounds)))
                 commits_iter = executor.map(_transform, commits, chunksize=chunksize)
                 commits_iter = tqdm(commits_iter, total=commits_num)
                 commits = tuple(commits_iter)
@@ -1731,6 +1796,7 @@ def download_commits(
 
     code_analysis_server.terminate()
 
+    logger.info("Calculating experiences...")
     calculate_experiences(commits, first_pushdate, save)
 
     logger.info("Applying final commits filtering...")
@@ -1742,6 +1808,8 @@ def download_commits(
         # The git hash is only stored in the DB, it isn't used by the callers.
         set_git_hash(commit_dicts)
         db.append(COMMITS_DB, commit_dicts)
+
+    logger.info("Mined %d commits.", len(commit_dicts))
 
     return tuple(
         filter_commits(
@@ -2224,16 +2292,40 @@ def get_git_patch(
 
 
 def import_commits(repo_dir: str, base_rev: str, patch: bytes) -> list[bytes]:
-    """Import commits from a git format-patch style patches into a Mercurial repository."""
-    with hglib.open(repo_dir) as hg:
-        logger.info("Applying the patch ...")
-        hg.import_(patches=io.BytesIO(patch))
+    """Import commits from git format-patch style patches on top of `base_rev`.
 
-        revs = get_revs(hg, rev_start=f"children({base_rev})::.")
-        if not revs:
+    The working directory is not updated to `base_rev`, as it is slow: the patches are
+    applied and committed directly in the repository. Returns the nodes of the imported
+    commits, from the oldest to the newest.
+    """
+    with hglib.open(repo_dir) as hg:
+        # Import applies the patches on top of the parent of the working directory, so it is
+        # set to the base, without updating the files, and set back afterwards.
+        working_dir_parent = hg.log(revrange=b".")[0].node
+        hg.rawcommand(
+            hglib.util.cmdbuilder(b"debugsetparents", base_rev.encode("ascii"))
+        )
+        patch_io = io.BytesIO(patch)
+        try:
+            logger.info("Applying the patch ...")
+            # Like hg.import_, with the debug output to get the created commits.
+            out = hg.rawcommand(
+                hglib.util.cmdbuilder(b"import", bypass=True, debug=True, _=True),
+                prompt=lambda size, output: patch_io.readline(size),
+                input=patch_io.read,
+            )
+        finally:
+            hg.rawcommand(hglib.util.cmdbuilder(b"debugsetparents", working_dir_parent))
+
+        # The commits are not found from the tip, as other commits can be pulled at the
+        # same time.
+        created = re.findall(rb"^created ([0-9a-f]+)$", out, re.MULTILINE)
+        if not created:
             raise Exception("Failed to retrieve commits after applying patch")
 
-        return revs
+        # The created nodes are short hashes: an ambiguous prefix makes hg fail rather than
+        # return a wrong commit, and a collision is very unlikely.
+        return [commit.node for commit in hg.log(revrange=b"+".join(created))]
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from collections import defaultdict
+from compression import zstd
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Collection, Sequence
@@ -17,7 +18,6 @@ from urllib.parse import urlparse
 import hglib
 import orjson
 import requests
-import zstandard
 from redis import Redis
 from urllib3.util.retry import Retry
 
@@ -108,8 +108,6 @@ class RiskCalibrations:
 
 RISK_CALIBRATIONS = RiskCalibrations(timedelta(hours=6))
 
-cctx = zstandard.ZstdCompressor(level=10)
-
 
 def setkey(
     key: str,
@@ -119,7 +117,7 @@ def setkey(
 ) -> None:
     LOGGER.debug("Storing data at %s: %r", key, value)
     if compress:
-        value = cctx.compress(value)
+        value = zstd.compress(value, level=10)
     redis.set(key, value, ex=expiration)
 
 
@@ -816,7 +814,7 @@ def select_configs(
 
 
 def _pull_base_revision(hg_base_rev: str) -> None:
-    """Pull a landed revision from autoland and update the working directory to it.
+    """Pull a landed revision from autoland, without updating the working directory to it.
 
     The revision is not pulled when it is already in the local repository, as a pull makes
     requests to hg.mozilla.org even when there is nothing new.
@@ -825,11 +823,9 @@ def _pull_base_revision(hg_base_rev: str) -> None:
 
     if repository.has_revision(REPO_DIR, hg_base_rev):
         LOGGER.info("Base revision already in the local repository")
-        with hglib.open(REPO_DIR) as hg:
-            hg.update(hg_base_rev.encode("ascii"), clean=True)
     else:
         LOGGER.info("Pulling base revision from the remote repository...")
-        repository.pull(REPO_DIR, "integration/autoland", hg_base_rev, update=True)
+        repository.pull(REPO_DIR, "integration/autoland", hg_base_rev)
 
 
 def _import_git_push(repo: str, rev: str) -> list[bytes]:
@@ -869,9 +865,9 @@ def _import_git_push(repo: str, rev: str) -> list[bytes]:
     _pull_base_revision(hg_base_rev)
 
     LOGGER.info("Importing the commits...")
-    repository.import_commits(REPO_DIR, hg_base_rev, patch=patch)
-    with hglib.open(REPO_DIR) as hg:
-        head = hg.log(revrange=b".")[0].node.decode("ascii")
+    head = repository.import_commits(REPO_DIR, hg_base_rev, patch=patch)[-1].decode(
+        "ascii"
+    )
 
     # The imported changesets are draft and the base, from autoland, is public, so the stack is
     # computed as for hg try pushes.
@@ -1169,8 +1165,11 @@ def _analyze_patch(
     """
     from bugbug_http import REPO_DIR
 
+    timer = utils.StepTimer(LOGGER)
+
     all_commits = _get_commits(revs, branch, include_no_bug=True, include_backouts=True)
     commits = [commit for commit in all_commits if not commit["backsout"]]
+    timer.done("Mining the commits")
 
     # On backouts, select the tasks and manifests which failed recently, as they
     # might have been caused by the backed-out commits.
@@ -1196,6 +1195,7 @@ def _analyze_patch(
                 len(backout_tasks),
                 len(backout_groups),
             )
+        timer.done("Retrieving the recent failures")
 
     if not commits and not backout_tasks and not backout_groups:
         return {
@@ -1214,6 +1214,7 @@ def _analyze_patch(
 
     testlabelselect_model = MODEL_CACHE.get("testlabelselect")
     testgroupselect_model = MODEL_CACHE.get("testgroupselect")
+    timer.done("Loading the models")
 
     # The confidence thresholds computed when training the models for the low/medium/high levels
     # used by the taskgraph, as the scale of the confidences depends on the models.
@@ -1244,10 +1245,12 @@ def _analyze_patch(
         if commits
         else {}
     )
+    timer.done("Selecting the tasks")
     for task in test_scheduling.find_tasks_for_paths(
         REPO_DIR, known_tasks, modified_paths, head_rev
     ):
         tasks[task] = 1.0
+    timer.done("Finding the tasks for the modified paths")
     for task in backout_tasks:
         tasks[task] = 1.0
 
@@ -1270,6 +1273,7 @@ def _analyze_patch(
         )
         | backout_tasks
     )
+    timer.done("Reducing the task configurations")
 
     groups = (
         testgroupselect_model.select_tests(
@@ -1278,6 +1282,7 @@ def _analyze_patch(
         if commits
         else {}
     )
+    timer.done("Selecting the manifests")
     # Config selection weighs groups by their probability of regressing, not by their confidence.
     risks = testgroupselect_model.calibrated_probabilities(groups)
     # The manifests including the modified tests, and the groups selected with at least the group
@@ -1295,6 +1300,7 @@ def _analyze_patch(
         groups[group] = 1.0
         risks[group] = 1.0
         very_likely_groups.add(group)
+    timer.done("Finding the manifests for the modified paths")
     for group in backout_groups:
         groups[group] = 1.0
 
@@ -1326,6 +1332,7 @@ def _analyze_patch(
     # their configuration.
     for group in backout_groups:
         config_groups[group] = ["*"]
+    timer.done("Selecting the configurations of the manifests")
 
     data = {
         "tasks": tasks,

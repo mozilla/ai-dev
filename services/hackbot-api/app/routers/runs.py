@@ -28,6 +28,7 @@ from app.schemas import (
     ArtifactRef,
     BugRun,
     BugRuns,
+    Identity,
     IdentityProvider,
     RunActionDoc,
     RunDoc,
@@ -160,7 +161,13 @@ async def create_run(
     # the UI's email to a google account, as the migration did for past runs.
     if account_id is None and on_behalf_of:
         account_id = await find_or_create_account(
-            db, IdentityProvider.google, on_behalf_of, on_behalf_of
+            db,
+            Identity(
+                provider=IdentityProvider.google,
+                id=on_behalf_of,
+                nick=on_behalf_of.split("@")[0],
+                email=on_behalf_of,
+            ),
         )
         source = Source.ui
 
@@ -306,17 +313,30 @@ _SOURCE_LABELS = {
     Source.phabricator: "Phabricator",
     Source.github: "GitHub",
     Source.slack: "Slack",
+    Source.bugbot: "BugBot",
 }
 
 
-def _origin_note(source: Source | None, username: str | None) -> str:
+# TODO: drop once every trigger records its source and old runs are backfilled
+def _source_from_trigger(run: Run) -> Source | None:
+    dedupe_key = run.dedupe_key or ""
+    if run.inputs.get("bugzilla_needinfo_flag_id"):
+        return Source.bugzilla
+    if run.inputs.get("revision_id") and dedupe_key.startswith("phab-txn:"):
+        return Source.phabricator
+    if dedupe_key.startswith("frontend-triage-run:"):
+        return Source.slack
+    return None
+
+
+def _origin_note(run: Run, nickname: str | None) -> str:
+    source = run.source or _source_from_trigger(run)
     if source is None:
-        return "Hackbot"
+        return "-"
     label = _SOURCE_LABELS.get(source, source.value)
-    if not username:
+    if not nickname:
         return label
-    # Google usernames are still emails
-    return f"{label} by {username.split('@')[0]}"
+    return f"{label} by {nickname}"
 
 
 @router.get("/bugs/{bug_id}/runs")
@@ -324,7 +344,7 @@ async def list_bug_runs(
     bug_id: int, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> BugRuns:
     stmt = (
-        select(Run, Account.username)
+        select(Run, Account.nickname)
         .outerjoin(Account, Account.id == Run.account_id)
         .where(Run.bug_id == bug_id)
         .order_by(Run.created_at.desc(), Run.run_id.desc())
@@ -337,12 +357,12 @@ async def list_bug_runs(
                 agent=run.agent,
                 status=run.status,
                 source=run.source,
-                origin_note=_origin_note(run.source, username),
+                origin_note=_origin_note(run, nickname),
                 bug_id=run.bug_id,
                 created_at=run.created_at,
                 updated_at=run.updated_at,
             )
-            for run, username in result.all()
+            for run, nickname in result.all()
         ]
     )
 

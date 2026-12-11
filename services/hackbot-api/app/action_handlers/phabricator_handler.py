@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any
 
@@ -26,6 +27,7 @@ from async_lru import alru_cache
 from phabricator_client import PhabricatorClient
 
 from app.action_handlers.base import ActionResult, ApplyContext
+from app.agents import AGENT_REGISTRY
 from app.config import settings
 
 log = logging.getLogger(__name__)
@@ -78,6 +80,28 @@ async def _revision_phid(revision_id: int) -> str | None:
         log.warning("Parent revision D%s not found; filing unstacked", revision_id)
         return None
     return data[0]["phid"]
+
+
+async def _reviewer_phids(reviewers: list[str]) -> list[str]:
+    """Resolve usernames and ``#group`` names to PHIDs; raise if any is unknown."""
+    usernames = [r for r in reviewers if not r.startswith("#")]
+    slugs = [r.removeprefix("#") for r in reviewers if r.startswith("#")]
+    phids: dict[str, str] = {}
+    if usernames:
+        result = await _conduit_request(
+            "user.search", constraints={"usernames": usernames}
+        )
+        for user in result["data"]:
+            phids[user["fields"]["username"].lower()] = user["phid"]
+    if slugs:
+        result = await _conduit_request("project.search", constraints={"slugs": slugs})
+        for slug, match in result["maps"]["slugMap"].items():
+            phids[f"#{slug}".lower()] = match["projectPHID"]
+
+    unknown = [r for r in reviewers if r.lower() not in phids]
+    if unknown:
+        raise ValueError(f"Unknown Phabricator reviewers: {', '.join(unknown)}")
+    return [phids[r.lower()] for r in reviewers]
 
 
 # moz-phab's arc commit-message template (see mozphab.commits) — replicated so
@@ -162,12 +186,12 @@ def _arc_commit_message(
     test_plan: str | None,
     bug_id: Any,
     url: str,
+    reviewers: list[str] | None = None,
 ) -> str:
     """Build moz-phab's arc commit message, with the Differential Revision URL.
 
     Mirrors ``Commit.build_arc_commit_message`` + ``amend_revision_url`` so the
-    reconstructed commit reads identically to a moz-phab submission. Reviewers
-    are always empty: hackbot never assigns them (draft submissions omit them).
+    reconstructed commit reads identically to a moz-phab submission.
     """
     body = summary or ""
     if body:
@@ -177,7 +201,7 @@ def _arc_commit_message(
         title=title,
         body=body,
         test_plan=test_plan or "",
-        reviewers="",
+        reviewers=", ".join(reviewers or []),
         bug_id=bug_id if bug_id is not None else "",
     )
 
@@ -190,6 +214,7 @@ async def _set_local_commits(
     test_plan: str | None,
     bug_id: Any,
     revision_id: int,
+    reviewers: list[str] | None = None,
 ) -> None:
     """Complete and store moz-phab's ``local:commits`` diff property.
 
@@ -199,7 +224,7 @@ async def _set_local_commits(
     URL.
     """
     message = _arc_commit_message(
-        title, summary, test_plan, bug_id, _revision_url(revision_id)
+        title, summary, test_plan, bug_id, _revision_url(revision_id), reviewers
     )
     for commit_info in local_commits.values():
         commit_info["summary"] = title
@@ -213,21 +238,93 @@ async def _set_local_commits(
     )
 
 
+def _comment(params: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"type": "comment", "value": params["text"]}]
+
+
+def _inline_done(params: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "inline.done",
+            "value": {"commentPHID": params["comment_phid"], "done": True},
+        }
+    ]
+
+
+# The `differential.revision.edit` transactions of each action type that only
+# edits a revision. These and `phabricator.update_patch` actions on the same
+# revision are applied as one edit, so reviewers get one email.
+_REVISION_EDITS = {
+    "phabricator.add_comment": _comment,
+    "phabricator.mark_inline_comment_done": _inline_done,
+}
+_GROUPED_TYPES = {*_REVISION_EDITS, "phabricator.update_patch"}
+
+
+async def _edit_revision(
+    revision_id: int, transactions: list[dict[str, Any]]
+) -> ActionResult:
+    try:
+        await _conduit_request(
+            "differential.revision.edit",
+            objectIdentifier=revision_id,
+            transactions=transactions,
+        )
+    except Exception as exc:
+        log.exception("Failed to edit revision D%s", revision_id)
+        return ActionResult.failed(str(exc))
+    return ActionResult.ok()
+
+
 class AddCommentHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        revision_id = params["revision_id"]
-        try:
-            await _conduit_request(
-                "differential.revision.edit",
-                objectIdentifier=revision_id,
-                transactions=[{"type": "comment", "value": params["text"]}],
+        return await _edit_revision(params["revision_id"], _comment(params))
+
+
+class MarkInlineCommentDoneHandler:
+    async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
+        return await _edit_revision(params["revision_id"], _inline_done(params))
+
+
+class EditRevisionHandler:
+    """Applies a group of actions on one revision as a single edit.
+
+    Internal: agents record the grouped actions, never this one.
+    """
+
+    async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
+        if params["update"]:
+            return await UpdatePatchHandler().apply(
+                params["update"], ctx, extra_transactions=params["transactions"]
             )
-        except Exception as exc:
-            log.exception("Failed to comment on revision D%s", revision_id)
-            return ActionResult.failed(str(exc))
-        return ActionResult.ok(
-            {"revision_id": revision_id, "revision_url": _revision_url(revision_id)}
-        )
+        return await _edit_revision(params["revision_id"], params["transactions"])
+
+
+def plan_revision_edits(actions: list[tuple[str, dict[str, Any]]]) -> list[list[int]]:
+    """Group the actions that edit the same revision."""
+    by_revision: dict[int, list[int]] = {}
+    for idx, (action_type, params) in enumerate(actions):
+        if action_type in _GROUPED_TYPES:
+            by_revision.setdefault(params["revision_id"], []).append(idx)
+    return [indices for indices in by_revision.values() if len(indices) > 1]
+
+
+def merge_revision_edits(entries: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """Combine the grouped actions into one edit, in order.
+
+    A run has one diff, so if there are several patch updates the last one wins.
+    """
+    merged: dict[str, Any] = {
+        "revision_id": entries[0][1]["revision_id"],
+        "update": None,
+        "transactions": [],
+    }
+    for action_type, params in entries:
+        if action_type == "phabricator.update_patch":
+            merged["update"] = params
+        else:
+            merged["transactions"] += _REVISION_EDITS[action_type](params)
+    return merged
 
 
 class SubmitPatchHandler:
@@ -241,6 +338,7 @@ class SubmitPatchHandler:
         bug_id = params["bug_id"]
         summary = params.get("summary")
         test_plan = params.get("test_plan")
+        reviewers = params.get("reviewers")
 
         if not str(bug_id).isdigit():
             return ActionResult.failed(
@@ -260,22 +358,28 @@ class SubmitPatchHandler:
             )
 
         try:
+            # Resolve reviewers first, so an unknown name fails before anything
+            # is created on Phabricator.
+            reviewer_phids = await _reviewer_phids(reviewers) if reviewers else []
+
             diff_result = await _conduit_request(
                 "differential.creatediff",
                 repositoryPHID=await _repository_phid(),
                 **submission["diff"],
             )
 
-            # Reviewers are never assigned by hackbot: a draft gets them at
-            # promotion time, and the agent doesn't choose them. A new revision
-            # has no status yet, so plan-changes rides this same edit.
+            # Reviewers are set only when the requester asked for them. A new
+            # revision has no status yet, so plan-changes rides this same edit,
+            # unless the agent opted in to filing its revisions ready for review.
             title = _revision_title(params["title"])
             transactions: list[dict[str, Any]] = [
                 {"type": "update", "value": diff_result["phid"]},
                 {"type": "title", "value": title},
                 {"type": "bugzilla.bug-id", "value": str(bug_id)},
-                {"type": "plan-changes", "value": True},
             ]
+            spec = AGENT_REGISTRY.get(ctx.agent)
+            if spec is None or not spec.submit_patches_for_review:
+                transactions.append({"type": "plan-changes", "value": True})
             if summary:
                 transactions.append({"type": "summary", "value": summary})
             if test_plan:
@@ -285,6 +389,8 @@ class SubmitPatchHandler:
                 parent_phid = await _revision_phid(parent_revision_id)
                 if parent_phid:
                     transactions.append({"type": "parents.set", "value": [parent_phid]})
+            if reviewer_phids:
+                transactions.append({"type": "reviewers.set", "value": reviewer_phids})
 
             revision_result = await _conduit_request(
                 "differential.revision.edit", transactions=transactions
@@ -303,6 +409,7 @@ class SubmitPatchHandler:
                 test_plan,
                 bug_id,
                 revision_id,
+                reviewers,
             )
         except Exception as exc:
             log.exception("Failed to submit Phabricator diff for bug %s", bug_id)
@@ -323,10 +430,16 @@ class UpdatePatchHandler:
     the ``local:commits`` message, which has to match the revision. The
     previous diff's commit author is preserved so updating a patch does not
     silently replace the author's identity with Hackbot's synthetic commit
-    identity.
+    identity. ``extra_transactions`` from other grouped actions on the revision
+    ride the same edit.
     """
 
-    async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
+    async def apply(
+        self,
+        params: dict[str, Any],
+        ctx: ApplyContext,
+        extra_transactions: Sequence[dict[str, Any]] = (),
+    ) -> ActionResult:
         revision_id = params["revision_id"]
 
         try:
@@ -369,6 +482,7 @@ class UpdatePatchHandler:
             if params.get("test_plan"):
                 test_plan = params["test_plan"]
                 transactions.append({"type": "testPlan", "value": test_plan})
+            transactions += extra_transactions
 
             await _conduit_request(
                 "differential.revision.edit",

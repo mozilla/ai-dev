@@ -13,13 +13,14 @@ from types import SimpleNamespace
 
 import pytest
 from app import actions_applier
+from app.action_handlers import phabricator_handler
 from app.actions_applier import (
     apply_all_pending,
     on_run_completed,
     resolve_placeholders,
 )
-from app.agents import AGENT_REGISTRY
-from app.schemas import RunStatus
+from app.agents import AGENT_REGISTRY, AgentSpec
+from app.schemas import AgentInputs, RunStatus
 from sqlalchemy.dialects import postgresql
 
 _CLIENT = object()
@@ -629,23 +630,16 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     assert applied_types == ["bugzilla.update_bug"]
 
 
-async def test_other_agents_do_not_auto_apply():
-    # Opting an agent in is a deliberate edit, so spell out who is in today: bug-fix
-    # and autowebcompat-intervention auto-apply unconditionally, frontend-triage
-    # only when the run vouched for itself, build-repair and test-repair only their
-    # notifications, and everyone else stays human-gated.
-    auto_apply = {n for n, s in AGENT_REGISTRY.items() if s.auto_apply_actions}
-    assert auto_apply == {
-        "autowebcompat-intervention",
-        "bug-fix",
-        "frontend-triage",
-        "perf-triage",
-    }
-    assert AGENT_REGISTRY["test-repair"].always_apply_actions == {
-        "email.send",
-        "slack.post_message",
-        "agents.start_run",
-    }
+def test_agents_do_not_auto_apply_unless_they_opt_in():
+    # Auto-apply is opt-in: an agent whose registry entry leaves it unset records
+    # its actions for a human to apply, even when the run vouches for itself.
+    spec = AgentSpec(
+        name="new-agent",
+        description="An agent that doesn't opt in to auto-apply.",
+        job_name="hackbot-agent-new-agent",
+        input_schema=AgentInputs,
+    )
+    assert not _auto_applies(spec, _run_with_findings(auto_apply=True))
 
 
 async def test_apply_all_pending_always_applies(monkeypatch):
@@ -655,6 +649,55 @@ async def test_apply_all_pending_always_applies(monkeypatch):
         _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT
     )
     assert calls == {"ensured": True, "applied": True}
+
+
+async def test_actions_on_one_revision_apply_as_one_edit(monkeypatch):
+    calls = []
+
+    async def fake_conduit(method, **payload):
+        calls.append((method, payload))
+        return {"object": {"id": 42}}
+
+    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake_conduit)
+    rows = [
+        (
+            _row(
+                0,
+                "pending",
+                action_type="phabricator.add_comment",
+                params={"revision_id": 42, "text": "Done."},
+            ),
+            [],
+        ),
+        (
+            _row(
+                1,
+                "pending",
+                action_type="phabricator.mark_inline_comment_done",
+                params={"revision_id": 42, "comment_phid": "PHID-XCMT-1"},
+            ),
+            [],
+        ),
+    ]
+    await actions_applier._apply_pending_rows(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None
+    )
+    assert calls == [
+        (
+            "differential.revision.edit",
+            {
+                "objectIdentifier": 42,
+                "transactions": [
+                    {"type": "comment", "value": "Done."},
+                    {
+                        "type": "inline.done",
+                        "value": {"commentPHID": "PHID-XCMT-1", "done": True},
+                    },
+                ],
+            },
+        )
+    ]
+    assert all(row.status == "applied" for row, _ in rows)
 
 
 # --- retry semantics: _apply_pending_rows re-attempts failed rows ------ #

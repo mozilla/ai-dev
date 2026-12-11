@@ -3,7 +3,13 @@ from enum import Enum
 from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 
 class RunStatus(str, Enum):
@@ -22,6 +28,7 @@ class Source(str, Enum):
     phabricator = "phabricator"
     github = "github"
     slack = "slack"
+    bugbot = "bugbot"
 
 
 class IdentityProvider(str, Enum):
@@ -32,6 +39,20 @@ class IdentityProvider(str, Enum):
     phabricator = "phabricator"
     github = "github"
     slack = "slack"
+
+
+class Identity(BaseModel):
+    """A person on an identity provider, as sent in the `Hackbot-Requester` header.
+
+    `id` is their stable ID there. The others are what the provider reports
+    about them, when the caller has it.
+    """
+
+    provider: IdentityProvider
+    id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    nick: str | None = None
+    name: str | None = None
+    email: str | None = None
 
 
 class AgentInputs(BaseModel):
@@ -179,6 +200,13 @@ class AutowebcompatReproInputs(AutowebcompatInputs):
 
 class AutowebcompatDiagnosisInputs(AutowebcompatInputs):
     """Inputs for the autowebcompat-diagnosis agent."""
+
+
+class AutowebcompatEtpInputs(AutowebcompatInputs):
+    """Inputs for the autowebcompat-etp agent."""
+
+    # `retest` reruns an old bug with Firefox's ETP exceptions turned off.
+    mode: Literal["investigate", "retest"] = "investigate"
 
 
 class AutowebcompatInterventionInputs(AutowebcompatInputs):

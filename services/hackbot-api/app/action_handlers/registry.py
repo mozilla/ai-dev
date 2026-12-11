@@ -19,9 +19,12 @@ from app.action_handlers.phabricator_handler import (
     AddCommentHandler as PhabricatorAddCommentHandler,
 )
 from app.action_handlers.phabricator_handler import (
+    EditRevisionHandler,
+    MarkInlineCommentDoneHandler,
     SubmitPatchHandler,
     UpdatePatchHandler,
 )
+from app.action_handlers.repo_handler import BackoutHandler
 from app.action_handlers.slack_handler import PostMessageHandler
 from app.action_handlers.testrail_handler import SubmitTestPlanHandler
 from app.action_handlers.try_server_handler import PushHandler
@@ -30,6 +33,9 @@ from app.action_handlers.try_server_handler import PushHandler
 PATCH_ACTION_TYPES = frozenset(
     {"phabricator.submit_patch", "phabricator.update_patch", "github.submit_patch"}
 )
+
+# Actions the API creates when it groups recorded actions; agents never record them.
+INTERNAL_ACTION_TYPES = frozenset({"phabricator.edit_revision"})
 
 # Maps a recorded action's dotted `type` to the handler that applies it.
 # Adding a new action type later is a one-line addition here — the dispatch
@@ -42,6 +48,8 @@ HANDLERS: dict[str, ActionHandler] = {
     "phabricator.submit_patch": SubmitPatchHandler(),
     "phabricator.update_patch": UpdatePatchHandler(),
     "phabricator.add_comment": PhabricatorAddCommentHandler(),
+    "phabricator.mark_inline_comment_done": MarkInlineCommentDoneHandler(),
+    "phabricator.edit_revision": EditRevisionHandler(),
     "github.add_comment": GitHubAddCommentHandler(),
     "github.add_inline_comments": AddInlineCommentsHandler(),
     "github.submit_patch": GitHubSubmitPatchHandler(),
@@ -51,6 +59,7 @@ HANDLERS: dict[str, ActionHandler] = {
     "try_server.push": PushHandler(),
     "feedback.report_problem": ReportProblemHandler(),
     "agents.start_run": StartRunHandler(),
+    "repo.backout": BackoutHandler(),
 }
 
 

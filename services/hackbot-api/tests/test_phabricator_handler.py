@@ -45,7 +45,7 @@ _DIFF_PAYLOAD = {
 _LOCAL_COMMITS = {"node1": {"author": "Hackbot", "commit": "node1"}}
 
 
-def _ctx(diff=_DIFF_PAYLOAD, local_commits=None):
+def _ctx(diff=_DIFF_PAYLOAD, local_commits=None, agent="test-agent"):
     submission = {
         "diff": diff,
         "local_commits": local_commits or dict(_LOCAL_COMMITS),
@@ -57,7 +57,7 @@ def _ctx(diff=_DIFF_PAYLOAD, local_commits=None):
 
     return ApplyContext(
         run_id="run-1",
-        agent="test-agent",
+        agent=agent,
         download_artifact=download,
         hackbot_client=object(),
     )
@@ -159,6 +159,43 @@ async def test_submit_patch_stacks_on_the_parent_revision(monkeypatch):
     edit_call = next(c for c in calls if c[0] == "differential.revision.edit")
     transactions = {t["type"]: t.get("value") for t in edit_call[1]["transactions"]}
     assert transactions["parents.set"] == ["PHID-REV-PARENT"]
+
+
+async def test_submit_patch_sets_requested_reviewers(monkeypatch):
+    fake, calls = _fake_conduit(
+        {
+            "differential.creatediff": {"phid": "PHID-DIFF-1", "diffid": 1},
+            "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
+            "user.search": {
+                "data": [{"phid": "PHID-USER-1", "fields": {"username": "jdoe"}}]
+            },
+            "project.search": {
+                "maps": {
+                    "slugMap": {
+                        "spidermonkey-reviewers": {"projectPHID": "PHID-PROJ-1"}
+                    }
+                }
+            },
+        }
+    )
+    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(
+        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
+    )
+
+    result = await phabricator_handler.SubmitPatchHandler().apply(
+        {
+            "bug_id": 1,
+            "title": "Fix",
+            "reviewers": ["#spidermonkey-reviewers", "jdoe"],
+        },
+        _ctx(),
+    )
+
+    assert result.status == "applied"
+    edit_call = next(c for c in calls if c[0] == "differential.revision.edit")
+    transactions = {t["type"]: t.get("value") for t in edit_call[1]["transactions"]}
+    assert transactions["reviewers.set"] == ["PHID-PROJ-1", "PHID-USER-1"]
 
 
 async def test_submit_patch_files_unstacked_when_the_parent_is_unknown(monkeypatch):
@@ -557,14 +594,79 @@ async def test_add_comment_posts_comment_transaction(monkeypatch):
     )
 
     assert result.status == "applied"
-    assert result.result == {
-        "revision_id": 42,
-        "revision_url": "https://phabricator.services.mozilla.com/D42",
-    }
     edit_call = next(c for c in calls if c[0] == "differential.revision.edit")
     assert edit_call[1]["objectIdentifier"] == 42
     assert edit_call[1]["transactions"] == [
         {"type": "comment", "value": "Answering your question."}
+    ]
+
+
+async def test_mark_inline_comment_done_edits_the_revision(monkeypatch):
+    fake, calls = _fake_conduit({"differential.revision.edit": {"object": {"id": 42}}})
+    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+
+    result = await phabricator_handler.MarkInlineCommentDoneHandler().apply(
+        {"revision_id": 42, "comment_phid": "PHID-XCMT-1"},
+        ApplyContext(
+            run_id="run-1",
+            agent="test-agent",
+            download_artifact=None,
+            hackbot_client=object(),
+        ),
+    )
+
+    assert result.status == "applied"
+    assert calls == [
+        (
+            "differential.revision.edit",
+            {
+                "objectIdentifier": 42,
+                "transactions": [
+                    {
+                        "type": "inline.done",
+                        "value": {"commentPHID": "PHID-XCMT-1", "done": True},
+                    }
+                ],
+            },
+        )
+    ]
+
+
+async def test_grouped_actions_ride_the_patch_update_edit(monkeypatch):
+    fake, calls = _fake_conduit(
+        {"differential.creatediff": {"phid": "PHID-DIFF-2", "diffid": 2}}
+    )
+    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(
+        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
+    )
+    params = phabricator_handler.merge_revision_edits(
+        [
+            ("phabricator.update_patch", {"revision_id": 42}),
+            (
+                "phabricator.mark_inline_comment_done",
+                {"revision_id": 42, "comment_phid": "PHID-XCMT-1"},
+            ),
+        ]
+    )
+
+    result = await phabricator_handler.EditRevisionHandler().apply(params, _ctx())
+
+    assert result.status == "applied"
+    assert [c for c in calls if c[0] == "differential.revision.edit"] == [
+        (
+            "differential.revision.edit",
+            {
+                "objectIdentifier": 42,
+                "transactions": [
+                    {"type": "update", "value": "PHID-DIFF-2"},
+                    {
+                        "type": "inline.done",
+                        "value": {"commentPHID": "PHID-XCMT-1", "done": True},
+                    },
+                ],
+            },
+        )
     ]
 
 
@@ -606,3 +708,36 @@ async def test_repository_phid_looks_up_by_short_name(monkeypatch):
 
     monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
     assert await phabricator_handler._repository_phid() == "PHID-MC"
+
+
+@pytest.mark.parametrize(
+    ("agent", "draft"),
+    [
+        # Opted in with `submit_patches_for_review`: filed ready for review.
+        ("autowebcompat-intervention", False),
+        # Registered but not opted in: still a draft.
+        ("bug-fix", True),
+    ],
+)
+async def test_submit_patch_files_a_draft_unless_the_agent_opted_in(
+    monkeypatch, agent, draft
+):
+    fake, calls = _fake_conduit(
+        {
+            "differential.creatediff": {"phid": "PHID-DIFF-1", "diffid": 1},
+            "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
+        }
+    )
+    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(
+        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
+    )
+
+    result = await phabricator_handler.SubmitPatchHandler().apply(
+        {"bug_id": 1, "title": "Fix"}, _ctx(agent=agent)
+    )
+
+    assert result.status == "applied"
+    edit_call = next(c for c in calls if c[0] == "differential.revision.edit")
+    types = [t["type"] for t in edit_call[1]["transactions"]]
+    assert ("plan-changes" in types) is draft

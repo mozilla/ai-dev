@@ -13,7 +13,7 @@ import multiprocessing as mp
 import pickle
 import random
 import statistics
-from functools import reduce
+from functools import cache, reduce
 from typing import Any, Callable, Collection, Iterable, Mapping, Sequence, Set
 
 import numpy as np
@@ -54,6 +54,7 @@ def get_commit_map(
     return commit_map
 
 
+@cache
 def _get_cost(config: str) -> int:
     # Configurations on cloud workers are ordered by machine time, configurations on
     # hardware workers are more expensive and ordered by the size of their pool.
@@ -245,7 +246,7 @@ def reduce_configs(
         return pickle.loads(failing_together[key])
 
     solver = pywraplp.Solver(
-        "select_configs", pywraplp.Solver.CBC_MIXED_INTEGER_PROGRAMMING
+        "select_configs", pywraplp.Solver.SCIP_MIXED_INTEGER_PROGRAMMING
     )
 
     task_vars = {task: solver.BoolVar(task) for task in tasks}
@@ -304,7 +305,7 @@ def select_configs(
     groups = [group for group in all_groups if group not in high_confidence_groups]
 
     solver = pywraplp.Solver(
-        "select_configs", pywraplp.Solver.CBC_MIXED_INTEGER_PROGRAMMING
+        "select_configs", pywraplp.Solver.SCIP_MIXED_INTEGER_PROGRAMMING
     )
 
     config_vars = {config: solver.BoolVar(config) for config in all_configs}
@@ -1120,10 +1121,7 @@ class TestSelectModel(Model):
                 _push_runnables,
                 possible_regressions,
                 likely_regressions,
-            ) in tqdm(push_data_iter(), total=push_data_count):
-                if revisions[0] not in test_pushes:
-                    continue
-
+            ) in tqdm(push_data_iter(test_pushes.keys()), total=len(test_pushes)):
                 test_pushes[revisions[0]]["config_group_failures"] = (
                     possible_regressions + likely_regressions
                 )
