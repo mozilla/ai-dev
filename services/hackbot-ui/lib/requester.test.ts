@@ -5,13 +5,16 @@ import { requesterHeaders } from "./requester.ts";
 
 test("the requester's Google account is sent with the run", () => {
   assert.deepEqual(
-    requesterHeaders({ email: "dev@mozilla.com", googleId: "108372044321234567890" }),
+    requesterHeaders({
+      email: "dev@mozilla.com",
+      googleId: "108372044321234567890",
+      name: "José Dev",
+    }),
     {
       "X-On-Behalf-Of": "dev@mozilla.com",
       "Hackbot-Source": "ui",
-      "Hackbot-Requester-Identity-Provider": "google",
-      "Hackbot-Requester-Id": "108372044321234567890",
-      "Hackbot-Requester-Username": "dev@mozilla.com",
+      "Hackbot-Requester":
+        '{"provider":"google","id":"108372044321234567890","nick":"dev","name":"Jos\\u00e9 Dev","email":"dev@mozilla.com"}',
     }
   );
 });

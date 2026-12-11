@@ -18,7 +18,7 @@ export async function getAuthedUser(): Promise<Requester | null> {
   // Sentry keeps one scope per request, so this only tags the current one.
   Sentry.setUser({ email });
 
-  return { email, googleId: session.user.googleId };
+  return { email, googleId: session.user.googleId, name: session.user.name };
 }
 
 export async function getAuthedEmail(): Promise<string | null> {
