@@ -17,6 +17,7 @@ import os
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from typing import Callable, Iterator, ParamSpec, TypeVar
 
 from mozsystemmonitor.basemonitor import FORWARD_ENV, BaseResourceMonitor
@@ -30,6 +31,15 @@ R = TypeVar("R")
 def record_marker(name: str, start: float, end: float, text: str) -> None:
     """Record a marker spanning the given time.monotonic() timestamps."""
     BaseResourceMonitor.forward_marker(name, start, end, {"type": "Text", "text": text})
+
+
+def record_marker_since(name: str, since: datetime, text: str) -> None:
+    """Record a marker spanning from a past datetime (UTC when naive) to now."""
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    end = time.monotonic()
+    elapsed = (datetime.now(timezone.utc) - since).total_seconds()
+    record_marker(name, end - elapsed, end, text)
 
 
 class marker:
