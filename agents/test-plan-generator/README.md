@@ -53,11 +53,14 @@ Hackbot UI.
 
 ## Test the agent
 
+With `ANTHROPIC_API_KEY` in a repo-root `.env`, from the repo root:
+
 ```sh
+cd agents/test-plan-generator
 FEATURE_NAME='Reader View' \
 FEATURE_DESCRIPTION='Shows articles in a simplified, readable layout.' \
 TEST_SCOPE='Entering and leaving Reader View on an article page.' \
-  docker compose up test-plan-generator-agent --build
+  docker compose --env-file ../../.env up test-plan-generator-agent --build
 ```
 
 Artifacts are written to `~/hackbot/artifacts/`.

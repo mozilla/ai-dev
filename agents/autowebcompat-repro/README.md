@@ -65,7 +65,8 @@ With `ANTHROPIC_API_KEY`, `BUGZILLA_API_URL` and `BUGZILLA_API_KEY` in a
 repo-root `.env`, from the repo root:
 
 ```sh
-BUG_ID=1234567 docker compose up autowebcompat-repro-agent --build
+cd agents/autowebcompat-repro
+BUG_ID=1234567 docker compose --env-file ../../.env up autowebcompat-repro-agent --build
 ```
 
 Only `BUG_ID`, `BUG_DATA` and `RUN_ID` are passed to the container by
