@@ -1,4 +1,4 @@
-import { resolveEnvironment } from "./environment";
+import type { Environment } from "./environment";
 
 const BUGZILLA_HOSTS = {
   production: "bugzilla.mozilla.org",
@@ -7,9 +7,8 @@ const BUGZILLA_HOSTS = {
 };
 const ALLOWED_HOSTS = Object.values(BUGZILLA_HOSTS);
 
-export function bugUrl(bugId: number, consoleHostname: string): string {
-  const host = BUGZILLA_HOSTS[resolveEnvironment(consoleHostname)];
-  return `https://${host}/show_bug.cgi?id=${bugId}`;
+export function bugUrl(bugId: number, environment: Environment): string {
+  return `https://${BUGZILLA_HOSTS[environment]}/show_bug.cgi?id=${bugId}`;
 }
 
 /**

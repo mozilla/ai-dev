@@ -10,6 +10,7 @@ import {
   isStringArray,
   titleize,
 } from "@/lib/findings-format";
+import { useEnvironment } from "@/lib/use-environment";
 import { Markdown } from "./Markdown";
 
 type ViewMode = "friendly" | "raw";
@@ -74,6 +75,15 @@ function asLabeledTuple(
   return null;
 }
 
+function BugLink({ bugId }: { bugId: number }) {
+  const environment = useEnvironment();
+  return (
+    <a href={bugUrl(bugId, environment)} target="_blank" rel="noreferrer">
+      {bugId}
+    </a>
+  );
+}
+
 // Recursive dispatcher: narrows `unknown` at runtime and renders each value
 // type in a friendly way. Handles arbitrary/unknown keys generically; a few
 // keys (bug_id, confidence) get extra polish.
@@ -94,15 +104,7 @@ function FindingValue({
   }
   if (typeof value === "number") {
     if (fieldKey === "bug_id") {
-      return (
-        <a
-          href={bugUrl(value, window.location.hostname)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {value}
-        </a>
-      );
+      return <BugLink bugId={value} />;
     }
     return <span>{value}</span>;
   }

@@ -1,4 +1,4 @@
-type Environment = "production" | "staging" | "development";
+export type Environment = "production" | "staging" | "development";
 
 // The environment of each of the Console's hostnames, custom and
 // platform; anything else (dev, local) is development. The names match the
