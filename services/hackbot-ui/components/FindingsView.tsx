@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { bugUrl } from "@/lib/bugzilla";
 import {
   dropHoistedDuplicates,
   isPlainObject,
@@ -13,7 +14,6 @@ import { Markdown } from "./Markdown";
 
 type ViewMode = "friendly" | "raw";
 
-const BUGZILLA_URL = "https://bugzilla.mozilla.org/show_bug.cgi?id=";
 const MAX_DEPTH = 6;
 // Strings shorter than this and without newlines render inline; longer ones get
 // their own text block.
@@ -95,7 +95,11 @@ function FindingValue({
   if (typeof value === "number") {
     if (fieldKey === "bug_id") {
       return (
-        <a href={`${BUGZILLA_URL}${value}`} target="_blank" rel="noreferrer">
+        <a
+          href={bugUrl(value, window.location.hostname)}
+          target="_blank"
+          rel="noreferrer"
+        >
           {value}
         </a>
       );

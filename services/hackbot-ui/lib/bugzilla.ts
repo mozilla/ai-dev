@@ -1,8 +1,16 @@
-const BUGZILLA_HOSTS = [
-  "bugzilla.mozilla.org",
-  "bugzilla.allizom.org",
-  "bugzilla-dev.allizom.org",
-];
+import { resolveEnvironment } from "./environment";
+
+const BUGZILLA_HOSTS = {
+  production: "bugzilla.mozilla.org",
+  staging: "bugzilla.allizom.org",
+  development: "bugzilla-dev.allizom.org",
+};
+const ALLOWED_HOSTS = Object.values(BUGZILLA_HOSTS);
+
+export function bugUrl(bugId: number, consoleHostname: string): string {
+  const host = BUGZILLA_HOSTS[resolveEnvironment(consoleHostname)];
+  return `https://${host}/show_bug.cgi?id=${bugId}`;
+}
 
 /**
  * Extract a bug ID from user input: either a bare ID ("1846789") or a Bugzilla
@@ -26,7 +34,7 @@ export function parseBugId(value: string): number | null {
     } catch {
       return null;
     }
-    if (!BUGZILLA_HOSTS.includes(url.hostname.toLowerCase())) return null;
+    if (!ALLOWED_HOSTS.includes(url.hostname.toLowerCase())) return null;
     // show_bug.cgi?id=123, or the short form bugzilla.mozilla.org/123
     candidate =
       url.searchParams.get("id") ?? url.pathname.replace(/^\/+|\/+$/g, "");
