@@ -114,9 +114,7 @@ steps:
       - uv run --frozen --package hackbot-deploy python -m hackbot_deploy release --env "${_ENV}" --plan /workspace/plan.txt --digests /workspace
 
   # Apply the environment's Terraform through Spacelift, which reads the
-  # deployment records just written, and wait for it: the build fails if the
-  # apply does (hackbot_deploy/spacelift.py). Skipped if nothing was released,
-  # or while the trigger passes no stack.
+  # deployment records just written.
   - id: Apply
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
     entrypoint: bash

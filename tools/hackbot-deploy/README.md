@@ -322,10 +322,11 @@ also make the Sentry release `<service>@<version>` (dev builds add
 `+<commit>`), with the commits since what the environment ran before, and mark
 its deploy there.
 
-Then `spacelift-apply` applies the environment's Terraform (webservices-infra,
-`hackbot/tf/<env>`), which reads the deployment records just written, through
-its Spacelift stack, and waits for the run: the build fails if the apply
-fails, or if its plan has changes the stack won't apply without a confirm.
+After `release`, and before the services' Sentry step, `spacelift-apply`
+applies the environment's Terraform (webservices-infra, `hackbot/tf/<env>`),
+which reads the deployment records just written, through its Spacelift stack,
+and waits for the run: the build fails if the apply fails, or if its plan has
+changes the stack won't apply without a confirm.
 The build's service account (the environment's `<env>-release` account) logs
 in to Spacelift with a Google ID token, through an OIDC API key that accepts
 only that account (mozilla/global-platform-admin), so there's no secret. The trigger
