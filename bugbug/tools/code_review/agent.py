@@ -48,6 +48,7 @@ from bugbug.tools.code_review.protocols import (
     PatchSummarizer,
     SuggestionFilterer,
 )
+from bugbug.tools.code_review.review_state import ReviewState
 from bugbug.tools.code_review.stack import (
     PatchStack,
     format_stack_context,
@@ -221,7 +222,12 @@ class CodeReviewTool(GenerativeModelTool):
         patch_summary: str,
         external_context: str = "",
         stack: Optional[PatchStack] = None,
+        review_state: Optional[ReviewState] = None,
     ) -> str:
+        """Build the review agent's first message.
+
+        When `review_state` is given, its threads are listed just before the patch.
+        """
         created_before = patch.date_created if self.is_experiment_env else None
         if stack is None:
             stack = await load_patch_stack(patch)
@@ -232,6 +238,7 @@ class CodeReviewTool(GenerativeModelTool):
             patch=format_patch_set(patch.patch_set),
             patch_summarization=patch_summary,
             external_context=external_context,
+            review_state=review_state.to_prompt() if review_state else "",
             patch_stack=(
                 TEMPLATE_PATCH_STACK.format(stack_context=stack_context)
                 if stack_context
@@ -242,7 +249,11 @@ class CodeReviewTool(GenerativeModelTool):
         )
 
     async def generate_review_comments(
-        self, patch: Patch, patch_summary: str, stack: Optional[PatchStack] = None
+        self,
+        patch: Patch,
+        patch_summary: str,
+        stack: Optional[PatchStack] = None,
+        review_state: Optional[ReviewState] = None,
     ) -> tuple[AgentResponse, list[dict]]:
         from bugbug.tools.code_review.review_context import (
             resolve_external_context_for_review,
@@ -261,7 +272,7 @@ class CodeReviewTool(GenerativeModelTool):
         messages = [
             HumanMessage(
                 await self.generate_initial_prompt(
-                    patch, patch_summary, external_context, stack
+                    patch, patch_summary, external_context, stack, review_state
                 )
             )
         ]
@@ -315,7 +326,14 @@ class CodeReviewTool(GenerativeModelTool):
         )
         return result["structured_response"].comments[:1]
 
-    async def run(self, patch: Patch) -> CodeReviewToolResponse:
+    async def run(
+        self, patch: Patch, review_state: Optional[ReviewState] = None
+    ) -> CodeReviewToolResponse:
+        """Review the patch.
+
+        When `review_state` is given, the agent sees the revision's existing
+        threads, and the scope pass is skipped if a scope comment already exists.
+        """
         await patch.load()
         if self.count_tokens(patch.raw_diff) > 21000:
             raise LargeDiffError("The diff is too large")
@@ -324,7 +342,7 @@ class CodeReviewTool(GenerativeModelTool):
         stack = await load_patch_stack(patch)
 
         agent_response, external_content_manifest = await self.generate_review_comments(
-            patch, patch_summary, stack
+            patch, patch_summary, stack, review_state
         )
         unfiltered_suggestions = agent_response.comments
         if not unfiltered_suggestions:
@@ -335,7 +353,14 @@ class CodeReviewTool(GenerativeModelTool):
         # The patch-scope suggestion is a deliberate, meta-level comment, so it
         # bypasses the suggestion filterer, is always sorted last, and always
         # has a fixed `minor` severity regardless of what the model chose.
-        scope_suggestions = await self.assess_patch_scope(patch, patch_summary)
+        has_scope_comment = review_state is not None and any(
+            thread.is_scope_comment for thread in review_state.threads
+        )
+        if has_scope_comment:
+            logger.debug("A scope comment already exists, skipping the scope pass.")
+            scope_suggestions = []
+        else:
+            scope_suggestions = await self.assess_patch_scope(patch, patch_summary)
         for offset, suggestion in enumerate(scope_suggestions):
             suggestion.order = len(filtered_suggestions) + offset + 1
             suggestion.severity = CommentSeverity.MINOR
@@ -355,6 +380,9 @@ class CodeReviewTool(GenerativeModelTool):
                 "model": self._agent_model_name,
                 "num_unfiltered_suggestions": len(unfiltered_suggestions),
                 "num_scope_suggestions": len(scope_suggestions),
+                "num_review_state_threads": (
+                    len(review_state.threads) if review_state else None
+                ),
                 "external_content": external_content_manifest,
             },
         )

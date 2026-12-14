@@ -13,6 +13,7 @@ from app.review_processor import (
     summarize_severities,
 )
 
+from bugbug.tools.code_review.data_types import CodeReviewToolResponse
 from bugbug.tools.code_review.review_state import (
     ReviewState,
     ReviewThread,
@@ -267,6 +268,7 @@ async def test_load_review_state_uses_settings_and_stored_threads(monkeypatch):
     monkeypatch.setattr(settings, "review_state_include_human_comments", False)
     stored_threads = review_processor.StoredThreadData(
         feedback={101: ThreadFeedback(thumbs_up=1)},
+        categories={101: CommentCategory.SCOPE},
     )
 
     loaded = await review_processor.load_review_state(MagicMock(), stored_threads)
@@ -275,6 +277,7 @@ async def test_load_review_state_uses_settings_and_stored_threads(monkeypatch):
     assert build_review_state.await_args.kwargs == {
         "include_human_comments": False,
         "feedback": stored_threads.feedback,
+        "categories": stored_threads.categories,
     }, "The review state should follow the setting and use the stored threads."
 
 
@@ -327,3 +330,67 @@ async def test_load_stored_thread_data_skipped_when_disabled(monkeypatch):
         "Nothing should be loaded when disabled."
     )
     db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_thread_categories_returns_categories_per_comment():
+    result = MagicMock()
+    result.all.return_value = [(101, CommentCategory.SCOPE)]
+    db = MagicMock(execute=AsyncMock(return_value=result))
+    review_request = ReviewRequest(platform=Platform.PHABRICATOR, revision_id=284711)
+
+    categories = await review_processor.load_thread_categories(db, review_request)
+
+    assert categories == {101: CommentCategory.SCOPE}, (
+        "`load_thread_categories` should return the category per Phabricator id."
+    )
+    query = str(db.execute.await_args.args[0])
+    assert "review_requests.revision_id" in query, (
+        "The categories should be limited to the request's revision."
+    )
+
+
+def test_review_state_in_prompt_is_enabled_by_default():
+    assert Settings.model_fields["review_state_in_prompt_enabled"].default, (
+        "The review state should be in the prompt unless switched off."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_prompt_enabled", [True, False])
+async def test_process_review_passes_review_state_to_the_tool(
+    monkeypatch, in_prompt_enabled
+):
+    patch = MagicMock(is_accessible=AsyncMock(return_value=True))
+    patch.is_public.return_value = True
+    monkeypatch.setattr(review_processor, "PhabricatorPatch", lambda **kwargs: patch)
+    review_state = ReviewState(threads=(make_review_thread(),))
+    monkeypatch.setattr(
+        review_processor, "load_review_state", AsyncMock(return_value=review_state)
+    )
+    tool = MagicMock()
+    tool.run = AsyncMock(
+        return_value=CodeReviewToolResponse(
+            review_comments=[make_inline_comment()],
+            patch_summary="summary",
+            general_comment="ok",
+            details={},
+        )
+    )
+    monkeypatch.setattr(review_processor, "get_code_review_tool", lambda: tool)
+    monkeypatch.setattr(settings, "review_state_in_prompt_enabled", in_prompt_enabled)
+    review_request = ReviewRequest(
+        id=7, platform=Platform.PHABRICATOR, revision_id=284711, diff_id=1234567
+    )
+
+    _, _, _, details = await review_processor.process_review(
+        review_request, review_processor.StoredThreadData()
+    )
+
+    expected_review_state = review_state if in_prompt_enabled else None
+    assert tool.run.await_args.kwargs["review_state"] is expected_review_state, (
+        "The review state should reach the tool only when the setting is enabled."
+    )
+    assert details["review_state"]["threads"] == 1, (
+        "The review state should be summarized in the details either way."
+    )

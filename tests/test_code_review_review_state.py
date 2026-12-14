@@ -1,16 +1,21 @@
 import asyncio
+from dataclasses import replace
 from typing import cast
 from unittest.mock import AsyncMock
 
 from bugbug.tools.code_review import review_state as review_state_module
 from bugbug.tools.code_review.review_state import (
+    ReviewState,
     ThreadAuthorKind,
     ThreadFeedback,
+    ThreadStatus,
     attach_anchor_text,
+    attach_categories,
     attach_feedback,
     build_review_state,
     group_inline_threads,
 )
+from bugbug.tools.core.data_types import CommentCategory
 from bugbug.tools.core.platforms import phabricator as phab_platform
 
 HUMAN_PHID = "PHID-USER-human"
@@ -282,4 +287,79 @@ def test_feedback_is_attached_to_review_helper_threads() -> None:
     )
     assert rated[2].feedback == ThreadFeedback(), (
         "A Review Helper thread without thumbs should have none."
+    )
+
+
+def test_categories_mark_review_helper_scope_threads() -> None:
+    threads = group_inline_threads(
+        [
+            make_inline(1, "Split this.", author_phid=phab_platform.REVIEWHELPER_PHID),
+            make_inline(2, "Human comment."),
+            make_inline(3, "Bug.", author_phid=phab_platform.REVIEWHELPER_PHID),
+        ],
+        include_human_comments=True,
+    )
+    categories = {
+        1: CommentCategory.SCOPE,
+        2: CommentCategory.SCOPE,
+        3: CommentCategory.CORRECTNESS,
+    }
+
+    categorized = attach_categories(threads, categories)
+
+    assert [thread.is_scope_comment for thread in categorized] == [
+        True,
+        False,
+        False,
+    ], "Only a Review Helper thread in the `scope` category is a scope comment."
+    assert categorized[1].category is None, (
+        "A human thread should not take a category, even with a matching id."
+    )
+
+
+def test_thread_status_reads_thumbs_and_done_flag() -> None:
+    (thread,) = group_inline_threads(
+        [make_inline(1, "Bot comment.", author_phid=phab_platform.REVIEWHELPER_PHID)],
+        include_human_comments=True,
+    )
+
+    assert thread.status is ThreadStatus.OPEN, "A new thread should be open."
+    assert replace(thread, is_done=True).status is ThreadStatus.DONE, (
+        "A thread marked done should be done."
+    )
+    declined = replace(
+        thread, is_done=True, feedback=ThreadFeedback(thumbs_up=1, thumbs_down=2)
+    )
+    assert declined.status is ThreadStatus.DECLINED, (
+        "A thread with more thumbs down than up should be declined, even when done."
+    )
+
+
+def test_review_state_to_prompt_lists_threads() -> None:
+    threads = group_inline_threads(
+        [
+            make_inline(1, "Bot comment.", author_phid=phab_platform.REVIEWHELPER_PHID),
+            make_inline(2, "Agreed, keep it.", reply_to_phid="PHID-XCMT-1"),
+        ],
+        include_human_comments=True,
+    )
+    review_state = ReviewState(threads=(replace(threads[0], anchor_text="a = b"),))
+
+    prompt = review_state.to_prompt()
+
+    assert '<thread file="dom/base/Element.cpp" lines="10-11"' in prompt, (
+        "Each thread should be listed with its file and lines."
+    )
+    assert 'author="review_helper" status="open"' in prompt, (
+        "Each thread should say who started it and where it stands."
+    )
+    assert "<code>\na = b\n</code>" in prompt, "The anchored code should be shown."
+    assert '<reply author="human">\nAgreed, keep it.\n</reply>' in prompt, (
+        "Replies should be listed with their author kind."
+    )
+
+
+def test_empty_review_state_renders_nothing() -> None:
+    assert ReviewState(threads=()).to_prompt() == "", (
+        "A revision without threads should add nothing to the prompt."
     )

@@ -11,6 +11,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
+from bugbug.tools.code_review.prompts import (
+    TEMPLATE_REVIEW_REPLY,
+    TEMPLATE_REVIEW_STATE,
+    TEMPLATE_REVIEW_THREAD,
+)
+from bugbug.tools.core.data_types import CommentCategory
 from bugbug.tools.core.platforms.phabricator import (
     TRUSTED_BOT_PHIDS,
     PhabricatorComment,
@@ -26,6 +32,14 @@ class ThreadAuthorKind(StrEnum):
 
     REVIEW_HELPER = "review_helper"
     HUMAN = "human"
+
+
+class ThreadStatus(StrEnum):
+    """Where a review thread stands, as shown to the review agent."""
+
+    OPEN = "open"
+    DONE = "done"
+    DECLINED = "declined"
 
 
 @dataclass(frozen=True)
@@ -90,6 +104,31 @@ class ReviewThread:
     # Only Review Helper comments collect thumbs.
     feedback: ThreadFeedback = field(default_factory=ThreadFeedback)
 
+    # The category Review Helper gave the comment, when it is known.
+    category: CommentCategory | None = None
+
+    @property
+    def status(self) -> ThreadStatus:
+        """Where the thread stands, read from thumbs and the done flag, not from text.
+
+        A Review Helper thread with more thumbs down than up was declined.
+        """
+        if self.feedback.thumbs_down > self.feedback.thumbs_up:
+            return ThreadStatus.DECLINED
+
+        if self.is_done:
+            return ThreadStatus.DONE
+
+        return ThreadStatus.OPEN
+
+    @property
+    def is_scope_comment(self) -> bool:
+        """Whether this is Review Helper's suggestion to split the patch."""
+        return (
+            self.author_kind is ThreadAuthorKind.REVIEW_HELPER
+            and self.category is CommentCategory.SCOPE
+        )
+
 
 @dataclass(frozen=True)
 class ReviewState:
@@ -97,17 +136,28 @@ class ReviewState:
 
     threads: tuple[ReviewThread, ...]
 
+    def to_prompt(self) -> str:
+        """Render the threads for the review agent, or nothing when there are none."""
+        if not self.threads:
+            return ""
+
+        return TEMPLATE_REVIEW_STATE.format(
+            threads="\n".join(format_review_thread(thread) for thread in self.threads)
+        )
+
 
 async def build_review_state(
     patch: PhabricatorPatch,
     include_human_comments: bool,
     feedback: Mapping[int, ThreadFeedback] | None = None,
+    categories: Mapping[int, CommentCategory] | None = None,
 ) -> ReviewState:
     """Build the review state of the revision `patch` belongs to.
 
     When `include_human_comments` is `False`, only Review Helper's own comments
-    are kept, so no text written by a person reaches a prompt. `feedback` maps
-    a Review Helper comment's Phabricator id to its thumbs.
+    are kept, so no text written by a person reaches a prompt. `feedback` and
+    `categories` map a Review Helper comment's Phabricator id to its thumbs and
+    category.
     """
     logger.debug("Loading the comments on %s.", patch.display_id)
     comments = await patch.get_sanitized_comments()
@@ -117,6 +167,7 @@ async def build_review_state(
     logger.debug("Reading the anchor text of %s threads.", len(threads))
     threads = await attach_anchor_text(patch, threads)
     threads = attach_feedback(threads, feedback or {})
+    threads = attach_categories(threads, categories or {})
 
     logger.info(
         "Built a review state with %s threads for %s.", len(threads), patch.display_id
@@ -264,3 +315,35 @@ def attach_feedback(
         else thread
         for thread in threads
     ]
+
+
+def attach_categories(
+    threads: list[ReviewThread], categories: Mapping[int, CommentCategory]
+) -> list[ReviewThread]:
+    """Attach the category of each Review Helper thread's first comment."""
+    return [
+        replace(thread, category=categories[thread.comment_id])
+        if thread.author_kind is ThreadAuthorKind.REVIEW_HELPER
+        and thread.comment_id in categories
+        else thread
+        for thread in threads
+    ]
+
+
+def format_review_thread(thread: ReviewThread) -> str:
+    """Render one review thread, with its replies, for the review agent."""
+    return TEMPLATE_REVIEW_THREAD.format(
+        filename=thread.filename,
+        start_line=thread.start_line,
+        end_line=thread.end_line,
+        author_kind=thread.author_kind,
+        status=thread.status,
+        anchor_text=thread.anchor_text or "(unavailable)",
+        content=thread.content,
+        replies="".join(
+            TEMPLATE_REVIEW_REPLY.format(
+                author_kind=reply.author_kind, content=reply.content
+            )
+            for reply in thread.replies
+        ),
+    )

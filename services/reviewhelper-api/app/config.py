@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     # text written by a person reaches a prompt; Review Helper's threads remain.
     review_state_include_human_comments: bool = True
 
+    # Show the review state to the review agent, so it follows reviewers and does
+    # not repeat earlier comments. Set this to `False` to review without it. It is
+    # off when the review state is disabled.
+    review_state_in_prompt_enabled: bool = True
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

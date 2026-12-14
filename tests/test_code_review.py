@@ -50,6 +50,11 @@ from bugbug.tools.code_review.review_context_schema import (
 from bugbug.tools.code_review.review_context_schema import (
     main as validate_review_context_main,
 )
+from bugbug.tools.code_review.review_state import (
+    ReviewState,
+    ReviewThread,
+    ThreadAuthorKind,
+)
 from bugbug.tools.code_review.stack import PatchStack, StackEntry
 from bugbug.tools.code_review.utils import (
     convert_generated_comments_to_inline,
@@ -2362,6 +2367,93 @@ def test_run_appends_scope_suggestion_last():
     )
 
 
+def _make_run_tool(regular, scope):
+    """Build a `CodeReviewTool` whose review and scope check are mocked."""
+    tool = _make_scope_tool(PatchScopeResponse(comments=[scope]))
+    tool.count_tokens = MagicMock(return_value=10)
+    tool._agent_model = "model-x"
+    tool.patch_summarizer = MagicMock()
+    tool.patch_summarizer.run = MagicMock(return_value="summary")
+    tool.generate_review_comments = AsyncMock(
+        return_value=(AgentResponse(comments=regular, general_comment="ok"), [])
+    )
+    tool.suggestion_filterer = MagicMock()
+    tool.suggestion_filterer.run = MagicMock(return_value=regular)
+    return tool
+
+
+def _make_run_patch():
+    patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+    patch.raw_diff = "diff"
+    patch.load = AsyncMock()
+    return patch
+
+
+def _make_suggestion(comment, code_line=1):
+    return GeneratedReviewComment(
+        file="b/f.txt",
+        code_line=code_line,
+        comment=comment,
+        explanation="",
+        order=1,
+        severity=CommentSeverity.MAJOR,
+        category=CommentCategory.CORRECTNESS,
+    )
+
+
+def _make_thread(comment_id, category=None):
+    return ReviewThread(
+        comment_id=comment_id,
+        comment_phid=f"PHID-XCMT-{comment_id}",
+        diff_id=100,
+        filename="f.txt",
+        start_line=1,
+        end_line=1,
+        on_removed_code=False,
+        author_phid="PHID-USER-reviewhelper",
+        author_kind=ThreadAuthorKind.REVIEW_HELPER,
+        content="An earlier comment.",
+        is_done=False,
+        replies=(),
+        category=category,
+    )
+
+
+def test_run_passes_review_state_to_the_agent():
+    pytest.importorskip("langchain")
+
+    tool = _make_run_tool([_make_suggestion("New.")], _make_suggestion("Split."))
+    review_state = ReviewState(threads=(_make_thread(7),))
+
+    result = asyncio.run(tool.run(_make_run_patch(), review_state=review_state))
+
+    assert tool.generate_review_comments.await_args.args[3] is review_state, (
+        "The review state should reach the agent's first message."
+    )
+    assert len(result.review_comments) == 2, (
+        "Without a scope comment, the scope pass should still run."
+    )
+    assert result.details["num_review_state_threads"] == 1, (
+        "The details should count the threads the agent saw."
+    )
+
+
+def test_run_skips_scope_pass_when_a_scope_comment_exists():
+    pytest.importorskip("langchain")
+
+    tool = _make_run_tool([_make_suggestion("New.")], _make_suggestion("Split."))
+    review_state = ReviewState(
+        threads=(_make_thread(8, category=CommentCategory.SCOPE),)
+    )
+
+    result = asyncio.run(tool.run(_make_run_patch(), review_state=review_state))
+
+    assert [comment.content for comment in result.review_comments] == ["New."], (
+        "The scope suggestion should not be posted again."
+    )
+    tool.scope_agent.ainvoke.assert_not_awaited()
+
+
 def test_system_prompt_describes_every_severity_and_category():
     for value in [*CommentSeverity, *CommentCategory]:
         assert f"`{value}`" in SYSTEM_PROMPT_TEMPLATE, (
@@ -2533,6 +2625,33 @@ def test_initial_prompt_describes_patch_stack():
     assert "- D1: Add `matcher`" in prompt, "The stack section should list ancestors."
     assert prompt.index("</patch_stack>") < prompt.index("<patch>"), (
         "The stack should be described before the patch under review."
+    )
+
+
+def test_initial_prompt_lists_review_state_before_patch():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+    review_state = MagicMock()
+    review_state.to_prompt.return_value = "<review_state>\nthreads\n</review_state>\n"
+
+    prompt = asyncio.run(
+        tool.generate_initial_prompt(fake_patch, "summary", review_state=review_state)
+    )
+
+    assert "<review_state>" in prompt, "The review state should be in the prompt."
+    assert prompt.index("</review_state>") < prompt.index("<patch>"), (
+        "The review state should come before the patch under review."
+    )
+
+
+def test_initial_prompt_omits_review_state_by_default():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+
+    prompt = asyncio.run(tool.generate_initial_prompt(fake_patch, "summary"))
+
+    assert "review_state" not in prompt, (
+        "Without a review state, the prompt should not mention one."
     )
 
 
