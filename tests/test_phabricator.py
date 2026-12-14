@@ -789,6 +789,7 @@ def _inline_transaction(content: str = "", **inline_fields) -> dict:
         "comments": [
             {
                 "id": 1710710,
+                "phid": "PHID-XCMT-test",
                 "dateCreated": 1787105886,
                 "dateModified": 1787133683,
                 "removed": False,
@@ -1047,4 +1048,49 @@ def test_inline_comment_dataset_skips_unapproved_bot_comments() -> None:
     assert contents == ["Human", "Legacy"], (
         "The dataset should keep human and approved legacy comments, and skip "
         "comments the Review Helper bot posted itself."
+    )
+
+
+def test_inline_comment_reads_its_phid_and_reply_parent() -> None:
+    root = phab_platform.PhabricatorInlineComment(_inline_transaction("Root."))
+    reply = phab_platform.PhabricatorInlineComment(
+        _inline_transaction("Reply.", replyToCommentPHID="PHID-XCMT-test")
+    )
+
+    assert root.phid == "PHID-XCMT-test", "The comment's PHID should be read."
+    assert root.reply_to_phid is None, "A thread root should have no reply parent."
+    assert reply.reply_to_phid == "PHID-XCMT-test", (
+        "A reply should record the PHID of the comment it replies to."
+    )
+    assert reply.is_reply, "A comment with a reply parent should be a reply."
+
+
+def test_get_sanitized_comments_redacts_untrusted_comments() -> None:
+    trusted = phab_platform.PhabricatorInlineComment(_inline_transaction("Trusted."))
+    untrusted_transaction = _inline_transaction("Untrusted.")
+    untrusted_transaction["authorPHID"] = "PHID-USER-untrusted"
+    untrusted_transaction["comments"][0]["dateCreated"] += 1
+    untrusted = phab_platform.PhabricatorInlineComment(untrusted_transaction)
+    users_info = {
+        "PHID-USER-testauthor": {"is_trusted": True, "is_trusted_bot": False},
+        "PHID-USER-untrusted": {"is_trusted": False, "is_trusted_bot": False},
+    }
+    patch = phab_platform.PhabricatorPatch(revision_id=1)
+    patch._revision_metadata = {"fields": {"authorPHID": "PHID-USER-testauthor"}}
+    patch._diff_metadata = {"authorPHID": "PHID-USER-testauthor"}
+
+    with (
+        mock_patch.object(patch, "get_comments", return_value=[untrusted, trusted]),
+        mock_patch.object(
+            phab_platform, "_get_users_info_batch", return_value=users_info
+        ),
+    ):
+        comments = asyncio.run(patch.get_sanitized_comments())
+
+    assert [comment.content for comment in comments] == [
+        "Trusted.",
+        phab_platform.UNTRUSTED_CONTENT_REDACTED,
+    ], (
+        "`get_sanitized_comments` should sort comments oldest first and redact "
+        "untrusted comments after the last trusted one."
     )

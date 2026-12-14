@@ -14,6 +14,7 @@ from app.enums import ReviewStatus
 from app.review_processor import (
     ReviewProcessingError,
     RevisionNotYetPublicError,
+    load_stored_thread_data,
     process_review,
     submit_review_to_platform,
 )
@@ -119,6 +120,8 @@ async def process_review_request(
         )
         comments = await review_request.awaitable_attrs.comments
     else:
+        stored_threads = await load_stored_thread_data(db, review_request)
+
         # Release the connection before the long-running AI processing to avoid
         # exhausting the connection pool (see #5867). A new pool connection will
         # be acquired on the next database operation.
@@ -131,7 +134,7 @@ async def process_review_request(
                     patch_summary,
                     general_comment,
                     details,
-                ) = await process_review(review_request)
+                ) = await process_review(review_request, stored_threads)
             finally:
                 # Re-associate since the identity map was cleared when we closed
                 # the connection.
