@@ -1,4 +1,5 @@
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -20,7 +21,11 @@ BOOT_POLL = 5
 
 
 def available() -> bool:
-    return shutil.which("emulator") is not None and shutil.which("adb") is not None
+    return (
+        shutil.which("emulator") is not None
+        and shutil.which("adb") is not None
+        and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    )
 
 
 class AndroidError(Exception):

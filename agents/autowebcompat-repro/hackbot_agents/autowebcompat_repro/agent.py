@@ -662,16 +662,7 @@ async def run_autowebcompat_repro(
                     if logcat.exists():
                         publish_file("android-logcat.txt", logcat, "text/plain")
 
-                def publish_emulator_log() -> None:
-                    if android_emulator.EMULATOR_LOG.exists():
-                        publish_file(
-                            "android-emulator.log",
-                            android_emulator.EMULATOR_LOG,
-                            "text/plain",
-                        )
-
                 resources.callback(publish_logcat)
-                resources.callback(publish_emulator_log)
                 emulator = resources.enter_context(AndroidEmulator(logcat))
                 android = Platform(
                     AndroidFirefoxBrowsers(), AndroidChromeBrowsers(), emulator
