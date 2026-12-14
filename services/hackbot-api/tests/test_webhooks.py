@@ -611,15 +611,9 @@ def authorizer():
     return _FakeAuthorizer()
 
 
-class _FakeBugzillaAuthorizer(_FakeAuthorizer):
-    async def is_authorized(self, actor):
-        self.checked.append(actor)
-        return "sparky" if self.allowed else None
-
-
 @pytest.fixture
 def bugzilla_authorizer():
-    return _FakeBugzillaAuthorizer()
+    return _FakeAuthorizer()
 
 
 @pytest.fixture
@@ -941,7 +935,6 @@ def test_bugzilla_route_triggers_run(client, bugzilla_authorizer):
             Identity(
                 provider=IdentityProvider.bugzilla,
                 id="560562",
-                nick="sparky",
                 name="Greg Mierzwinski [:sparky]",
                 email="gmierzwinski@mozilla.com",
             ),
