@@ -96,6 +96,10 @@ RUN test "$TARGETARCH" = amd64 \
         libpulse0 libglu1-mesa \
     && rm -rf /var/lib/apt/lists/*
 
+# The group owning /dev/kvm on the Cloud Batch host image.
+ARG KVM_GID=107
+RUN groupadd -g "$KVM_GID" kvm && usermod -aG kvm agent
+
 FROM android-base AS android-sdk
 
 ARG ANDROID_API=37.0
