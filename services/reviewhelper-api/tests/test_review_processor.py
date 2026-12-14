@@ -4,7 +4,7 @@ import pytest
 from app import review_processor
 from app.config import Settings, settings
 from app.database.models import ReviewRequest
-from app.enums import FeedbackType, Platform
+from app.enums import CommentDisposition, FeedbackType, Platform
 from app.review_processor import (
     build_generated_comment,
     count_thread_feedback,
@@ -13,6 +13,10 @@ from app.review_processor import (
     summarize_severities,
 )
 
+from bugbug.tools.code_review.data_types import (
+    CodeReviewToolResponse,
+    DuplicateComment,
+)
 from bugbug.tools.code_review.review_state import (
     ReviewState,
     ReviewThread,
@@ -267,6 +271,7 @@ async def test_load_review_state_uses_settings_and_stored_threads(monkeypatch):
     monkeypatch.setattr(settings, "review_state_include_human_comments", False)
     stored_threads = review_processor.StoredThreadData(
         feedback={101: ThreadFeedback(thumbs_up=1)},
+        categories={101: CommentCategory.SCOPE},
     )
 
     loaded = await review_processor.load_review_state(MagicMock(), stored_threads)
@@ -275,6 +280,7 @@ async def test_load_review_state_uses_settings_and_stored_threads(monkeypatch):
     assert build_review_state.await_args.kwargs == {
         "include_human_comments": False,
         "feedback": stored_threads.feedback,
+        "categories": stored_threads.categories,
     }, "The review state should follow the setting and use the stored threads."
 
 
@@ -327,3 +333,147 @@ async def test_load_stored_thread_data_skipped_when_disabled(monkeypatch):
         "Nothing should be loaded when disabled."
     )
     db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_load_thread_categories_returns_categories_per_comment():
+    result = MagicMock()
+    result.all.return_value = [(101, CommentCategory.SCOPE)]
+    db = MagicMock(execute=AsyncMock(return_value=result))
+    review_request = ReviewRequest(platform=Platform.PHABRICATOR, revision_id=284711)
+
+    categories = await review_processor.load_thread_categories(db, review_request)
+
+    assert categories == {101: CommentCategory.SCOPE}, (
+        "`load_thread_categories` should return the category per Phabricator id."
+    )
+    query = str(db.execute.await_args.args[0])
+    assert "review_requests.revision_id" in query, (
+        "The categories should be limited to the request's revision."
+    )
+
+
+def test_build_generated_comment_marks_duplicates():
+    posted = build_generated_comment(7, make_inline_comment())
+    dropped = build_generated_comment(7, make_inline_comment(), duplicate_of=55)
+
+    assert posted.disposition is CommentDisposition.POSTED, (
+        "A comment without `duplicate_of` should be posted."
+    )
+    assert posted.duplicate_of_id is None, "A posted comment repeats no thread."
+    assert dropped.disposition is CommentDisposition.DROPPED_DUPLICATE, (
+        "A comment with `duplicate_of` should be dropped."
+    )
+    assert dropped.duplicate_of_id == 55, (
+        "A dropped comment should record the thread it repeats."
+    )
+
+
+@pytest.mark.asyncio
+async def test_submit_review_to_phabricator_skips_dropped_duplicates(monkeypatch):
+    create_inline = AsyncMock(return_value=101)
+    create_comment = AsyncMock()
+    monkeypatch.setattr(review_processor, "create_inline_comment", create_inline)
+    monkeypatch.setattr(review_processor, "create_revision_comment", create_comment)
+    review_request = ReviewRequest(
+        platform=Platform.PHABRICATOR, revision_id=284711, diff_id=1234567
+    )
+    review_request.is_first_published_review = AsyncMock(return_value=False)
+    comments = make_generated_comments(CommentSeverity.MAJOR, CommentSeverity.CRITICAL)
+    comments[1].disposition = CommentDisposition.DROPPED_DUPLICATE
+
+    submitted = [
+        comment
+        async for comment, _ in review_processor.submit_review_to_platform(
+            review_request, comments
+        )
+    ]
+
+    assert submitted == [comments[0]], "A dropped duplicate should not be posted."
+    message = create_comment.await_args.kwargs["message"]
+    assert "critical" not in message, (
+        "The findings summary should not count dropped duplicates."
+    )
+
+
+def test_dedup_gate_is_disabled_by_default():
+    assert not Settings.model_fields["dedup_gate_enabled"].default, (
+        "The de-duplication gate should stay off until switched on."
+    )
+
+
+@pytest.mark.asyncio
+async def test_load_review_state_is_required_by_the_gate(monkeypatch):
+    monkeypatch.setattr(
+        review_processor,
+        "build_review_state",
+        AsyncMock(side_effect=RuntimeError("Conduit is down")),
+    )
+    monkeypatch.setattr(settings, "dedup_gate_enabled", True)
+
+    with pytest.raises(RuntimeError, match="Conduit is down"):
+        await review_processor.load_review_state(
+            MagicMock(), review_processor.StoredThreadData()
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dedup_gate_enabled", [True, False])
+async def test_process_review_passes_review_state_to_the_gate(
+    monkeypatch, dedup_gate_enabled
+):
+    patch = MagicMock(is_accessible=AsyncMock(return_value=True))
+    patch.is_public.return_value = True
+    monkeypatch.setattr(review_processor, "PhabricatorPatch", lambda **kwargs: patch)
+    review_state = ReviewState(threads=(make_review_thread(),))
+    monkeypatch.setattr(
+        review_processor, "load_review_state", AsyncMock(return_value=review_state)
+    )
+    tool = MagicMock()
+    tool.run = AsyncMock(
+        return_value=CodeReviewToolResponse(
+            review_comments=[make_inline_comment()],
+            patch_summary="summary",
+            general_comment="ok",
+            details={},
+            duplicate_comments=[
+                DuplicateComment(comment=make_inline_comment(), duplicate_of=101)
+            ],
+        )
+    )
+    monkeypatch.setattr(review_processor, "get_code_review_tool", lambda: tool)
+    monkeypatch.setattr(settings, "dedup_gate_enabled", dedup_gate_enabled)
+    review_request = ReviewRequest(
+        id=7, platform=Platform.PHABRICATOR, revision_id=284711, diff_id=1234567
+    )
+
+    comments, _, _, details = await review_processor.process_review(
+        review_request, review_processor.StoredThreadData()
+    )
+
+    expected_review_state = review_state if dedup_gate_enabled else None
+    assert tool.run.await_args.kwargs["review_state"] is expected_review_state, (
+        "The review state should reach the tool only when the gate is enabled."
+    )
+    assert [comment.disposition for comment in comments] == [
+        CommentDisposition.POSTED,
+        CommentDisposition.DROPPED_DUPLICATE,
+    ], "Dropped duplicates should be stored after the posted comments."
+    assert details["review_state"]["threads"] == 1, (
+        "The review state should be summarized in the details either way."
+    )
+
+
+@pytest.mark.parametrize("dedup_gate_enabled", [True, False])
+def test_get_code_review_tool_creates_the_gate_only_when_enabled(
+    monkeypatch, dedup_gate_enabled
+):
+    create = MagicMock()
+    monkeypatch.setattr("bugbug.tools.code_review.CodeReviewTool.create", create)
+    monkeypatch.setattr(settings, "dedup_gate_enabled", dedup_gate_enabled)
+
+    review_processor.get_code_review_tool.__wrapped__()
+
+    assert ("comment_deduplicator" not in create.call_args.kwargs) is (
+        dedup_gate_enabled
+    ), "The gate's tool should be created only when the gate is enabled."
