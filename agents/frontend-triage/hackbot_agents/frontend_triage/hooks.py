@@ -20,6 +20,7 @@ now, which is what left that tool with no caller.
 import re
 
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionHook, ActionsRecorder
 
 from .config import owners_for_path
@@ -105,7 +106,9 @@ def _check_no_comment_yet(recorder: ActionsRecorder) -> None:
     # The rules ask for a single comment, but nothing else caps the count, and the
     # agent reads every comment on the bug as untrusted input. A run told to write
     # "a single brief comment" could record fifty.
-    if any(action["type"] == "bugzilla.add_comment" for action in recorder.actions):
+    if any(
+        action["type"] == ActionType.BUGZILLA_ADD_COMMENT for action in recorder.actions
+    ):
         raise ToolError(
             "you have already recorded a comment; record one per run, "
             "revising it rather than adding another"

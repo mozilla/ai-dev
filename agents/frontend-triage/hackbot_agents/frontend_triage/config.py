@@ -1,6 +1,8 @@
 import json
 from typing import NamedTuple
 
+from hackbot_runtime.action_types import ActionType
+
 # Bugzilla MCP tool names as exposed to the agent (mcp__<server>__<tool>).
 BUGZILLA_READ_TOOLS = [
     "mcp__bugzilla__search_bugs",
@@ -47,9 +49,7 @@ GUIDANCE_TOOLS = [
 # Dropping it also drops the `editbugs` requirement on the apply account, which mattered:
 # the apply step coalesces a same-bug field change with the nearest comment into one PUT,
 # so a rejected field change used to take the analysis comment down with it.
-ENABLED_ACTION_TYPES = [
-    "bugzilla.add_comment",
-]
+ENABLED_ACTION_TYPES = [ActionType.BUGZILLA_ADD_COMMENT]
 
 
 class ScopedComponent(NamedTuple):

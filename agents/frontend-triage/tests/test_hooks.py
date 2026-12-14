@@ -18,6 +18,7 @@ from hackbot_agents.frontend_triage.hooks import (
     component_guidance_hook,
     severity_block_hook,
 )
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionsRecorder
 from hackbot_runtime.actions.claude_sdk import actions_to_tool_names
 
@@ -26,13 +27,13 @@ BUG = 2014702
 
 def _recorder():
     rec = ActionsRecorder()
-    rec.add_hook("bugzilla.add_comment", add_comment_hook(rec, BUG))
+    rec.add_hook(ActionType.BUGZILLA_ADD_COMMENT, add_comment_hook(rec, BUG))
     return rec
 
 
 def _comment(rec, bug_id=BUG, **params):
     return rec.record(
-        "bugzilla.add_comment",
+        ActionType.BUGZILLA_ADD_COMMENT,
         {"bug_id": bug_id, "text": "hi", **params},
         reasoning="rule X",
     )
@@ -41,7 +42,7 @@ def _comment(rec, bug_id=BUG, **params):
 def test_the_agent_is_given_no_tool_that_changes_a_bug_field():
     # What makes dropping `severity` structural rather than something the prompt asks
     # for: `ENABLED_ACTION_TYPES` decides which tools the actions server exposes at all.
-    assert ENABLED_ACTION_TYPES == ["bugzilla.add_comment"]
+    assert ENABLED_ACTION_TYPES == [ActionType.BUGZILLA_ADD_COMMENT]
     tools = actions_to_tool_names(ENABLED_ACTION_TYPES)
     assert not [t for t in tools if "update_bug" in t], tools
 
@@ -56,7 +57,7 @@ def test_a_private_comment_is_refused():
 def test_a_public_comment_is_recorded():
     rec = _recorder()
     _comment(rec, is_private=False)
-    assert rec.actions[0]["type"] == "bugzilla.add_comment"
+    assert rec.actions[0]["type"] == ActionType.BUGZILLA_ADD_COMMENT
 
 
 def test_a_comment_against_another_bug_is_refused():

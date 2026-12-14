@@ -4,6 +4,7 @@ import pytest
 from hackbot_agents.test_repair.__main__ import _checkout_pin, _record_backout
 from hackbot_agents.test_repair.agent import TestRepairResult
 from hackbot_agents.test_repair.resolve import CommitRange, Investigation
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions.recorder import ActionsRecorder
 
 
@@ -69,7 +70,7 @@ def test_a_backout_verdict_proposes_a_backout_on_autoland():
 
     assert ctx.actions.actions == [
         {
-            "type": "repo.backout",
+            "type": ActionType.REPO_BACKOUT,
             "params": {"repo_name": "firefox-autoland", "commit": "c" * 40},
             "reasoning": "broke test",
         }

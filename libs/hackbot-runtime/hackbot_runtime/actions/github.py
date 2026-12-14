@@ -18,17 +18,14 @@ from pydantic import (
     model_validator,
 )
 
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions.recorder import ActionsRecorder, confirmation
-
-ADD_COMMENT_ACTION_TYPE = "github.add_comment"
-ADD_INLINE_COMMENTS_ACTION_TYPE = "github.add_inline_comments"
-SUBMIT_PATCH_ACTION_TYPE = "github.submit_patch"
 
 # Actions that deliver the working directory's changes to GitHub, gating the
 # commit artifact built in ``context.publish_changes``. The GitHub counterpart
 # of ``phabricator.PATCH_ACTION_TYPES``: kept separate so a GitHub submission
 # does not also build a Phabricator diff, and vice versa.
-PATCH_ACTION_TYPES = frozenset({SUBMIT_PATCH_ACTION_TYPE})
+PATCH_ACTION_TYPES = frozenset({ActionType.GITHUB_SUBMIT_PATCH})
 
 _Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -120,7 +117,7 @@ async def add_comment(
     nothing is posted to GitHub during the run.
     """
     params = _validated(_Comment, repo=repo, pull_number=pull_number, text=text)
-    action = recorder.record(ADD_COMMENT_ACTION_TYPE, params, reasoning=reasoning)
+    action = recorder.record(ActionType.GITHUB_ADD_COMMENT, params, reasoning=reasoning)
     return confirmation(action)
 
 
@@ -154,7 +151,7 @@ async def add_inline_comments(
         summary=summary,
     )
     action = recorder.record(
-        ADD_INLINE_COMMENTS_ACTION_TYPE, params, reasoning=reasoning
+        ActionType.GITHUB_ADD_INLINE_COMMENTS, params, reasoning=reasoning
     )
     return confirmation(action)
 
@@ -201,7 +198,9 @@ async def submit_patch(
     Later actions can reference its `url`.
     """
     params: dict = {"title": title, "body": body}
-    action = recorder.record(SUBMIT_PATCH_ACTION_TYPE, params, reasoning=reasoning)
+    action = recorder.record(
+        ActionType.GITHUB_SUBMIT_PATCH, params, reasoning=reasoning
+    )
     return confirmation(action)
 
 

@@ -13,6 +13,7 @@ from hackbot_agents.test_repair.resolve import (
     Investigation,
 )
 from hackbot_runtime import ActionsRecorder, AgentError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import agents
 
 HANDOFF_TOOL = "mcp__actions__agents_start_run"
@@ -242,7 +243,7 @@ def test_a_hand_off_publishes_what_the_fix_works_from(tmp_path, monkeypatch):
         published=published,
     )
     assert result.culprit_commit == head
-    assert [a["type"] for a in recorder.actions] == ["agents.start_run"]
+    assert [a["type"] for a in recorder.actions] == [ActionType.AGENTS_START_RUN]
     assert {
         "summary.md",
         "analysis.md",

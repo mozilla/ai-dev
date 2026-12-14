@@ -2,6 +2,7 @@
 
 import pytest
 from agent_tools.registry import ToolError
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import ActionsRecorder, github, phabricator
 from hackbot_runtime.actions.claude_sdk import actions_to_tool_names
 
@@ -14,7 +15,7 @@ async def test_add_comment_records_the_pull_request_and_text():
         rec, repo=REPO, pull_number=7, text="  Here is the answer. ", reasoning="r"
     )
     [action] = rec.actions
-    assert action["type"] == "github.add_comment"
+    assert action["type"] == ActionType.GITHUB_ADD_COMMENT
     assert action["params"] == {
         "repo": REPO,
         "pull_number": 7,
@@ -37,7 +38,7 @@ async def test_add_inline_comments_records_one_action_for_all_comments():
         reasoning="r",
     )
     [action] = rec.actions
-    assert action["type"] == "github.add_inline_comments"
+    assert action["type"] == ActionType.GITHUB_ADD_INLINE_COMMENTS
     assert action["params"] == {
         "repo": REPO,
         "pull_number": 7,
@@ -137,7 +138,7 @@ async def test_submit_patch_records_title_and_body():
     )
 
     action = rec.actions[0]
-    assert action["type"] == "github.submit_patch"
+    assert action["type"] == ActionType.GITHUB_SUBMIT_PATCH
     assert action["params"] == {"title": "Fix the thing", "body": "Details"}
     assert action["reasoning"] == "r"
     assert reply.startswith("Recorded github.submit_patch (ID: ")
@@ -159,5 +160,5 @@ def test_submit_patch_is_exposed_as_an_action_tool():
 
 def test_github_patch_types_do_not_overlap_phabricator_ones():
     # Each gates building its own artifact in publish_changes.
-    assert {"github.submit_patch"} == github.PATCH_ACTION_TYPES
+    assert {ActionType.GITHUB_SUBMIT_PATCH} == github.PATCH_ACTION_TYPES
     assert not github.PATCH_ACTION_TYPES & phabricator.PATCH_ACTION_TYPES

@@ -7,22 +7,15 @@ These tests make sure both use the same names.
 from app.action_handlers import email_handler
 from app.action_handlers.registry import (
     HANDLERS,
-    INTERNAL_ACTION_TYPES,
     PATCH_ACTION_TYPES,
 )
 from app.routers import runs
 from hackbot_runtime import changes
+from hackbot_runtime.action_types import ActionType
 from hackbot_runtime.actions import (
-    agents,
-    bugzilla,
     email,
-    feedback,
     github,
     phabricator,
-    repo,
-    slack,
-    testrail,
-    try_server,
 )
 
 
@@ -43,23 +36,25 @@ def test_patch_placeholder_matches_runtime():
 
 def test_action_types_match_handlers():
     runtime_action_types = {
-        agents.ACTION_TYPE,
-        bugzilla.ADD_ATTACHMENT_ACTION_TYPE,
-        bugzilla.ADD_COMMENT_ACTION_TYPE,
-        bugzilla.CREATE_BUG_ACTION_TYPE,
-        bugzilla.UPDATE_BUG_ACTION_TYPE,
-        email.ACTION_TYPE,
-        feedback.ACTION_TYPE,
-        github.ADD_COMMENT_ACTION_TYPE,
-        github.ADD_INLINE_COMMENTS_ACTION_TYPE,
-        github.SUBMIT_PATCH_ACTION_TYPE,
-        phabricator.ADD_COMMENT_ACTION_TYPE,
-        phabricator.MARK_INLINE_COMMENT_DONE_ACTION_TYPE,
-        phabricator.SUBMIT_PATCH_ACTION_TYPE,
-        phabricator.UPDATE_PATCH_ACTION_TYPE,
-        repo.BACKOUT_ACTION_TYPE,
-        slack.ACTION_TYPE,
-        testrail.ACTION_TYPE,
-        try_server.TRY_PUSH_ACTION_TYPE,
+        ActionType.AGENTS_START_RUN,
+        ActionType.BUGZILLA_ADD_ATTACHMENT,
+        ActionType.BUGZILLA_ADD_COMMENT,
+        ActionType.BUGZILLA_CREATE_BUG,
+        ActionType.BUGZILLA_UPDATE_BUG,
+        ActionType.EMAIL_SEND,
+        ActionType.FEEDBACK_REPORT_PROBLEM,
+        ActionType.GITHUB_ADD_COMMENT,
+        ActionType.GITHUB_ADD_INLINE_COMMENTS,
+        ActionType.GITHUB_SUBMIT_PATCH,
+        ActionType.PHABRICATOR_ADD_COMMENT,
+        ActionType.PHABRICATOR_MARK_INLINE_COMMENT_DONE,
+        ActionType.PHABRICATOR_SUBMIT_PATCH,
+        ActionType.PHABRICATOR_UPDATE_PATCH,
+        ActionType.PHABRICATOR_EDIT_REVISION,
+        ActionType.REPO_BACKOUT,
+        ActionType.SLACK_POST_MESSAGE,
+        ActionType.TESTRAIL_SUBMIT_TEST_PLAN,
+        ActionType.TRY_SERVER_PUSH,
     }
-    assert runtime_action_types == HANDLERS.keys() - INTERNAL_ACTION_TYPES
+
+    assert runtime_action_types == HANDLERS.keys()
