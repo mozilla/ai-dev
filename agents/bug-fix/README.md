@@ -68,7 +68,8 @@ With `ANTHROPIC_API_KEY`, `BUGZILLA_API_URL`, `BUGZILLA_API_KEY`, `PHABRICATOR_U
 and `PHABRICATOR_API_KEY` in a repo-root `.env`, from the repo root:
 
 ```sh
-BUG_ID=1234567 docker compose up bug-fix-agent --build
+cd agents/bug-fix
+BUG_ID=1234567 docker compose --env-file ../../.env up bug-fix-agent --build
 ```
 
 A local run records actions but doesn't apply them. Artifacts are written to

@@ -39,7 +39,7 @@ internal-aidev-plugins checkout's `plugins/perf`: compose mounts it, and runs
 use it instead of the baked-in plugin, with no rebuild. The log line `perf plugin
 at /plugins-local/perf` says when that is the case.
 
-Then build and run from this directory:
+From the repository root, build and run with:
 
 ```sh
 cd agents/perf-triage
@@ -49,8 +49,6 @@ GITHUB_TOKEN=$(gh auth token) docker compose build
 BUG_ID=1839859 docker compose run --rm perf-triage-agent
 ```
 
-The root `docker-compose.yml` includes this `compose.yml`, so
-`docker compose run --rm perf-triage-agent` also works from the repo root.
 `docker compose up` does not rebuild an existing image, so build again after
 changing code. The agent image needs no Firefox checkout or build. A run takes
 2-3 minutes; a bug that links a profile takes longer, because profiler-cli loads it

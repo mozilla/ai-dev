@@ -53,7 +53,8 @@ With `ANTHROPIC_API_KEY`, `BUGZILLA_API_URL` and `BUGZILLA_API_KEY` in a
 repo-root `.env`, from the repo root:
 
 ```sh
-BUG_ID=1234567 docker compose up autowebcompat-diagnosis-agent --build
+cd agents/autowebcompat-diagnosis
+BUG_ID=1234567 docker compose --env-file ../../.env up autowebcompat-diagnosis-agent --build
 ```
 
 The local compose file forwards only `BUG_ID` and `BUG_DATA`. Artifacts land

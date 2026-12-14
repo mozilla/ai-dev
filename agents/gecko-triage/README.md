@@ -326,7 +326,8 @@ With Docker, an Anthropic API key and a Bugzilla key in a gitignored `.env` at t
 root (see `agents/README.md`). Use a Bugzilla key that cannot read private comments:
 
 ```sh
-BUG_ID=<bug> TEAM=<team> docker compose up gecko-triage-agent --build
+cd agents/gecko-triage
+BUG_ID=<bug> TEAM=<team> docker compose --env-file ../../.env up gecko-triage-agent --build
 ```
 
 On the host without Docker (a dry run), the Claude Code CLI uses `ANTHROPIC_API_KEY` when
@@ -481,5 +482,4 @@ general rules name none of its components.
 
 `GeckoTriageInputs` in `services/hackbot-api/app/schemas.py`, a `gecko-triage` entry in
 `app/agents.py` (job `hackbot-agent-gecko-triage`), the UI list in
-`services/hackbot-ui/lib/agents.ts`, and the compose include in the root
-`docker-compose.yml`.
+`services/hackbot-ui/lib/agents.ts`. Local runs use this agent's [compose.yml](compose.yml).
