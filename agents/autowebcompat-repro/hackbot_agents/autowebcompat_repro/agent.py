@@ -7,6 +7,7 @@ text or a Bugzilla ``bug_id`` (read via Bugzilla broker).
 
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -573,6 +574,20 @@ async def run_autowebcompat_repro(
     Returns a :class:`AutowebcompatReproResult` on success; raises
     :class:`AgentError` if the agent ends in an error.
     """
+    if (
+        os.environ.get("HACKBOT_RUNNER") == "android"
+        and not android_emulator.available()
+    ):
+        kvm = "/dev/kvm"
+        avd = Path(os.environ.get("ANDROID_AVD_HOME", "/nonexistent"))
+        raise RuntimeError(
+            "DEBUG Android emulator unavailable: "
+            f"emulator={shutil.which('emulator')} adb={shutil.which('adb')} "
+            f"avds={sorted(p.name for p in avd.glob('*.avd')) if avd.is_dir() else None} "
+            f"uid={os.getuid()} groups={os.getgroups()} "
+            f"kvm_stat={os.stat(kvm) if os.path.exists(kvm) else None} "
+            f"kvm_rw={os.access(kvm, os.R_OK | os.W_OK)}"
+        )
     with Environment() as env, ExitStack() as resources:
         if not default_config.headless:
             env.start_xvfb()
