@@ -19,7 +19,11 @@ from bugbug.tools.code_review.review_state import (
     ThreadFeedback,
     build_review_state,
 )
-from bugbug.tools.core.data_types import CommentSeverity, InlineComment
+from bugbug.tools.core.data_types import (
+    CommentCategory,
+    CommentSeverity,
+    InlineComment,
+)
 from bugbug.tools.core.exceptions import LargeDiffError, RecursionLimitError
 from bugbug.tools.core.platforms.phabricator import (
     PhabricatorPatch,
@@ -42,6 +46,9 @@ class StoredThreadData:
 
     # Thumbs per comment, keyed by Phabricator comment id.
     feedback: Mapping[int, ThreadFeedback] = field(default_factory=dict)
+
+    # Category per comment, keyed by Phabricator comment id.
+    categories: Mapping[int, CommentCategory] = field(default_factory=dict)
 
 
 class ReviewProcessingError(Exception):
@@ -70,7 +77,8 @@ async def process_review(
 
     Args:
         review_request: The review request to process.
-        stored_threads: The thumbs on Review Helper comments on the revision.
+        stored_threads: The thumbs and categories of Review Helper comments on
+            the revision.
 
     Returns:
         A tuple of (generated comments, patch summary, general comment, review
@@ -107,7 +115,12 @@ async def process_review(
     tool = get_code_review_tool()
 
     try:
-        result = await tool.run(patch)
+        result = await tool.run(
+            patch,
+            review_state=(
+                review_state if settings.review_state_in_prompt_enabled else None
+            ),
+        )
     except LargeDiffError as e:
         raise ReviewProcessingError(
             "The diff size exceeds the current processing limits."
@@ -135,8 +148,8 @@ async def load_review_state(
 ) -> ReviewState | None:
     """Build the revision's review state, or return `None` when it is disabled.
 
-    The review does not read the state yet, so a failure to build it is logged
-    rather than failing the review.
+    A failure to build it is logged, and the review goes ahead without it, as it
+    did before the review state existed.
     """
     if not settings.review_state_enabled:
         logger.debug("The review state is disabled, skipping it.")
@@ -147,6 +160,7 @@ async def load_review_state(
             patch,
             include_human_comments=settings.review_state_include_human_comments,
             feedback=stored_threads.feedback,
+            categories=stored_threads.categories,
         )
     except Exception:
         logger.exception("Could not build the review state for %s.", patch.display_id)
@@ -174,7 +188,7 @@ def summarize_review_state(review_state: ReviewState | None) -> dict | None:
 async def load_stored_thread_data(
     db: AsyncSession, review_request: ReviewRequest
 ) -> StoredThreadData:
-    """Load the thumbs on Review Helper comments on the revision.
+    """Load the thumbs and categories of Review Helper comments on the revision.
 
     Nothing is loaded when the review state is disabled.
     """
@@ -183,7 +197,26 @@ async def load_stored_thread_data(
 
     return StoredThreadData(
         feedback=await load_thread_feedback(db, review_request),
+        categories=await load_thread_categories(db, review_request),
     )
+
+
+async def load_thread_categories(
+    db: AsyncSession, review_request: ReviewRequest
+) -> dict[int, CommentCategory]:
+    """Return the category of each Review Helper comment posted on the revision."""
+    stmt = (
+        select(GeneratedComment.platform_comment_id, GeneratedComment.category)
+        .join(ReviewRequest, ReviewRequest.id == GeneratedComment.review_request_id)
+        .where(
+            ReviewRequest.platform == review_request.platform,
+            ReviewRequest.revision_id == review_request.revision_id,
+            GeneratedComment.platform_comment_id.is_not(None),
+            GeneratedComment.category.is_not(None),
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+    return {comment_id: category for comment_id, category in rows}
 
 
 async def load_thread_feedback(
