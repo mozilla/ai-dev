@@ -53,6 +53,10 @@ class AgentSpec:
     # reported as an error. Agents that may legitimately finish without acting (or
     # without Phabricator submission tools) must not set it.
     expects_actions: bool = False
+    # Whether this agent's `phabricator.submit_patch` revisions are filed ready for
+    # review. Off by default: new revisions are filed as drafts, so an engineer can
+    # commandeer them and submit for review.
+    submit_patches_for_review: bool = False
     # How long an execution may run; the API-wide default when unset.
     execution_timeout_seconds: int | None = None
     # The one GitHub repository ("owner/repo") this agent's `github.submit_patch`
@@ -61,6 +65,18 @@ class AgentSpec:
     # be the repository of the agent's `[source].repo_url`, since its commit is
     # built on that checkout.
     github_repository: str | None = None
+
+
+DEFAULT_RUNNER = "default"
+
+
+def runner_job_name(agent: AgentSpec, runner: str) -> str:
+    """The Cloud Run Job of one of the agent's runners, without the suffix.
+
+    ``default`` is the agent's own Job; any other runner's adds ``--<runner>``,
+    as Terraform names it.
+    """
+    return agent.job_name if runner == DEFAULT_RUNNER else f"{agent.job_name}--{runner}"
 
 
 def model_to_env(inputs: BaseModel) -> dict[str, str]:
@@ -177,6 +193,8 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         # held under every value of the inputs the bug left open (findings.auto_apply).
         auto_apply_actions=True,
         auto_apply_requires_consent=True,
+        # The #perf-triage notice is how anyone learns a run was held or failed.
+        always_apply_actions=frozenset({"slack.post_message"}),
     ),
     "test-repair": AgentSpec(
         name="test-repair",
@@ -233,6 +251,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         job_name="hackbot-agent-autowebcompat-intervention",
         input_schema=AutowebcompatInterventionInputs,
         auto_apply_actions=True,
+        submit_patches_for_review=True,
     ),
     "dataset-eval": AgentSpec(
         name="dataset-eval",

@@ -57,6 +57,7 @@ services:
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - PORT=8000
     ports:
       - target: 8000
@@ -68,10 +69,13 @@ services:
     build:
       context: .
       dockerfile: services/bugbug-api/Dockerfile.bg_worker
+      args:
+        - TASKCLUSTER_ROOT_URL
     image: mozilla/bugbug-http-service-bg-worker
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
 
   bugbug-spawn-pipeline:
     build:

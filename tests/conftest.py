@@ -5,13 +5,23 @@
 
 import os
 import shutil
+from compression import zstd
 
 import pytest
-import zstandard
 
 from bugbug import bugzilla, repository
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+# A fake deployment, so that tests don't depend on where they run.
+TEST_TASKCLUSTER_ROOT_URL = "https://tc.example.com"
+
+
+@pytest.fixture(autouse=True)
+def taskcluster_root_url(monkeypatch):
+    monkeypatch.setenv("TASKCLUSTER_ROOT_URL", TEST_TASKCLUSTER_ROOT_URL)
+    monkeypatch.delenv("BUGBUG_INDEX_ROOT_URL", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -46,8 +56,6 @@ def get_fixture_path():
 def mock_zst():
     def create_zst_file(db_path, content=b'{"Hello": "World"}'):
         with open(db_path, "wb") as output_f:
-            cctx = zstandard.ZstdCompressor()
-            with cctx.stream_writer(output_f) as compressor:
-                compressor.write(content)
+            output_f.write(zstd.compress(content))
 
     return create_zst_file

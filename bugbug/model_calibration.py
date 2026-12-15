@@ -10,6 +10,7 @@ from typing import Sequence
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.frozen import FrozenEstimator
 from sklearn.model_selection import train_test_split
 
 
@@ -33,11 +34,11 @@ def fit_isotonic_breakpoints(
     )
 
 
-class IsotonicRegressionCalibrator(BaseEstimator, ClassifierMixin):
+class IsotonicRegressionCalibrator(ClassifierMixin, BaseEstimator):
     def __init__(self, base_clf):
         self.base_clf = base_clf
         self.calibrated_clf = CalibratedClassifierCV(
-            base_clf, cv="prefit", method="isotonic"
+            FrozenEstimator(base_clf), method="isotonic"
         )
 
     def fit(self, X_train, y_train, sample_weight=None):
@@ -49,6 +50,8 @@ class IsotonicRegressionCalibrator(BaseEstimator, ClassifierMixin):
         )
         self.base_clf.fit(X_train, y_train, sample_weight=w_train)
         self.calibrated_clf.fit(X_val, y_val, sample_weight=w_val)
+        self.classes_ = self.calibrated_clf.classes_
+        return self
 
     def predict(self, X):
         return self.calibrated_clf.predict(X)

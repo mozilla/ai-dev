@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from compression import zstd
 from datetime import datetime, timezone
 from logging import INFO, basicConfig, getLogger
 
@@ -20,7 +21,6 @@ import hglib
 import pytest
 import responses
 import rs_parsepatch
-import zstandard
 from dateutil.relativedelta import relativedelta
 
 from bugbug import commit_features, repository, rust_code_analysis_server
@@ -337,6 +337,29 @@ def test_hg_modified_files(fake_hg_repo, tmp_path):
     repository.close_component_mapping()
 
 
+def test_get_ignore_revs(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+    repository._read_ignore_revs.cache_clear()
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + " # Reformat\n")
+    commit(hg, "Bug 1 - Ignore a. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    # The file is only read again when it changes.
+    add_file(hg, local, "file1", "1\n")
+    commit(hg, "Bug 2 - Prova. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + "\n" + "b" * 40 + "\n")
+    commit(hg, "Bug 3 - Ignore b. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+
+
 def test_refresh_backouts_and_ignored(fake_hg_repo):
     hg, local, remote = fake_hg_repo
 
@@ -589,8 +612,6 @@ def test_hg_log(fake_hg_repo):
 
 
 def test_download_coverage_mapping() -> None:
-    cctx = zstandard.ZstdCompressor()
-
     responses.add(
         responses.HEAD,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
@@ -602,7 +623,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(json.dumps({}).encode("ascii")),
+        body=zstd.compress(json.dumps({}).encode("ascii")),
     )
 
     repository.download_coverage_mapping()
@@ -619,7 +640,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(
+        body=zstd.compress(
             json.dumps(
                 {
                     "revision1": {
@@ -804,11 +825,10 @@ def test_download_commits(fake_hg_repo):
         headers={"ETag": "123"},
     )
 
-    cctx = zstandard.ZstdCompressor()
     coverage_mapping = {revision1: None}
 
     def request_callback(request):
-        return 200, {}, cctx.compress(json.dumps(coverage_mapping).encode("ascii"))
+        return 200, {}, zstd.compress(json.dumps(coverage_mapping).encode("ascii"))
 
     responses.add_callback(
         responses.GET,
@@ -3522,11 +3542,22 @@ new file mode 100644
 +line3
 """
 
+    # Move the working directory away from the base, as it is not updated to it.
+    add_file(hg, local, "other.txt", "other content\n")
+    other_rev = commit(hg, "Other commit")
+
     # Apply the patch
     revs = repository.import_commits(local, base_rev, patch)
 
     # Verify we got all three commits
     assert len(revs) == 3
+
+    # The commits are on top of the base, and the working directory is unchanged.
+    parent = hg.log(revrange=b"parents(min(%s))" % b"+".join(revs))[0]
+    assert parent.node.decode("ascii") == base_rev
+    assert hg.log(revrange=b".")[0].node.decode("ascii") == other_rev
+    assert not os.path.exists(os.path.join(local, "file1.txt"))
+    assert hg.status() == []
 
     # Verify the commits are in order (oldest to newest)
     commits = repository.hg_log(hg, revs)
