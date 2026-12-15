@@ -8,8 +8,7 @@ import type { AttachmentUploadFile } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 // POST /api/agents/:agent/attachments  { files: [{ name, size, content_type }] }
-// Returns a signed upload URL per file. The browser then PUTs each file
-// straight to GCS and starts the run with the returned keys.
+// Returns a signed upload URL per file, for the browser to upload to directly.
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ agent: string }> }

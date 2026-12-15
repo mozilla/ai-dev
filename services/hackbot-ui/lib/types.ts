@@ -61,15 +61,12 @@ export interface RunRef {
   status: RunStatus;
 }
 
-// A file the browser is about to upload, as hackbot-api expects it.
 export interface AttachmentUploadFile {
   name: string;
   size: number;
   content_type?: string;
 }
 
-// Where to PUT one file, the exact headers to send, and the key to start the
-// run with.
 export interface AttachmentUpload {
   name: string;
   key: string;
