@@ -13,7 +13,7 @@ import multiprocessing as mp
 import pickle
 import random
 import statistics
-from functools import reduce
+from functools import cache, reduce
 from typing import Any, Callable, Collection, Iterable, Mapping, Sequence, Set
 
 import numpy as np
@@ -54,6 +54,7 @@ def get_commit_map(
     return commit_map
 
 
+@cache
 def _get_cost(config: str) -> int:
     # Configurations on cloud workers are ordered by machine time, configurations on
     # hardware workers are more expensive and ordered by the size of their pool.
@@ -245,7 +246,7 @@ def reduce_configs(
         return pickle.loads(failing_together[key])
 
     solver = pywraplp.Solver(
-        "select_configs", pywraplp.Solver.CBC_MIXED_INTEGER_PROGRAMMING
+        "select_configs", pywraplp.Solver.SCIP_MIXED_INTEGER_PROGRAMMING
     )
 
     task_vars = {task: solver.BoolVar(task) for task in tasks}
@@ -304,7 +305,7 @@ def select_configs(
     groups = [group for group in all_groups if group not in high_confidence_groups]
 
     solver = pywraplp.Solver(
-        "select_configs", pywraplp.Solver.CBC_MIXED_INTEGER_PROGRAMMING
+        "select_configs", pywraplp.Solver.SCIP_MIXED_INTEGER_PROGRAMMING
     )
 
     config_vars = {config: solver.BoolVar(config) for config in all_configs}
@@ -517,7 +518,7 @@ def merge_tied_bands(
     merged_thresholds: list[float] = []
     merged_rates: list[float] = []
     merged_weights: list[float] = []
-    for i, (threshold, rate) in enumerate(zip(thresholds, rates)):
+    for i, (threshold, rate) in enumerate(zip(thresholds, rates, strict=False)):
         weight = counts[i + 1] - counts[i]
         if merged_thresholds and merged_thresholds[-1] == threshold:
             merged_rates[-1] = (
@@ -943,7 +944,11 @@ class TestSelectModel(Model):
         thresholds, rates = calibration
         return {
             name: next(
-                (rate for t, rate in zip(thresholds, rates) if confidence >= t),
+                (
+                    rate
+                    for t, rate in zip(thresholds, rates, strict=False)
+                    if confidence >= t
+                ),
                 rates[-1],
             )
             for name, confidence in confidences.items()
@@ -1074,7 +1079,7 @@ class TestSelectModel(Model):
         probs = self.classify(commit_tests, probabilities=True)
         return {
             commit_test["test_job"]["name"]: math.floor(prob * 100) / 100
-            for commit_test, prob in zip(commit_tests, probs[:, 1])
+            for commit_test, prob in zip(commit_tests, probs[:, 1], strict=True)
         }
 
     def evaluation(self) -> None:
@@ -1120,10 +1125,7 @@ class TestSelectModel(Model):
                 _push_runnables,
                 possible_regressions,
                 likely_regressions,
-            ) in tqdm(push_data_iter(), total=push_data_count):
-                if revisions[0] not in test_pushes:
-                    continue
-
+            ) in tqdm(push_data_iter(test_pushes.keys()), total=len(test_pushes)):
                 test_pushes[revisions[0]]["config_group_failures"] = (
                     possible_regressions + likely_regressions
                 )
@@ -1252,7 +1254,9 @@ class TestSelectModel(Model):
                     "Calibration (runnables per push: confidence threshold -> failure rate): %s",
                     ", ".join(
                         f"{c:g}: {t:.2f} -> {r:.4f}"
-                        for c, t, r in zip(CALIBRATION_COUNTS, band_thresholds, rates)
+                        for c, t, r in zip(
+                            CALIBRATION_COUNTS, band_thresholds, rates, strict=False
+                        )
                     )
                     + f", below: {rates[-1]:.4f}",
                 )

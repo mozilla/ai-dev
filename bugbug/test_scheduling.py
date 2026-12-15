@@ -3,9 +3,11 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import array
 import bisect
 import collections
 import dataclasses
+import functools
 import glob
 import itertools
 import json
@@ -38,11 +40,19 @@ from typing import (
     cast,
 )
 
+import numpy as np
 import orjson
+import scipy.sparse
 from tqdm import tqdm
 
 from bugbug import build_platforms, db, repository
-from bugbug.utils import ExpQueue, LMDBDict, get_session, get_user_agent
+from bugbug.utils import (
+    ExpQueue,
+    LMDBDict,
+    get_session,
+    get_user_agent,
+    lazy_index_url,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -65,14 +75,18 @@ PAST_FAILURES_LABEL_DB = "past_failures_label.lmdb.tar.zst"
 FAILING_TOGETHER_LABEL_DB = "failing_together_label.lmdb.tar.zst"
 db.register(
     TEST_LABEL_SCHEDULING_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_label_scheduling_history.latest/artifacts/public/test_label_scheduling_history.pickle.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_label_scheduling_history.latest/artifacts/public/test_label_scheduling_history.pickle.zst"
+    ),
     13,
     [PAST_FAILURES_LABEL_DB, FAILING_TOGETHER_LABEL_DB],
 )
 PUSH_DATA_LABEL_DB = "data/push_data_label.json"
 db.register(
     PUSH_DATA_LABEL_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_label_scheduling_history_push_data.latest/artifacts/public/push_data_label.json.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_label_scheduling_history_push_data.latest/artifacts/public/push_data_label.json.zst"
+    ),
     1,
 )
 
@@ -87,14 +101,18 @@ TOUCHED_TOGETHER_RECENT_COMMITS = 10000
 TOUCHED_TOGETHER_RECENT_MARGIN = 2000
 db.register(
     TEST_GROUP_SCHEDULING_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_group_scheduling_history.latest/artifacts/public/test_group_scheduling_history.pickle.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_group_scheduling_history.latest/artifacts/public/test_group_scheduling_history.pickle.zst"
+    ),
     2,
     [PAST_FAILURES_GROUP_DB, TOUCHED_TOGETHER_DB],
 )
 PUSH_DATA_GROUP_DB = "data/push_data_group.json"
 db.register(
     PUSH_DATA_GROUP_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_group_scheduling_history_push_data.latest/artifacts/public/push_data_group.json.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_group_scheduling_history_push_data.latest/artifacts/public/push_data_group.json.zst"
+    ),
     1,
 )
 
@@ -103,14 +121,18 @@ PAST_FAILURES_CONFIG_GROUP_DB = "past_failures_config_group.lmdb.tar.zst"
 FAILING_TOGETHER_CONFIG_GROUP_DB = "failing_together_config_group.lmdb.tar.zst"
 db.register(
     TEST_CONFIG_GROUP_SCHEDULING_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_config_group_scheduling_history.latest/artifacts/public/test_config_group_scheduling_history.pickle.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_config_group_scheduling_history.latest/artifacts/public/test_config_group_scheduling_history.pickle.zst"
+    ),
     20,
     [PAST_FAILURES_CONFIG_GROUP_DB, FAILING_TOGETHER_CONFIG_GROUP_DB],
 )
 PUSH_DATA_CONFIG_GROUP_DB = "data/push_data_config_group.json"
 db.register(
     PUSH_DATA_CONFIG_GROUP_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_test_config_group_scheduling_history_push_data.latest/artifacts/public/push_data_config_group.json.zst",
+    lazy_index_url(
+        "project.bugbug.data_test_config_group_scheduling_history_push_data.latest/artifacts/public/push_data_config_group.json.zst"
+    ),
     1,
 )
 
@@ -227,6 +249,8 @@ def get_full_graph_tasks(content: bytes, labels: set[str]) -> dict[str, dict]:
     return tasks
 
 
+# The same few thousand task names recur in every push.
+@functools.cache
 def rename_task(task: str) -> str:
     # https://bugzilla.mozilla.org/show_bug.cgi?id=1602863
     task = task.replace("test-linux64", "test-linux1804-64")
@@ -285,6 +309,7 @@ def rename_runnables(
 CONFIG_SELECT_MAX_LATER = 100
 
 
+@functools.cache
 def config_platform_family(config: str) -> str:
     """The platform of a config without its version (e.g. macosx for test-macosx1500-aarch64/debug-*).
 
@@ -295,6 +320,7 @@ def config_platform_family(config: str) -> str:
     return match.group(0) if match else ""
 
 
+@functools.cache
 def config_tokens(config: str) -> tuple[str, ...]:
     """The tokens of a config (split on "-" and "/"), without numbers and the suite placeholder.
 
@@ -312,6 +338,7 @@ def config_tokens(config: str) -> tuple[str, ...]:
     return tokens + (family,) if family and family not in tokens else tokens
 
 
+@functools.cache
 def config_platform_token(config: str) -> str:
     """The platform token of a config (e.g. windows11 for test-windows11-64-25h2/debug-*)."""
     tokens = config_tokens(config)
@@ -463,6 +490,14 @@ def get_config_select_regressions(
         ]
     ] = []
     failures_at: dict[int, dict[Group, set[str]]] = {}
+    # The first push after the culprit each config ran the group on. The windows (see below) are
+    # only known at the end, but they're at most CONFIG_SELECT_MAX_LATER pushes long: runs are
+    # recorded for the culprits of the last CONFIG_SELECT_MAX_LATER pushes, and those after the
+    # window are dropped at the end.
+    later_runs: dict[tuple[int, Group], dict[str, int]] = collections.defaultdict(dict)
+    recent_culprits: collections.deque[tuple[int, dict[Group, set[str]]]] = (
+        collections.deque()
+    )
     for index, push in enumerate(push_data_factory()):
         (
             revisions,
@@ -473,46 +508,31 @@ def get_config_select_regressions(
         ) = push
         for revision in revisions:
             rev_index[revision] = index
+
+        while (
+            recent_culprits and recent_culprits[0][0] < index - CONFIG_SELECT_MAX_LATER
+        ):
+            recent_culprits.popleft()
+        runs = _configs_by_group(push_tasks)
+        for culprit, culprit_failed in recent_culprits:
+            for group in culprit_failed.keys() & runs.keys():
+                for config in runs[group]:
+                    later_runs[(culprit, group)].setdefault(config, index)
+
         if possible_regressions or likely_regressions:
             failed = _configs_by_group(
                 tuple(possible_regressions) + tuple(likely_regressions)
             )
             failures_at[index] = failed
-            culprits.append(
-                (
-                    index,
-                    tuple(revisions),
-                    fix_revision,
-                    failed,
-                    _configs_by_group(push_tasks),
-                )
-            )
+            culprits.append((index, tuple(revisions), fix_revision, failed, runs))
+            recent_culprits.append((index, failed))
 
-    # Later pushes whose runs we need: push index -> group -> culprit indices.
-    needed: dict[int, dict[Group, set[int]]] = collections.defaultdict(
-        lambda: collections.defaultdict(set)
-    )
     windows: dict[int, range] = {}
-    for index, _, fix_revision, failed, _ in culprits:
+    for index, _, fix_revision, _, _ in culprits:
         end = index + 1
         if fix_revision in rev_index and rev_index[fix_revision] > index:
             end = min(rev_index[fix_revision], index + CONFIG_SELECT_MAX_LATER + 1)
         windows[index] = range(index + 1, end)
-        for later in windows[index]:
-            for group in failed:
-                needed[later][group].add(index)
-
-    # The first push of the window each config ran the group on.
-    later_runs: dict[tuple[int, Group], dict[str, int]] = collections.defaultdict(dict)
-    for index, push in enumerate(push_data_factory()):
-        groups_needed = needed.get(index)
-        if groups_needed is None:
-            continue
-
-        for group, configs in _configs_by_group(push[2]).items():
-            for culprit in groups_needed.get(group, ()):
-                for config in configs:
-                    later_runs[(culprit, group)].setdefault(config, index)
 
     regressions = []
     for index, culprit_revs, _, failed, culprit_runs in culprits:
@@ -524,7 +544,8 @@ def get_config_select_regressions(
             passed = culprit_runs.get(group, set()) | {
                 config
                 for config, first_run in later_runs.get((index, group), {}).items()
-                if first_failure.get(config, first_run + 1) > first_run
+                if first_run < windows[index].stop
+                and first_failure.get(config, first_run + 1) > first_run
             }
             regressions.append(
                 ConfigSelectRegression(
@@ -541,7 +562,7 @@ def get_config_select_regressions(
 
 def get_push_data(
     granularity: str,
-) -> tuple[Callable[[], Iterator[PushResult]], int, tuple[Runnable, ...]]:
+) -> tuple[Callable[..., Iterator[PushResult]], int, tuple[Runnable, ...]]:
     if granularity == "label":
         push_data_db = PUSH_DATA_LABEL_DB
     elif granularity == "group":
@@ -599,7 +620,9 @@ def get_push_data(
     all_runnables_set = set(all_runnables)
     logger.info("%d runnables run in the last 28 pushes", len(all_runnables_set))
 
-    def push_data_iter() -> Iterator[PushResult]:
+    # Pass `revs` to only get the pushes whose first revision is in it, skipping the renaming
+    # and filtering of the others.
+    def push_data_iter(revs: Set[str] | None = None) -> Iterator[PushResult]:
         return (
             (
                 revisions,
@@ -623,6 +646,7 @@ def get_push_data(
             for revisions, fix_revision, push_tasks, possible_regressions, likely_regressions in db.read(
                 push_data_db
             )
+            if revs is None or revisions[0] in revs
         )
 
     if granularity == "config_group":
@@ -765,6 +789,10 @@ def close_failing_together_db(granularity: str) -> None:
     failing_together.pop(granularity)
 
 
+# How many pushes to count at once, to bound the memory used for the matrices.
+FAILING_TOGETHER_CHUNK_SIZE = 1000
+
+
 def generate_failing_together_probabilities(
     granularity: str,
     push_data: Iterator[PushResult],
@@ -776,54 +804,125 @@ def generate_failing_together_probabilities(
 
     remove_failing_together_db(granularity)
 
-    count_runs: collections.Counter = collections.Counter()
-    count_single_failures: collections.Counter = collections.Counter()
-    count_both_failures: collections.Counter = collections.Counter()
+    # Each row of the "ran" and "failed" matrices is a push (or, at config/group
+    # granularity, a manifest in a push) and each column is a runnable. The number
+    # of rows where two runnables both ran (or failed) is then a matrix product,
+    # which is much faster than counting each couple of each push in Python.
+    runnable_ids: dict[Runnable, int] = {}
+    push_sizes: array.array = array.array("i")
+    cols: array.array = array.array("i")
+    failed: array.array = array.array("b")
+    # The manifest of each runnable, at config/group granularity.
+    group_ids: dict[Group, int] = {}
+    runnable_groups: array.array = array.array("i")
 
-    def count_runs_and_failures(tasks):
-        for task1, task2 in itertools.combinations(sorted(tasks), 2):
-            count_runs[(task1, task2)] += 1
+    runs = scipy.sparse.csr_array((0, 0), dtype=np.int32)
+    both_failures = scipy.sparse.csr_array((0, 0), dtype=np.int32)
+    failed_ran = scipy.sparse.csr_array((0, 0), dtype=np.int32)
 
-            if task1 in failures:
-                if task2 in failures:
-                    count_both_failures[(task1, task2)] += 1
-                else:
-                    count_single_failures[(task1, task2)] += 1
-            elif task2 in failures:
-                count_single_failures[(task1, task2)] += 1
+    def count_chunk() -> None:
+        nonlocal runs, both_failures, failed_ran
+        # Pushes with no runnables add no couples.
+        if not cols:
+            del push_sizes[:]
+            return
 
-    all_available_configs: Set[str] = set()
-    available_configs_by_group: dict[Group, Set[str]] = collections.defaultdict(set)
+        col_array = np.array(cols, dtype=np.int32)
+        row_array = np.repeat(np.arange(len(push_sizes)), push_sizes)
+        if granularity == "config_group":
+            for _config, group in itertools.islice(
+                runnable_ids, len(runnable_groups), None
+            ):
+                runnable_groups.append(
+                    group_ids.setdefault(Group(group), len(group_ids))
+                )
+            groups = np.array(runnable_groups, dtype=np.int64)[col_array]
+            _, row_array = np.unique(
+                row_array * len(group_ids) + groups, return_inverse=True
+            )
+        failed_mask = np.array(failed, dtype=bool)
 
-    for (
+        shape = (int(row_array.max()) + 1, len(runnable_ids))
+        ran_matrix = scipy.sparse.csc_array(
+            (np.ones(len(col_array), dtype=np.int32), (row_array, col_array)),
+            shape=shape,
+        )
+        failed_matrix = scipy.sparse.csc_array(
+            (
+                np.ones(int(failed_mask.sum()), dtype=np.int32),
+                (row_array[failed_mask], col_array[failed_mask]),
+            ),
+            shape=shape,
+        )
+
+        for total in (runs, both_failures, failed_ran):
+            total.resize((shape[1], shape[1]))
+        runs = runs + ran_matrix.T @ ran_matrix
+        both_failures = both_failures + failed_matrix.T @ failed_matrix
+        failed_ran = failed_ran + failed_matrix.T @ ran_matrix
+
+        del push_sizes[:], cols[:], failed[:]
+
+    for i, (
         revisions,
         _fix_revision,
         tasks,
         likely_regressions,
         candidate_regressions,
-    ) in tqdm(push_data, total=push_data_count):
+    ) in enumerate(tqdm(push_data, total=push_data_count)):
         failures = set(likely_regressions + candidate_regressions)
         all_tasks_set = set(tasks) | failures
-        all_tasks = list(all_tasks_set)
 
-        # At config/group granularity, only consider redundancy between the same manifest
-        # on different configurations, and not between manifests too.
-        if granularity == "config_group":
-            all_available_configs.update(config for config, group in all_tasks)
-            for config, group in all_tasks:
-                available_configs_by_group[group].add(config)
-
-            groups = itertools.groupby(
-                sorted(all_tasks, key=lambda x: x[1]), key=lambda x: x[1]
-            )
-            for _manifest, group_tasks in groups:
-                count_runs_and_failures(group_tasks)
+        cols.extend(
+            [runnable_ids.setdefault(task, len(runnable_ids)) for task in all_tasks_set]
+        )
+        push_sizes.append(len(all_tasks_set))
+        if failures:
+            failed.extend([task in failures for task in all_tasks_set])
         else:
-            all_available_configs |= all_tasks_set
-            count_runs_and_failures(all_tasks)
+            failed.frombytes(bytes(len(all_tasks_set)))
+
+        if i % FAILING_TOGETHER_CHUNK_SIZE == FAILING_TOGETHER_CHUNK_SIZE - 1:
+            count_chunk()
 
         if up_to is not None and revisions[0] == up_to:
             break
+
+    count_chunk()
+
+    all_available_configs: Set[str] = set()
+    available_configs_by_group: dict[Group, Set[str]] = collections.defaultdict(set)
+    if granularity == "config_group":
+        for config, group in runnable_ids:
+            all_available_configs.add(config)
+            available_configs_by_group[Group(group)].add(config)
+    else:
+        all_available_configs = cast(Set[str], set(runnable_ids))
+
+    # Couples are made of runnables in sorted order.
+    runnables = list(runnable_ids)
+    rank = np.empty(len(runnables), dtype=np.int64)
+    rank[sorted(range(len(runnables)), key=runnables.__getitem__)] = np.arange(
+        len(runnables)
+    )
+
+    def to_counter(matrix: scipy.sparse.csr_array) -> collections.Counter:
+        entries = matrix.tocoo()
+        keep = (rank[entries.row] < rank[entries.col]) & (entries.data != 0)
+        return collections.Counter(
+            {
+                (runnables[task1], runnables[task2]): count
+                for task1, task2, count in zip(
+                    entries.row[keep].tolist(),
+                    entries.col[keep].tolist(),
+                    entries.data[keep].tolist(),
+                )
+            }
+        )
+
+    count_runs = to_counter(runs)
+    count_both_failures = to_counter(both_failures)
+    count_single_failures = to_counter(failed_ran + failed_ran.T - 2 * both_failures)
 
     stats = {}
 

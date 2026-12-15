@@ -3,16 +3,18 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import copy
 import json
 import os
 import pickle
+import random
 from datetime import datetime
 
 import pytest
 import requests
 import responses
 
-from bugbug import utils
+from bugbug import db, utils
 
 
 def test_split_tuple_iterator():
@@ -25,6 +27,71 @@ def test_split_tuple_iterator():
     assert list(y) == ["label1", "label2", "label3"]
     assert list(X()) == ["val1", "val2", "val3"]
     assert list(y) == ["label1", "label2", "label3"]
+
+
+def test_exp_commits():
+    c = utils.ExpCommits(10, 3)
+    assert c[10] == []
+    c.append(10, "a")
+    c.append(10, "b")
+    assert c[10] == ["a", "b"]
+    assert c[9] == []
+    c.append(11, "c")
+    assert c[11] == ["a", "b", "c"]
+    assert c[12] == ["a", "b", "c"]
+    assert c[10] == ["a", "b"]
+    c.append(12, "d")
+    assert c[12] == ["a", "b", "c", "d"]
+    assert c[11] == ["a", "b", "c"]
+    assert c[10] == ["a", "b"]
+
+    copied = copy.deepcopy(c)
+    copied.append(12, "e")
+    assert copied[12] == ["a", "b", "c", "d", "e"]
+    assert c[12] == ["a", "b", "c", "d"]
+
+    loaded = pickle.loads(pickle.dumps(c))
+    assert loaded[11] == ["a", "b", "c"]
+    assert loaded[12] == ["a", "b", "c", "d"]
+
+    with pytest.raises(AssertionError):
+        c.append(11, "f")
+
+
+@pytest.mark.parametrize("skipped_days", [1, 2, 3, 5])
+def test_exp_queue_skipped_days(skipped_days):
+    q = utils.ExpQueue(9, 4, 0)
+    q[9] = 1
+    q[10] = 2
+    day = 10 + skipped_days + 1
+    q[day] = 3
+
+    assert q[day] == 3
+    for skipped_day in range(max(day - 3, 11), day):
+        assert q[skipped_day] == 2
+    if day - 3 <= 10:
+        assert q[10] == 2
+    if day - 3 <= 9:
+        assert q[9] == 1
+
+
+def test_exp_queue_random():
+    # Each day has the value set on the last day up to it, or the default value.
+    rng = random.Random(0)
+    for _ in range(1000):
+        maxlen = rng.randint(1, 12)
+        q = utils.ExpQueue(rng.randint(0, 30), maxlen, 0)
+        values_by_day: dict[int, int] = {}
+        day = q.last_day
+        for _ in range(rng.randint(1, 20)):
+            day += rng.choice([0, 1, 2, 3, rng.randint(0, 3 * maxlen)])
+            q[day] = values_by_day[day] = rng.randint(1, 1000)
+            for read_day in range(max(q.start_day, 0), day + 3):
+                expected = max(
+                    ((d, v) for d, v in values_by_day.items() if d <= read_day),
+                    default=(None, 0),
+                )[1]
+                assert q[read_day] == expected
 
 
 def test_exp_queue():
@@ -432,3 +499,31 @@ def test_parse_timestamp_handles_zones() -> None:
     assert utils.parse_timestamp(None) is None
     assert utils.parse_timestamp("") is None
     assert utils.utcnow().tzinfo == timezone.utc
+
+
+def test_index_url_uses_taskcluster_root_url(monkeypatch):
+    monkeypatch.setenv("TASKCLUSTER_ROOT_URL", "https://tc.example.com/")
+    assert (
+        utils.index_url("project.bugbug.x.latest/artifacts/public/y")
+        == "https://tc.example.com/api/index/v1/task/project.bugbug.x.latest/artifacts/public/y"
+    )
+
+
+def test_index_url_override(monkeypatch):
+    monkeypatch.setenv("BUGBUG_INDEX_ROOT_URL", "https://other.example.com")
+    assert utils.index_url("a").startswith("https://other.example.com/api/index/")
+
+
+def test_index_url_requires_taskcluster_root_url(monkeypatch, caplog):
+    monkeypatch.delenv("TASKCLUSTER_ROOT_URL")
+    with pytest.raises(RuntimeError, match="TASKCLUSTER_ROOT_URL must be set"):
+        utils.index_url("a")
+    assert "TASKCLUSTER_ROOT_URL is not set" in caplog.text
+
+
+def test_registered_db_url_is_resolved_when_used(monkeypatch):
+    db.register("data/lazy.json", utils.lazy_index_url("project.bugbug.lazy"), 1)
+    monkeypatch.setenv("TASKCLUSTER_ROOT_URL", "https://tc.example.com")
+    assert db.get_url("data/lazy.json") == (
+        "https://tc.example.com/api/index/v1/task/project.bugbug.lazy"
+    )

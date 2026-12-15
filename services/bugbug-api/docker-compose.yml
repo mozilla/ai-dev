@@ -15,6 +15,7 @@ services:
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - REDIS_URL=redis://redis:6379/0
       - PORT=8000
       - PULSE_USER
@@ -32,10 +33,13 @@ services:
     build:
       context: ../..
       dockerfile: services/bugbug-api/Dockerfile.bg_worker
+      args:
+        - TASKCLUSTER_ROOT_URL
     image: mozilla/bugbug-http-service-bg-worker
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - REDIS_URL=redis://redis:6379/0
       - BUGBUG_ALLOW_MISSING_MODELS
       - BUGBUG_REPO_DIR

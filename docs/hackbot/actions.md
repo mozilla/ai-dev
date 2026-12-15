@@ -35,23 +35,24 @@ record in its `config.py` and passes them to `actions_server_for`, which builds 
 carrying only those. `bug-fix`, for instance, allows `phabricator.submit_patch` on a fresh
 triage run but swaps it for `phabricator.update_patch` on a follow-up.
 
-| Action type                  | Records the intent to…                     | Params                                                          |
-| ---------------------------- | ------------------------------------------ | --------------------------------------------------------------- |
-| `bugzilla.update_bug`        | Change a bug's fields                      | `bug_id`, `changes`                                             |
-| `bugzilla.add_comment`       | Comment on a bug                           | `bug_id`, `text`, `is_private`                                  |
-| `bugzilla.add_attachment`    | Attach a file to a bug                     | `bug_id`, + a `file` attachment                                 |
-| `bugzilla.create_bug`        | File a new bug                             | the new bug's fields, `ref`                                     |
-| `phabricator.submit_patch`   | Deliver a fix as a **new** revision        | `bug_id`, `title`, `summary`, `test_plan`, `parent_revision_id` |
-| `phabricator.update_patch`   | Add a new diff to an **existing** revision | `revision_id`, `title`, `summary`, `test_plan`                  |
-| `phabricator.add_comment`    | Reply on a revision without changing code  | `revision_id`, `text`                                           |
-| `github.add_comment`         | Comment on a pull request conversation     | `repo`, `pull_number`, `text`                                   |
-| `github.add_inline_comments` | Review a pull request with inline comments | `repo`, `pull_number`, `comments`, `summary`                    |
-| `github.submit_patch`        | Deliver a fix as a **new** pull request    | `title`, `body`                                                 |
-| `testrail.submit_test_plan`  | Submit a generated test plan to TestRail   | the validated feature + test cases                              |
-| `slack.post_message`         | Post a message to Slack                    | `channel`, `text`                                               |
-| `email.send`                 | Email a report about the run               | `to`, `subject`, `body_markdown`                                |
-| `feedback.report_problem`    | Report a problem to the Hackbot developers | `severity`, `title`, `message`                                  |
-| `agents.start_run`           | Start another agent on this run's output   | `agent`                                                         |
+| Action type                  | Records the intent to…                     | Params                                                                       |
+| ---------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------- |
+| `bugzilla.update_bug`        | Change a bug's fields                      | `bug_id`, `changes`                                                          |
+| `bugzilla.add_comment`       | Comment on a bug                           | `bug_id`, `text`, `is_private`                                               |
+| `bugzilla.add_attachment`    | Attach a file to a bug                     | `bug_id`, + a `file` attachment                                              |
+| `bugzilla.create_bug`        | File a new bug                             | the new bug's fields, `ref`                                                  |
+| `phabricator.submit_patch`   | Deliver a fix as a **new** revision        | `bug_id`, `title`, `summary`, `test_plan`, `parent_revision_id`, `reviewers` |
+| `phabricator.update_patch`   | Add a new diff to an **existing** revision | `revision_id`, `title`, `summary`, `test_plan`                               |
+| `phabricator.add_comment`    | Reply on a revision without changing code  | `revision_id`, `text`                                                        |
+| `github.add_comment`         | Comment on a pull request conversation     | `repo`, `pull_number`, `text`                                                |
+| `github.add_inline_comments` | Review a pull request with inline comments | `repo`, `pull_number`, `comments`, `summary`                                 |
+| `github.submit_patch`        | Deliver a fix as a **new** pull request    | `title`, `body`                                                              |
+| `testrail.submit_test_plan`  | Submit a generated test plan to TestRail   | the validated feature + test cases                                           |
+| `slack.post_message`         | Post a message to Slack                    | `channel`, `text`                                                            |
+| `email.send`                 | Email a report about the run               | `to`, `subject`, `body_markdown`                                             |
+| `feedback.report_problem`    | Report a problem to the Hackbot developers | `severity`, `title`, `message`                                               |
+| `agents.start_run`           | Start another agent on this run's output   | `agent`                                                                      |
+| `repo.backout`               | Back out a landed commit                   | `repo_name`, `commit`                                                        |
 
 All but `testrail.submit_test_plan` take a **`reasoning`** argument — a free-text audit trail
 stored on the action and shown in the UI beside the proposed change. Each tool returns the
@@ -61,6 +62,11 @@ recorded action's ID, which a later action can reference (see cross-references b
 code calls directly rather than the model choosing to — for an action the agent always takes
 once it has a result, not one the model decides on. `email` provides `record_email`
 alongside its tool for the same reason.
+
+`repo.backout` has only a `record_backout` helper, no model-facing tool. The handler has
+Lando revert the commit through its headless API, which only backs out commits landed in
+the last 24 hours. The account behind `LANDO_ACCESS_TOKEN` needs
+`main.can_revert_commits`, on a repo in Lando's `REVERT_ALLOWED_REPOS`.
 
 `slack.post_message` is posted without Slack's link and media previews; they can
 be turned back on for a recorded message by passing `unfurl=True` to `record_message`.
