@@ -233,15 +233,19 @@ class ValueEvents:
             ]
         )
 
-    def probability(self, config: str, selected: Sequence[str]) -> float:
-        possible = (
-            ~self.fails[:, [self.index[s] for s in selected]].any(axis=1)
+    def candidate_probabilities(self, selected: Sequence[str]) -> np.ndarray:
+        """P(each candidate fails | the selected configs passed), in the order of the candidates."""
+        fails = (
+            self.fails[~self.fails[:, [self.index[s] for s in selected]].any(axis=1)]
             if selected
-            else np.ones(SAMPLES, dtype=bool)
+            else self.fails
         )
-        if not possible.any():
-            return 0.0
-        return float(self.fails[possible, self.index[config]].mean())
+        if not len(fails):
+            return np.zeros(len(self.index))
+        return fails.mean(axis=0)
+
+    def probability(self, config: str, selected: Sequence[str]) -> float:
+        return float(self.candidate_probabilities(selected)[self.index[config]])
 
 
 class ClassCombinations:
@@ -289,15 +293,21 @@ class ClassCombinations:
             / mass
         )
 
+    def candidate_probabilities(self, selected: Sequence[str]) -> np.ndarray:
+        """P(each candidate fails | the selected configs passed), in the order of the candidates."""
+        return np.array([self.probability(config, selected) for config in self.index])
+
 
 class DimensionSelector(ConfigSelector):
     def _probabilities(self, items):
-        return np.array(
-            [
-                group.state.probability(config, selected)
-                for _, group, config, selected in items
-            ]
-        )
+        by_group: dict[tuple[int, tuple[str, ...]], np.ndarray] = {}
+        probabilities = []
+        for _, group, config, selected in items:
+            key = (id(group), tuple(selected))
+            if key not in by_group:
+                by_group[key] = group.state.candidate_probabilities(selected)
+            probabilities.append(by_group[key][group.state.index[config]])
+        return np.array(probabilities)
 
     def _evaluate(
         self,
