@@ -9,3 +9,4 @@
 /agents/autowebcompat-intervention/  @mozilla/hackbot-webcompat
 /agents/autowebcompat-etp/           @mozilla/anti-tracking
 /libs/autowebcompat-tools/           @mozilla/hackbot-webcompat
+/agents/perftest-repair/             @mozilla/hackbot-performance
