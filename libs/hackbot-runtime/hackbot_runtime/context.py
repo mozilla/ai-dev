@@ -95,12 +95,9 @@ class HackbotContext(BaseSettings):
     # The runner this run executes on, from the agent's [[deploy.runner]]
     # list: what the request asked for, "default" otherwise.
     runner: Annotated[str, Field(validation_alias="HACKBOT_RUNNER")] = "default"
-    # Signed download URLs for the files the run was started with, by name.
-    # Unset locally, where the files are read from `local_input_attachments_dir`
-    # instead.
+    # Signed download URLs for the run's attachments, by name. Unset locally.
     input_attachments: dict[str, str] | None = None
-    # A folder of files to use as the run's attachments in local runs, which
-    # have no URLs. Overridable via LOCAL_INPUT_ATTACHMENTS_DIR.
+    # The run's attachments in local runs. Set via LOCAL_INPUT_ATTACHMENTS_DIR.
     local_input_attachments_dir: Path | None = None
 
     model_config = SettingsConfigDict(extra="ignore")
@@ -302,14 +299,7 @@ class HackbotContext(BaseSettings):
     def download_input_attachments(
         self, dest: Path | None = None, names: Iterable[str] | None = None
     ) -> list[Path]:
-        """Download the run's attachments into ``dest`` and return their paths.
-
-        Downloads all of them unless ``names`` picks some, into a new temporary
-        folder unless ``dest`` is given. Nothing is downloaded until an agent
-        calls this, so the agent decides which files it needs, when, and what
-        to do if a download fails. Locally, the files are copied from
-        `local_input_attachments_dir`.
-        """
+        """Download the run's attachments, or only ``names``, and return their paths."""
         available = self.input_attachment_names
         wanted = available if names is None else sorted(set(names))
         unknown = sorted(set(wanted) - set(available))
