@@ -2664,6 +2664,7 @@ provides-extras = ["dev", "eval"]
 name = "hackbot-agent-dataset-eval"
 source = { editable = "agents/dataset-eval" }
 dependencies = [
+    { name = "agentbackend" },
     { name = "anthropic" },
     { name = "claude-agent-sdk" },
     { name = "deepseek-harness-runtime-bin" },
@@ -2682,6 +2683,7 @@ a11y = [
 
 [package.metadata]
 requires-dist = [
+    { name = "agentbackend", editable = "libs/agentbackend" },
     { name = "anthropic" },
     { name = "claude-agent-sdk", specifier = ">=0.2.165" },
     { name = "deepseek-harness-runtime-bin", specifier = "==0.2.2rc2" },

@@ -37,10 +37,24 @@ harness unmodified on the prompt. `HARNESS` picks it, `MODEL` the model:
   `gpt-6-luna`.
 - Open models, any served by otari, e.g. `nebius:Qwen/Qwen3.8-27B`,
   `fireworks:accounts/fireworks/models/deepseek-v4p1-flash`:
+
   - `oh_my_pi`: [omp](https://github.com/can1357/oh-my-pi) in JSON print mode.
   - `opencode`: [OpenCode](https://github.com/anomalyco/opencode) `run --format json`.
   - `deepseek_harness`: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
     headless.
+
+- [`agentbackend`](../../libs/agentbackend/), to test it before other agents use it
+  ([`agentbackend.py`](hackbot_agents/dataset_eval/prompt_executor/harnesses/agentbackend.py)):
+
+  - `agentbackend_claude_code`: its Claude Agent SDK engine; `MODEL` as for `claude_code`.
+  - `agentbackend_codex`: its Codex SDK engine; `MODEL` as for `codex`.
+  - `agentbackend_pydantic_ai`: its own pydantic-ai loop and tools, with
+    `MODEL` as `provider:model`, e.g. `anthropic:claude-haiku-5-5`, `openai:gpt-6-luna`.
+
+  These are a library under test, not tools as developers run them: Claude
+  Code's system prompt is replaced by the note that the run is unattended, and
+  they load no project settings, have no web tools and end with a structured output. Compare them with
+  `claude_code` and `codex`, not models with each other.
 
 Each harness sees only its own vendor's credentials, and nothing in its
 environment says it is being evaluated.
