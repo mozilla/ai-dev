@@ -16,6 +16,7 @@ from `repro_reference.mjs` unchanged: on Android, BROWSER_BIN is the browser's
 remote debugging endpoint, not a binary.
 
 When running a reproduction script:
+
 - Before the Firefox run, call `restart_firefox` once. A script and the Firefox
   DevTools tools cannot hold a WebDriver session at the same time; the restart
   releases the tools' session.
