@@ -86,8 +86,7 @@ export function createRun(
   });
 }
 
-// Signed upload URLs for files to attach to a run. The browser uploads to them
-// directly, so the files never pass through this server or hackbot-api.
+// Signed upload URLs for files to attach to a run.
 export async function createAttachmentUploads(
   agentName: string,
   files: AttachmentUploadFile[]

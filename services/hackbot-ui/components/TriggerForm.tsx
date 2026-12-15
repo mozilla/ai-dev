@@ -28,8 +28,6 @@ function parseAgent(value: string | null): AgentValue {
     : "bug-fix";
 }
 
-// Uploads each file straight to GCS through a signed URL, and returns the
-// attachments to start the run with.
 async function uploadAttachments(
   agent: string,
   files: File[]
