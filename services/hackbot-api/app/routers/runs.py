@@ -104,11 +104,7 @@ async def list_agents() -> list[AgentDescriptor]:
 async def create_attachment_uploads(
     agent_name: str, request: AttachmentUploadRequest
 ) -> AttachmentUploads:
-    """Return a signed upload URL for each file to attach to a run.
-
-    The caller PUTs each file to its URL with the given headers, then starts
-    the run with the returned keys in its `attachments` input.
-    """
+    """Return a signed upload URL for each file to attach to a run."""
     agent = _lookup_agent(agent_name)
     if not issubclass(agent.input_schema, AttachmentInputs):
         raise HTTPException(
@@ -375,10 +371,7 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
 
 
 async def _describe_attachments(inputs: BaseModel) -> None:
-    """Check the run's attachments were uploaded, and record their metadata.
-
-    Only the metadata is saved with the run; the content stays in the bucket.
-    """
+    """Check the run's attachments were uploaded, and record their metadata."""
     if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
         return
     try:
@@ -396,10 +389,7 @@ async def _describe_attachments(inputs: BaseModel) -> None:
 async def _input_attachments_env(
     inputs: BaseModel, timeout_seconds: int
 ) -> dict[str, str]:
-    """Signed download URLs for the run's attachments, for the runtime.
-
-    They stay valid for the run's timeout plus the usual grace period.
-    """
+    """Signed download URLs for the run's attachments, for the runtime."""
     if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
         return {}
     urls = await gcs.generate_input_attachment_download_urls(

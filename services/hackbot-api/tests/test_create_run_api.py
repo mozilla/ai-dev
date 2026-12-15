@@ -618,7 +618,6 @@ QA_INPUTS = {
 
 
 def _attach(client, monkeypatch, attachments, *, missing=()):
-    """Start a test-plan-generator run with `attachments`."""
     described = []
 
     async def fake_describe(items):

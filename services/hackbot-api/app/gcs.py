@@ -276,11 +276,7 @@ def input_attachment_key(upload_id: str, name: str) -> str:
 def _generate_input_attachment_upload_urls_sync(
     files: list[AttachmentUploadFile],
 ) -> list[AttachmentUpload]:
-    """Mint a V4 signed PUT URL for each file, all under one new upload id.
-
-    The signed `x-goog-content-length-range` header makes GCS refuse a file
-    bigger than the configured limit, whatever size the caller declared.
-    """
+    """Mint a V4 signed PUT URL for each file, all under one new upload id."""
     bucket = _inputs_bucket()
     upload_id = uuid.uuid4().hex
     length_range = f"0,{settings.input_attachment_max_bytes}"
@@ -347,10 +343,7 @@ def _describe_input_attachments_sync(
 async def describe_input_attachments(
     attachments: list[InputAttachment],
 ) -> list[InputAttachment]:
-    """Check each attachment was uploaded, and fill in its type and size.
-
-    Raises `InvalidInputAttachmentError` for one that is missing or too big.
-    """
+    """Check each attachment was uploaded, and fill in its type and size."""
     return await asyncio.to_thread(_describe_input_attachments_sync, attachments)
 
 

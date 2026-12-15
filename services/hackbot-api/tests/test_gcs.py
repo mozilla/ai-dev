@@ -107,7 +107,6 @@ async def test_upload_urls_share_one_upload_id(inputs_bucket):
     assert first[0] == second[0] == "uploads"
     assert first[1] == second[1]
     assert [first[2], second[2]] == ["shot.png", "notes.txt"]
-    # The keys are what a run accepts back.
     assert [InputAttachment(key=u.key).name for u in uploads] == [
         "shot.png",
         "notes.txt",

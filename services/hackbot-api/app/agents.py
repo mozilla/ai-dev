@@ -23,8 +23,7 @@ from app.schemas import (
     UpliftInputs,
 )
 
-# Shared run fields are not forwarded to the agent environment. Neither are
-# attachments: the API passes them as signed URLs in INPUT_ATTACHMENTS instead.
+# Shared run fields and attachments are not forwarded to the agent environment.
 _PLATFORM_FIELDS = frozenset(AgentInputs.model_fields) | frozenset(
     AttachmentInputs.model_fields
 )

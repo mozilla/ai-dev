@@ -68,8 +68,7 @@ class AgentInputs(BaseModel):
     )
 
 
-# Each name becomes a file name in the agent's folder, so it can't hold a path
-# separator, start with a dot, or end with a space.
+# Each name becomes a file name in the agent's folder.
 _ATTACHMENT_NAME_PATTERN = r"[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?"
 
 AttachmentName = Annotated[
@@ -77,7 +76,6 @@ AttachmentName = Annotated[
     StringConstraints(max_length=255, pattern=rf"^{_ATTACHMENT_NAME_PATTERN}$"),
 ]
 
-# `uploads/<upload id>/<name>`, as handed out by the attachment upload endpoint.
 INPUT_ATTACHMENT_KEY_PATTERN = rf"^uploads/[0-9a-f]{{32}}/{_ATTACHMENT_NAME_PATTERN}$"
 
 MAX_INPUT_ATTACHMENTS = 10
@@ -90,8 +88,6 @@ def _reject_duplicate_names(names: list[str]) -> None:
 
 
 class AttachmentUploadFile(BaseModel):
-    """A file the caller is about to upload."""
-
     name: AttachmentName
     size: int = Field(ge=0, description="Size of the file in bytes.")
     content_type: str | None = None
@@ -113,8 +109,6 @@ class AttachmentUploadRequest(BaseModel):
 
 
 class AttachmentUpload(BaseModel):
-    """Where and how to upload one file, and the key to start a run with."""
-
     name: str
     key: str
     url: str = Field(description="Signed URL to PUT the file's content to.")
@@ -128,11 +122,7 @@ class AttachmentUploads(BaseModel):
 
 
 class InputAttachment(BaseModel):
-    """A file in the inputs bucket, passed to the agent next to its inputs.
-
-    Callers only send the `key`. The API fills in the rest from the stored
-    object, so a retrigger can send back the stored form as it is.
-    """
+    """A file in the inputs bucket. The API fills in everything but the key."""
 
     key: str = Field(pattern=INPUT_ATTACHMENT_KEY_PATTERN)
     name: str = ""
