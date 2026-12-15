@@ -139,8 +139,13 @@ include = ["/bugbug", "/scripts", "/VERSION"]
 packages = ["bugbug", "scripts"]
 
 [tool.uv]
-# xgboost pulls in NCCL (~300 MB) for multi-GPU training, which we never use.
-override-dependencies = ["nvidia-nccl-cu13; sys_platform == 'never'"]
+override-dependencies = [
+    # xgboost pulls in NCCL (~300 MB) for multi-GPU training, which we never use.
+    "nvidia-nccl-cu13; sys_platform == 'never'",
+    # microannotate caps aiofiles below 1, but only calls `aiofiles.open`, which
+    # has not changed since; matrix-nio (hackbot-api) needs a current release.
+    "aiofiles>=24.1",
+]
 
 [tool.uv.workspace]
 members = ["agents/*", "libs/*", "services/*", "tools/*"]
