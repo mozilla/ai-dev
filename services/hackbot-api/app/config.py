@@ -145,7 +145,7 @@ class Settings(BaseSettings):
     batch_queue_allowance_seconds: int = 10 * 60
 
     # Largest file a caller may attach to a run.
-    input_attachment_max_bytes: int = 25 * 1024 * 1024
+    input_attachment_max_bytes: int = 10 * 1024 * 1024
     # How long a caller has to upload a file once it has its upload URL.
     input_attachment_upload_url_seconds: int = 15 * 60
 
