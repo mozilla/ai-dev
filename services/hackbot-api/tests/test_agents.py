@@ -44,7 +44,6 @@ def test_test_plan_text_fields_are_capped_at_8000_characters(field):
         "test_scope": "Opening it",
     }
 
-    # Counted in characters, so the worst case of 4 bytes each still fits.
     PlanGeneratorInputs(**{**inputs, field: "\N{GRINNING FACE}" * 8000})
     with pytest.raises(ValidationError, match="at most 8000 characters"):
         PlanGeneratorInputs(**{**inputs, field: "a" * 8001})

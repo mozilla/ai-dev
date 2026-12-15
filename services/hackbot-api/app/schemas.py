@@ -337,9 +337,7 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
-# Each goes to the agent as one env var, which Cloud Run caps at 32,768 bytes. At
-# most 4 bytes per character, 8,000 characters always fit. Anything longer belongs
-# in an attachment.
+# Fits in one Cloud Run env var (32,768 bytes), even at 4 bytes per character.
 TEST_PLAN_FIELD_MAX_CHARS = 8000
 
 
