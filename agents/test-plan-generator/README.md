@@ -30,8 +30,8 @@ local `.env`.
 ## Input
 
 - `FEATURE_NAME` - the feature under test; also names the TestRail suite.
-- `FEATURE_DESCRIPTION` - what the feature does.
-- `TEST_SCOPE` - what the generated cases must stay within.
+- `FEATURE_DESCRIPTION` - what the feature does, up to 8,000 characters.
+- `TEST_SCOPE` - what the generated cases must stay within, up to 8,000 characters.
 - `CHANNEL` (optional) - the Firefox build to test: `nightly` (default), `beta`,
   `release` or `esr` (the newest ESR).
 - `MODEL`, `MAX_TURNS`, `EFFORT` (optional) - Claude settings.
