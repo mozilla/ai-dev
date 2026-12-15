@@ -1,6 +1,13 @@
 import "server-only";
 
-import type { AgentDescriptor, RunAction, RunDoc, RunRef } from "./types";
+import type {
+  AgentDescriptor,
+  AttachmentUpload,
+  AttachmentUploadFile,
+  RunAction,
+  RunDoc,
+  RunRef,
+} from "./types";
 
 // Thin server-side client for the hackbot-api. The API key lives here and is
 // never exposed to the browser — every browser request goes through the
@@ -77,6 +84,19 @@ export function createRun(
     body: JSON.stringify(inputs),
     headers: requestedBy ? { "X-On-Behalf-Of": requestedBy } : undefined,
   });
+}
+
+// Signed upload URLs for files to attach to a run. The browser uploads to them
+// directly, so the files never pass through this server or hackbot-api.
+export async function createAttachmentUploads(
+  agentName: string,
+  files: AttachmentUploadFile[]
+): Promise<AttachmentUpload[]> {
+  const body = await request<{ files: AttachmentUpload[] }>(
+    `/agents/${encodeURIComponent(agentName)}/attachments`,
+    { method: "POST", body: JSON.stringify({ files }) }
+  );
+  return body.files;
 }
 
 export function getRun(runId: string): Promise<RunDoc> {
