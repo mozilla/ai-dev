@@ -1,9 +1,4 @@
-"""Tell the model about the files its run was started with.
-
-The model only knows about a run's attachments if its prompt lists them, so an
-agent that downloads them (see ``HackbotContext.download_input_attachments``)
-adds this text to its prompt.
-"""
+"""Tell the model about the files its run was started with."""
 
 from pathlib import Path
 
