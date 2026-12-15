@@ -164,6 +164,14 @@ input[type="checkbox"] {
 .field {
   margin-bottom: 16px;
 }
+.field-hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.field-hint.over {
+  color: #f3b0ac;
+}
 .row {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
