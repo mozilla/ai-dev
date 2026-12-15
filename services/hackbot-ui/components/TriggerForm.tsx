@@ -10,15 +10,62 @@ import {
   labelWithRunner,
   runnersFor,
 } from "@/lib/agents";
+import {
+  attachmentFiles,
+  checkAttachments,
+  MAX_ATTACHMENTS,
+  MAX_OTHER_DETAILS_CHARS,
+  overLimitMessage,
+} from "@/lib/attachments";
 import { parseBugId } from "@/lib/bugzilla";
 import { saveRun } from "@/lib/store";
-import type { RunRef } from "@/lib/types";
+import type { AttachmentUpload, RunRef } from "@/lib/types";
 import { parseUpliftSources } from "@/lib/uplift";
 
 function parseAgent(value: string | null): AgentValue {
   return AGENTS.some((a) => a.value === value)
     ? (value as AgentValue)
     : "bug-fix";
+}
+
+// Uploads each file straight to GCS through a signed URL, and returns the
+// attachments to start the run with.
+async function uploadAttachments(
+  agent: string,
+  files: File[]
+): Promise<{ key: string }[]> {
+  const res = await fetch(
+    `/api/agents/${encodeURIComponent(agent)}/attachments`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        files: files.map((file) => ({
+          name: file.name,
+          size: file.size,
+          content_type: file.type || undefined,
+        })),
+      }),
+    }
+  );
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(body?.error ?? `Request failed (${res.status})`);
+  }
+  const uploads = body.files as AttachmentUpload[];
+  await Promise.all(
+    uploads.map(async (upload, i) => {
+      const put = await fetch(upload.url, {
+        method: "PUT",
+        headers: upload.headers,
+        body: files[i],
+      });
+      if (!put.ok) {
+        throw new Error(`Uploading "${upload.name}" failed (${put.status})`);
+      }
+    })
+  );
+  return uploads.map((upload) => ({ key: upload.key }));
 }
 
 export function TriggerForm() {
@@ -53,6 +100,10 @@ export function TriggerForm() {
   const [testScope, setTestScope] = useState(
     () => params.get("test_scope") ?? ""
   );
+  const [otherDetails, setOtherDetails] = useState(
+    () => params.get("other_details") ?? ""
+  );
+  const [pickedFiles, setPickedFiles] = useState<File[]>([]);
   const [targetBranch, setTargetBranch] = useState(
     () => params.get("target_branch") ?? ""
   );
@@ -101,6 +152,12 @@ export function TriggerForm() {
   const runners = runnersFor(agent);
   const selectedRunner = runners.includes(runner) ? runner : DEFAULT_RUNNER;
   const needsFailureTasks = isBuildRepairAgent || isTestRepairAgent;
+  const descriptionOverLimit = overLimitMessage(
+    "Feature description",
+    featureDescription.trim()
+  );
+  const scopeOverLimit = overLimitMessage("Test scope", testScope.trim());
+  let attachments: File[] = [];
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -163,6 +220,16 @@ export function TriggerForm() {
       }
       if (!testScope.trim()) {
         setError("Enter a test scope.");
+        return;
+      }
+      if (descriptionOverLimit || scopeOverLimit) {
+        setError(descriptionOverLimit ?? scopeOverLimit);
+        return;
+      }
+      attachments = attachmentFiles(otherDetails, pickedFiles);
+      const attachmentError = checkAttachments(attachments);
+      if (attachmentError) {
+        setError(attachmentError);
         return;
       }
       inputs.feature_name = featureName.trim();
@@ -233,6 +300,9 @@ export function TriggerForm() {
 
     setSubmitting(true);
     try {
+      if (attachments.length) {
+        inputs.attachments = await uploadAttachments(agent, attachments);
+      }
       const res = await fetch("/api/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -591,6 +661,9 @@ export function TriggerForm() {
               onChange={(e) => setFeatureDescription(e.target.value)}
               required
             />
+            {descriptionOverLimit && (
+              <p className="field-hint over">{descriptionOverLimit}</p>
+            )}
           </div>
 
           <div className="field">
@@ -603,6 +676,39 @@ export function TriggerForm() {
               onChange={(e) => setTestScope(e.target.value)}
               required
             />
+            {scopeOverLimit && (
+              <p className="field-hint over">{scopeOverLimit}</p>
+            )}
+          </div>
+
+          <div className="field">
+            <label htmlFor="otherDetails">Other details (optional)</label>
+            <textarea
+              id="otherDetails"
+              placeholder="Type or paste extra description, scope or supporting information…"
+              rows={5}
+              maxLength={MAX_OTHER_DETAILS_CHARS}
+              value={otherDetails}
+              onChange={(e) => setOtherDetails(e.target.value)}
+            />
+            <p className="field-hint">
+              Add any extra information that does not fit in Feature description
+              or Test scope.
+            </p>
+          </div>
+
+          <div className="field">
+            <label htmlFor="attachments">Attachments (optional)</label>
+            <input
+              id="attachments"
+              type="file"
+              multiple
+              onChange={(e) => setPickedFiles(Array.from(e.target.files ?? []))}
+            />
+            <p className="field-hint">
+              Upload supporting files for the agent, such as screenshots or
+              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each.
+            </p>
           </div>
         </>
       )}

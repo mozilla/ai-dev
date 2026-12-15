@@ -337,10 +337,16 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+# Each goes to the agent as one env var, which Cloud Run caps at 32,768 bytes. At
+# most 4 bytes per character, 8,000 characters always fit. Anything longer belongs
+# in an attachment.
+TEST_PLAN_FIELD_MAX_CHARS = 8000
+
+
 class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
-    feature_description: str
-    test_scope: str
+    feature_description: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
+    test_scope: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None

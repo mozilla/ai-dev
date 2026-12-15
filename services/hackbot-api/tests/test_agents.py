@@ -36,6 +36,20 @@ def test_model_to_env_skips_attachments():
     assert env["FEATURE_NAME"] == "Sidebar"
 
 
+@pytest.mark.parametrize("field", ["feature_description", "test_scope"])
+def test_test_plan_text_fields_are_capped_at_8000_characters(field):
+    inputs = {
+        "feature_name": "Sidebar",
+        "feature_description": "A new sidebar",
+        "test_scope": "Opening it",
+    }
+
+    # Counted in characters, so the worst case of 4 bytes each still fits.
+    PlanGeneratorInputs(**{**inputs, field: "\N{GRINNING FACE}" * 8000})
+    with pytest.raises(ValidationError, match="at most 8000 characters"):
+        PlanGeneratorInputs(**{**inputs, field: "a" * 8001})
+
+
 def test_model_to_env_uppercases_and_stringifies():
     env = model_to_env(BugFixInputs(bug_id=12345, model="claude-opus", max_turns=8))
     assert env["BUG_ID"] == "12345"

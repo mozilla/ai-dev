@@ -29,8 +29,8 @@ local `.env`.
 ## Input
 
 - `FEATURE_NAME` - the feature under test; also names the TestRail suite.
-- `FEATURE_DESCRIPTION` - what the feature does.
-- `TEST_SCOPE` - what the generated cases must stay within.
+- `FEATURE_DESCRIPTION` - what the feature does, up to 8,000 characters.
+- `TEST_SCOPE` - what the generated cases must stay within, up to 8,000 characters.
 - `MODEL`, `MAX_TURNS`, `EFFORT` (optional) - Claude settings.
 - Attachments (optional) - files such as screenshots or documents. The agent
   downloads all of them before it starts and lists them in its prompt. Locally,
