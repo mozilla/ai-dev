@@ -4,7 +4,7 @@ import * as Sentry from "@sentry/nextjs";
 import { headers } from "next/headers";
 
 import { auth, isAllowedEmail } from "./auth";
-import type { Requester } from "./requester";
+import type { Requester } from "./hackbot";
 
 // Authoritative session check used by the proxy API routes. Validates the
 // session cookie (not just its presence) and re-enforces the domain allowlist.

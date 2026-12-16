@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { requesterHeaders } from "./requester.ts";
+import { requesterHeaders } from "./hackbot.ts";
 
 test("the requester's Google account is sent with the run", () => {
   assert.deepEqual(
