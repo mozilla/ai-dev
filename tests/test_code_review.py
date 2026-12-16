@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from langchain.messages import AIMessage
 from unidiff import PatchSet
 
 from bugbug.tools.code_review import data_types, langchain_tools, review_context
@@ -595,6 +596,92 @@ def test_expand_context_fetches_from_stack_base(monkeypatch):
 
     assert result == "1| after"
     base_patch.get_old_file.assert_awaited_once_with("file.txt")
+
+
+def _guideline_runtime(monkeypatch, source):
+    monkeypatch.setattr(
+        langchain_tools,
+        "get_runtime",
+        lambda _: SimpleNamespace(
+            context=SimpleNamespace(
+                patch=None, review_context_source=source, content_overrides=None
+            )
+        ),
+    )
+
+
+def test_read_review_guideline_reads_from_review_context_source(monkeypatch):
+    _guideline_runtime(monkeypatch, ("mozilla-firefox/firefox", "autoland"))
+    fetch = AsyncMock(return_value=SimpleNamespace(text="Checklist\n"))
+    monkeypatch.setattr(review_context, "_fetch_url", fetch)
+
+    result = asyncio.run(
+        langchain_tools.read_review_guideline.coroutine(
+            "accessible/docs/HCMCSSChecklist.md"
+        )
+    )
+
+    assert result == "Checklist\n"
+    fetch.assert_awaited_once_with(
+        "https://raw.githubusercontent.com/mozilla-firefox/firefox/refs/heads/"
+        "autoland/accessible/docs/HCMCSSChecklist.md"
+    )
+
+
+def test_read_review_guideline_reports_missing_file(monkeypatch):
+    _guideline_runtime(monkeypatch, ("mozilla-firefox/firefox", "autoland"))
+    request = httpx.Request("GET", "https://example.com")
+    response = httpx.Response(404, request=request)
+    monkeypatch.setattr(
+        review_context,
+        "_fetch_url",
+        AsyncMock(
+            side_effect=httpx.HTTPStatusError(
+                "Not found", request=request, response=response
+            )
+        ),
+    )
+
+    result = asyncio.run(
+        langchain_tools.read_review_guideline.coroutine("docs/missing.md")
+    )
+
+    assert result == (
+        "Warning: docs/missing.md does not exist in mozilla-firefox/firefox@autoland."
+    )
+
+
+def test_read_review_guideline_prefers_content_overrides(monkeypatch):
+    monkeypatch.setattr(
+        langchain_tools,
+        "get_runtime",
+        lambda _: SimpleNamespace(
+            context=SimpleNamespace(
+                patch=None,
+                review_context_source=("mozilla-firefox/firefox", "autoland"),
+                content_overrides={"docs/guide.md": "Local guide\n"},
+            )
+        ),
+    )
+    fetch = AsyncMock()
+    monkeypatch.setattr(review_context, "_fetch_url", fetch)
+
+    result = asyncio.run(
+        langchain_tools.read_review_guideline.coroutine("docs/guide.md")
+    )
+
+    assert result == "Local guide\n"
+    fetch.assert_not_awaited()
+
+
+def test_read_review_guideline_without_review_context(monkeypatch):
+    _guideline_runtime(monkeypatch, None)
+
+    result = asyncio.run(
+        langchain_tools.read_review_guideline.coroutine("docs/guide.md")
+    )
+
+    assert result.startswith("Warning:")
 
 
 GITHUB = "https://raw.githubusercontent.com/mozilla-firefox/firefox"
@@ -2164,7 +2251,7 @@ async def test_external_content_manifest_and_prompt_body():
     ]
 
     prompt_content = format_external_content(results)
-    assert "<external_content_manifest>" in prompt_content
+    assert "<external_content_manifest>" not in prompt_content
     assert "<external_context>" in prompt_content
     assert "Audio guidelines." in prompt_content
 
@@ -2340,6 +2427,7 @@ def test_run_appends_scope_suggestion_last():
         return_value=(
             AgentResponse(comments=[regular], general_comment="Looks sound."),
             [],
+            [],
         )
     )
     tool.suggestion_filterer = MagicMock()
@@ -2411,8 +2499,11 @@ def _make_review_tool(review_context_repo=None):
     tool._extra_context_toml = None
     tool._content_overrides = None
 
-    async def fake_astream(*args, **kwargs):
-        yield {"structured_response": AgentResponse(comments=[], general_comment="")}
+    async def fake_astream(input, **kwargs):
+        yield {
+            "messages": input["messages"],
+            "structured_response": AgentResponse(comments=[], general_comment=""),
+        }
 
     tool.agent = SimpleNamespace(astream=fake_astream)
     return tool
@@ -2497,7 +2588,7 @@ def test_generate_review_comments_retries_missing_structured_response():
             }
 
     tool.agent = SimpleNamespace(astream=fake_astream)
-    response, manifest = asyncio.run(
+    response, manifest, _ = asyncio.run(
         tool.generate_review_comments(fake_patch, "summary")
     )
 
@@ -2506,6 +2597,33 @@ def test_generate_review_comments_retries_missing_structured_response():
     assert len(calls) == 2
     assert len(calls[1]["messages"]) == 2
     assert "AgentResponse" in calls[1]["messages"][-1].content
+
+
+def test_generate_review_comments_returns_and_logs_tool_calls(caplog):
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch(github_repo_ref_return=None)
+    fake_patch.patch_id = "1234"
+    call = {"name": "expand_context", "args": {"file_path": "a.txt"}, "id": "1"}
+
+    async def fake_astream(input, **kwargs):
+        messages = [*input["messages"], AIMessage(content="", tool_calls=[call])]
+        yield {"messages": messages, "structured_response": None}
+        yield {
+            "messages": messages,
+            "structured_response": AgentResponse(comments=[], general_comment=""),
+        }
+
+    tool.agent = SimpleNamespace(astream=fake_astream)
+    with caplog.at_level("INFO"):
+        _, _, tool_calls = asyncio.run(
+            tool.generate_review_comments(fake_patch, "summary")
+        )
+
+    assert tool_calls == [{"name": "expand_context", "args": {"file_path": "a.txt"}}]
+    logged = [r.getMessage() for r in caplog.records if "tool call" in r.getMessage()]
+    assert logged == [
+        'Review agent tool call for patch 1234: expand_context {"file_path": "a.txt"}'
+    ]
 
 
 def test_generate_review_comments_reports_missing_structured_response():
