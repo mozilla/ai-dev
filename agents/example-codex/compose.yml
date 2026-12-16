@@ -1,0 +1,35 @@
+services:
+  example-codex-broker:
+    build:
+      context: ../..
+      dockerfile: agents/example-codex/Dockerfile
+      target: broker
+    # The broker is the only container that holds the Bugzilla credential; the
+    # agent reaches Bugzilla through it.
+    environment:
+      BUGZILLA_API_URL: ${BUGZILLA_API_URL}
+      BUGZILLA_API_KEY: ${BUGZILLA_API_KEY}
+    expose:
+      - "8765"
+
+  example-codex-agent:
+    build:
+      context: ../..
+      dockerfile: agents/example-codex/Dockerfile
+      target: agent
+    # EVERY AgentInputs field must be listed here; Docker silently drops the rest.
+    environment:
+      - RUN_ID
+      - BUG_ID=${BUG_ID:?error}
+      - MODEL
+      - EFFORT
+      - BROKER_URL=http://example-codex-broker:8765
+      - OPENAI_API_KEY=${OPENAI_API_KEY:?error}
+      # No uploader locally: summary/logs/attachments are written under
+      # /artifacts/<run_id>, bind-mounted to the host's ~/hackbot/artifacts.
+      - ARTIFACTS_DIR=/artifacts
+    volumes:
+      - ${HOME}/hackbot/artifacts:/artifacts
+    depends_on:
+      example-codex-broker:
+        condition: service_started

@@ -1,0 +1,20 @@
+# Codex talks to OpenAI, so set up that provider instead of the Anthropic default.
+[[llm_provider]]
+name = "openai"
+
+# example-codex needs no platform prep: no [source] checkout and no [firefox]
+# build. It only reads one bug through the broker and records a comment on it.
+
+# Infrastructure this agent runs on, applied by Terraform. Changing anything here
+# changes the agent's shape and goes through an infra PR; the image ships on
+# its own.
+[[deploy.runner]]
+name = "default"
+runtime = "cloud_run_job"
+cpu = "2"
+memory = "4Gi"
+timeout_seconds = 1800
+
+[deploy.runner.broker]
+cpu = "1"
+memory = "512Mi"
