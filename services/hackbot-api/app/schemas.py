@@ -380,10 +380,14 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+# Fits in one Cloud Run env var (32,768 bytes), even at 4 bytes per character.
+TEST_PLAN_FIELD_MAX_CHARS = 8000
+
+
 class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
-    feature_description: str
-    test_scope: str
+    feature_description: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
+    test_scope: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None

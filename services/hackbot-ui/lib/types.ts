@@ -61,6 +61,19 @@ export interface RunRef {
   status: RunStatus;
 }
 
+export interface AttachmentUploadFile {
+  name: string;
+  size: number;
+  content_type?: string;
+}
+
+export interface AttachmentUpload {
+  name: string;
+  key: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
 export interface RunDoc {
   run_id: string;
   agent: string;
