@@ -469,7 +469,11 @@ class ReproductionResults:
     def failure_reason(self) -> str | None:
         if self.reproduced:
             return None
-        for result in self.results.values():
+
+        android = [
+            result for (_, extra), result in self.results.items() if extra == "android"
+        ]
+        for result in android or self.results.values():
             # Return the first failure reason we got
             if (
                 isinstance(result, ReproductionResult)
