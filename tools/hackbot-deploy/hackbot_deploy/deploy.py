@@ -5,6 +5,12 @@ Deploying, promoting and rolling back are all the same operation: set the
 images something runs in one environment, then record that in the
 environment's registry bucket (``deployments/<id>.json``).
 
+Terraform runs everything on the images its record names, so a deploy can
+also be record-only: write the record (after the API's migrations) and leave
+putting the images on to the Terraform apply that follows. Prod's
+promotions and rollbacks work this way; dev and stage still set the images
+themselves as well.
+
 Everything deployable is named by where it lives in the repository, which also
 says what it is: ``agents/<name>`` (an agent's runners, from its ``[deploy]``
 table) or ``services/<name>`` (a Cloud Run service, with its own
@@ -477,6 +483,7 @@ def deploy_agent(
     rollback: bool = False,
     force: bool = False,
     dry_run: bool = False,
+    record_only: bool = False,
     actor: str = "unknown",
 ) -> Result:
     """Put ``images`` on ``agent`` in ``env``, or roll back to the last deployment.
@@ -485,7 +492,9 @@ def deploy_agent(
     for agents with a broker on any runner. They go on the Job of every
     ``cloud_run_job`` runner, and into the record, which is where the API
     takes a ``cloud_batch`` runner's images from. With ``rollback``, leave
-    ``images`` out to go back to the deployment before the current one.
+    ``images`` out to go back to the deployment before the current one. With
+    ``record_only``, only the record is written, and the Jobs are left to the
+    Terraform apply that follows.
     """
     if rollback and images is not None:
         raise DeployError(_ROLLBACK_WITH_IMAGES)
@@ -537,13 +546,20 @@ def deploy_agent(
         )
     # Compared with what the Jobs run, not just the record: Terraform can
     # recreate a Job on its placeholder image, and a redeploy must repair that.
-    if current and current.get("images") == images and _runs(jobs, images):
+    # Record-only, the apply that follows does that.
+    if (
+        current
+        and current.get("images") == images
+        and (record_only or _runs(jobs, images))
+    ):
         return Result(key, env.name, "unchanged", images, image_hash, current)
     _refuse_stale(
         current, labels.get(LABEL_CREATED), agent, env, rollback=rollback, force=force
     )
 
     def update() -> None:
+        if record_only:
+            return
         for job_name, running in jobs.items():
             wanted = {c: images[c] for c in running}
             cloud.set_job_images(env.project_id, REGION, job_name, wanted)
@@ -583,6 +599,7 @@ def deploy_service(
     rollback: bool = False,
     force: bool = False,
     dry_run: bool = False,
+    record_only: bool = False,
     actor: str = "unknown",
 ) -> Result:
     """Put ``image`` on ``service`` in ``env``, or roll back to the last deployment.
@@ -590,7 +607,9 @@ def deploy_service(
     Only the image changes; everything else about the service is Terraform's.
     A service in MIGRATIONS first runs its migrations with the new image; then
     a new revision is rolled out, and if it never becomes ready Cloud Run keeps
-    serving the old one.
+    serving the old one. With ``record_only``, the migrations still run, but
+    the service is left to the Terraform apply that follows: the migrations
+    must leave the schema working for the image still serving until then.
     """
     if rollback and image is not None:
         raise DeployError(_ROLLBACK_WITH_IMAGES)
@@ -624,7 +643,11 @@ def deploy_service(
         )
 
     labels = cloud.image_labels(images[containers[0]])
-    if current and current.get("images") == images == running:
+    if (
+        current
+        and current.get("images") == images
+        and (record_only or images == running)
+    ):
         return Result(key, env.name, "unchanged", images, None, current)
     _refuse_stale(
         current, labels.get(LABEL_CREATED), service, env, rollback=rollback, force=force
@@ -635,6 +658,8 @@ def deploy_service(
             migrate = env.migration_job_name(service)
             cloud.set_job_images(env.project_id, REGION, migrate, images)
             cloud.run_job(env.project_id, REGION, migrate)
+        if record_only:
+            return
         cloud.set_service_images(env.project_id, REGION, name, images)
         after = cloud.get_service(env.project_id, REGION, name)
         running = {c["name"]: c["image"] for c in after["template"]["containers"]}
@@ -704,13 +729,16 @@ def promote(
     target: Environment,
     *,
     expect: dict[str, str] | None = None,
+    revision: str | None = None,
     **kwargs: Any,
 ) -> Result:
     """Deploy to ``target`` exactly the images ``deployable`` runs in ``source``.
 
     With ``expect``, only if ``source`` still runs those images: a promotion
     approved after ``source`` moved on is superseded, not a deploy of
-    something nobody looked at.
+    something nobody looked at. With ``revision``, likewise only if
+    ``source`` still runs what that commit released: a newer release asks for
+    its own promotion.
     """
     kind, name = split_id(deployable)
     record, _ = _read_record(cloud, source, deployable)
@@ -719,6 +747,8 @@ def promote(
     images = dict(record["images"])
     if expect is not None and images != expect:
         return Result(deployable, target.name, "superseded", expect, None)
+    if revision is not None and record.get("revision") != revision:
+        return Result(deployable, target.name, "superseded", images, None)
     if kind == SERVICES:
         return deploy_service(
             cloud, name, target, next(iter(images.values())), **kwargs

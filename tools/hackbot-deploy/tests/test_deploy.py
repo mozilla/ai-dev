@@ -653,6 +653,11 @@ class SignedIn:
     def identity(self) -> str | None:
         return "someone@mozilla.com"
 
+    def get_build(self, project: str, location: str, build_id: str) -> dict[str, Any]:
+        if build_id == "approved":
+            return {"approval": {"result": {"approverAccount": "approver@mozilla.com"}}}
+        return {}
+
 
 @pytest.mark.parametrize(
     ("env", "actor"),
@@ -662,13 +667,25 @@ class SignedIn:
         # A trigger run by hand leaves the pusher binding unresolved.
         ({"GITHUB_ACTOR": "$(push.pusher.name)", "BUILD_ID": "b1"}, "cloudbuild:b1"),
         ({"GITHUB_ACTOR": "", "BUILD_ID": "b1"}, "cloudbuild:b1"),
+        # A build that waited for approval: whoever approved it.
+        (
+            {"BUILD_ID": "approved", "PROJECT_ID": "p", "LOCATION": "l"},
+            "approver@mozilla.com",
+        ),
+        ({"BUILD_ID": "b1", "PROJECT_ID": "p", "LOCATION": "l"}, "cloudbuild:b1"),
         ({}, "someone@mozilla.com"),
     ],
 )
 def test_deployed_by(
     monkeypatch: pytest.MonkeyPatch, env: dict[str, str], actor: str
 ) -> None:
-    for var in ("HACKBOT_DEPLOY_ACTOR", "GITHUB_ACTOR", "BUILD_ID"):
+    for var in (
+        "HACKBOT_DEPLOY_ACTOR",
+        "GITHUB_ACTOR",
+        "BUILD_ID",
+        "PROJECT_ID",
+        "LOCATION",
+    ):
         monkeypatch.delenv(var, raising=False)
     for var, value in env.items():
         monkeypatch.setenv(var, value)
@@ -1347,3 +1364,156 @@ def test_terraform_pins_are_adopted_only_once() -> None:
 
     result = deploy_agent(cloud, "repro", DEV, rollback=True, actor="test")
     assert result.images == pinned
+
+
+# --- Record-only (prod's promotions and rollbacks) ---------------------------
+
+
+def test_a_record_only_promotion_writes_the_record_and_leaves_the_jobs(
+    cloud: FakeCloud,
+) -> None:
+    images = ship(cloud, 1).images
+    cloud.apply(STAGE, "bug-fix", "h2")
+    cloud.job(STAGE, "bug-fix", ["agent", "broker"], label="h2")
+    cloud.updates.clear()
+
+    result = promote(
+        cloud, "agents/bug-fix", DEV, STAGE, record_only=True, actor="test"
+    )
+    assert result.action == "deployed"
+    assert cloud.updates == []
+    assert cloud.record(STAGE, "agents/bug-fix")["images"] == images
+
+    # The Jobs still run the placeholder until the apply; that's not a reason
+    # to record it again.
+    again = promote(cloud, "agents/bug-fix", DEV, STAGE, record_only=True)
+    assert again.action == "unchanged"
+
+
+def test_a_record_only_promotion_still_waits_for_infra(cloud: FakeCloud) -> None:
+    ship(cloud, 1)
+    cloud.apply(STAGE, "bug-fix", "h1")
+    cloud.job(STAGE, "bug-fix", ["agent", "broker"], label="h1")
+    with pytest.raises(WaitingForInfra):
+        promote(cloud, "agents/bug-fix", DEV, STAGE, record_only=True)
+    assert (
+        STAGE.registry_bucket,
+        "deployments/agents/bug-fix.json",
+    ) not in cloud.objects
+
+
+def test_a_record_only_api_deploy_migrates_and_leaves_the_service(
+    services: FakeCloud,
+) -> None:
+    ref = api_image(services, 1)
+    result = deploy_service(services, "hackbot-api", DEV, ref, record_only=True)
+    migrate = DEV.migration_job_name("hackbot-api")
+    assert result.action == "deployed"
+    assert services.updates == [(migrate, {"hackbot-api": ref})]
+    assert services.calls == [f"set {migrate}", f"run {migrate}"]
+    assert services.record(DEV, "services/hackbot-api")["images"] == {
+        "hackbot-api": ref
+    }
+
+
+def test_a_failed_record_only_migration_writes_no_record(services: FakeCloud) -> None:
+    services.failing_jobs.add(DEV.migration_job_name("hackbot-api"))
+    with pytest.raises(DeployError, match="failed"):
+        deploy_service(
+            services, "hackbot-api", DEV, api_image(services, 1), record_only=True
+        )
+    assert (
+        DEV.registry_bucket,
+        "deployments/services/hackbot-api.json",
+    ) not in services.objects
+
+
+def test_a_record_only_rollback_steps_the_record_back_without_migrating(
+    services: FakeCloud,
+) -> None:
+    first = deploy_service(
+        services, "hackbot-api", DEV, api_image(services, 1, "2026-10-09T10:00:00Z")
+    ).images
+    deploy_service(
+        services, "hackbot-api", DEV, api_image(services, 2, "2026-10-09T11:00:00Z")
+    )
+    services.updates.clear()
+    services.calls.clear()
+
+    result = deploy_service(
+        services, "hackbot-api", DEV, rollback=True, record_only=True
+    )
+    assert result.action == "rolled back"
+    assert services.updates == []
+    assert services.calls == []
+    assert services.record(DEV, "services/hackbot-api")["images"] == first
+
+
+def test_a_promotion_for_a_commit_stage_moved_on_from_is_superseded(
+    services: FakeCloud,
+) -> None:
+    deploy_service(services, "hackbot-api", DEV, api_image(services, 1))
+    result = promote(
+        services,
+        "services/hackbot-api",
+        DEV,
+        STAGE,
+        revision="def456",
+        record_only=True,
+    )
+    assert result.action == "superseded"
+    assert f"run {STAGE.migration_job_name('hackbot-api')}" not in services.calls
+    assert (
+        STAGE.registry_bucket,
+        "deployments/services/hackbot-api.json",
+    ) not in services.objects
+
+    result = promote(
+        services,
+        "services/hackbot-api",
+        DEV,
+        STAGE,
+        revision="abc123",
+        record_only=True,
+    )
+    assert result.action == "deployed"
+
+
+def test_promote_writes_what_happened_for_later_steps(
+    services: FakeCloud, tmp_path, monkeypatch
+) -> None:
+    ref = api_image(services, 1)
+    services.labels[ref][deploy.LABEL_VERSION] = "1.2.0"
+    deploy_service(services, "hackbot-api", DEV, ref)
+    monkeypatch.setattr(cli, "GoogleCloud", lambda: services)
+    monkeypatch.setenv("HACKBOT_DEPLOY_ACTOR", "test")
+    output = tmp_path / "promotion.json"
+    args = ["promote", "services/hackbot-api", "--from", "dev", "--to", "stage"]
+    args += ["--revision", "abc123", "--record-only", "--output", str(output)]
+
+    with pytest.raises(SystemExit):
+        cli.app(args)
+    written = json.loads(output.read_text())
+    assert written["action"] == "deployed"
+    assert written["name"] == "services/hackbot-api"
+    assert written["environment"] == "stage"
+    assert written["version"] == "1.2.0"
+
+
+@pytest.mark.parametrize("action", ["unchanged", "superseded"])
+def test_spacelift_apply_skips_when_nothing_changed(tmp_path, action: str) -> None:
+    result = tmp_path / "promotion.json"
+    result.write_text(json.dumps({"action": action}))
+    with pytest.raises(SystemExit) as done:
+        cli.main(["spacelift-apply", "--result", str(result), "--required"])
+    assert done.value.code == 0
+
+
+def test_spacelift_apply_after_a_record_only_deploy_needs_a_stack(tmp_path) -> None:
+    result = tmp_path / "promotion.json"
+    result.write_text(json.dumps({"action": "deployed"}))
+    assert cli.main(["spacelift-apply", "--result", str(result), "--required"]) == 1
+    # Without --required, a release with no stack yet still skips.
+    with pytest.raises(SystemExit) as done:
+        cli.main(["spacelift-apply", "--result", str(result)])
+    assert done.value.code == 0
