@@ -188,7 +188,12 @@ def apply(
     login = _graphql(post, _LOGIN, {"id": target.api_key_id, "secret": id_token()})
     jwt = (login.get("apiKeyUser") or {}).get("jwt")
     if not jwt:
-        raise DeployError("Spacelift's login response has no token")
+        # Spacelift answers null, not an error, when it doesn't know the key ID
+        # or the ID token doesn't match the key's issuer, audience or subject.
+        raise DeployError(
+            f"Spacelift didn't accept the API key {target.api_key_id}: it doesn't "
+            "know the key, or the key doesn't accept this account's ID token"
+        )
 
     triggered = _graphql(post, _TRIGGER, {"stack": target.stack_id}, jwt)
     run_id = (triggered.get("runTrigger") or {}).get("id")
