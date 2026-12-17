@@ -19,12 +19,15 @@ class AgentInputs(BaseSettings):
 async def main(ctx: HackbotContext) -> TestPlanGeneratorResult:
     inputs = AgentInputs()
 
+    attachments = ctx.download_input_attachments()
+
     firefox_path = str(install_firefox_nightly())
 
     result = await run_test_plan_generator(
         feature_name=inputs.feature_name,
         feature_description=inputs.feature_description,
         test_scope=inputs.test_scope,
+        attachments=attachments,
         model=inputs.model,
         max_turns=inputs.max_turns,
         effort=inputs.effort,
