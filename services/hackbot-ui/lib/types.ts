@@ -38,6 +38,7 @@ export interface RunSummary {
   status: string;
   error: string | null;
   findings: Record<string, unknown>;
+  actions?: { type: string }[];
 }
 
 export type RunActionStatus = "pending" | "applying" | "applied" | "failed";

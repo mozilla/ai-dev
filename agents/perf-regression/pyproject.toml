@@ -1,0 +1,36 @@
+[project]
+name = "hackbot-agent-perf-regression"
+dynamic = ["version"]
+description = "Investigate performance regressions and measure one candidate fix on try"
+requires-python = ">=3.14"
+dependencies = [
+    "bugzilla-client",
+    "hackbot-runtime[claude-sdk]",
+    "lando-client",
+    "httpx>=0.26.0",
+    "mcp>=1.0.0",
+    "moz-agent-tools[bugzilla]",
+    "starlette>=0.36.0",
+    "uvicorn>=0.27.0",
+]
+
+[tool.uv.sources]
+bugzilla-client = { workspace = true }
+hackbot-runtime = { workspace = true }
+lando-client = { workspace = true }
+moz-agent-tools = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "VERSION"
+pattern = "(?P<version>.+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hackbot_agents"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

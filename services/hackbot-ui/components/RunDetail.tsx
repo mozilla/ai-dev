@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isTrySubmissionPending } from "@/lib/run-actions";
 import { updateRunStatus } from "@/lib/store";
 import {
   isFailed,
@@ -100,6 +101,7 @@ export function RunDetail({
   const [error, setError] = useState<string | null>(null);
   const [polling, setPolling] = useState(true);
   const [actions, setActions] = useState<RunAction[] | null>(null);
+  const [actionFetchError, setActionFetchError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [retriggering, setRetriggering] = useState(false);
@@ -142,23 +144,39 @@ export function RunDetail({
     };
   }, [fetchRun]);
 
-  const fetchActions = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/runs/${runId}/actions`);
-      const body = await res.json();
-      if (!res.ok)
-        throw new Error(body?.error ?? `Request failed (${res.status})`);
-      setActions(body as RunAction[]);
-    } catch (err) {
-      // Non-fatal: the actions section just stays hidden.
-      setApplyError((err as Error).message);
-    }
-  }, [runId]);
-
-  // Actions are recorded once the run completes; fetch them then.
   useEffect(() => {
-    if (run && isTerminal(run.status)) fetchActions();
-  }, [run, fetchActions]);
+    if (!run || !isTerminal(run.status) || applying) return;
+
+    const controller = new AbortController();
+    let actionTimer: ReturnType<typeof setTimeout> | undefined;
+    async function refreshActions(currentRun: RunDoc) {
+      let currentActions: RunAction[] = [];
+      try {
+        const res = await fetch(`/api/runs/${runId}/actions`, {
+          signal: controller.signal,
+        });
+        const body = await res.json();
+        if (!res.ok)
+          throw new Error(body?.error ?? `Request failed (${res.status})`);
+        if (controller.signal.aborted) return;
+        currentActions = body as RunAction[];
+        setActions(currentActions);
+        setActionFetchError(null);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setActionFetchError((err as Error).message);
+      }
+      // The run can finish before the API starts applying its recorded action.
+      if (isTrySubmissionPending(currentRun, currentActions)) {
+        actionTimer = setTimeout(() => refreshActions(currentRun), POLL_MS);
+      }
+    }
+    void refreshActions(run);
+    return () => {
+      controller.abort();
+      if (actionTimer !== undefined) clearTimeout(actionTimer);
+    };
+  }, [run, runId, applying]);
 
   const applyActions = useCallback(async () => {
     setApplying(true);
@@ -316,7 +334,9 @@ export function RunDetail({
       {actions && actions.length > 0 && (
         <div className="panel">
           <h2>Actions ({actions.length})</h2>
-          {applyError && <div className="error-banner">{applyError}</div>}
+          {(applyError || actionFetchError) && (
+            <div className="error-banner">{applyError || actionFetchError}</div>
+          )}
           <ul className="action-list">
             {actions.map((action) => {
               const preview = actionPreview(action);

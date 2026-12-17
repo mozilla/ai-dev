@@ -1,0 +1,41 @@
+services:
+  perf-regression-broker:
+    build:
+      context: ../..
+      dockerfile: agents/perf-regression/Dockerfile
+      target: broker
+    environment:
+      - BUGZILLA_API_KEY
+      - BUGZILLA_API_URL
+    expose:
+      - "8765"
+
+  perf-regression-agent:
+    build:
+      context: ../..
+      dockerfile: agents/perf-regression/Dockerfile
+      target: agent
+    environment:
+      - RUN_ID
+      - BUG_ID
+      - ALERT_ID
+      - SUITES
+      - MAX_ATTEMPTS
+      - MODEL
+      - MAX_TURNS
+      - EFFORT
+      - ANTHROPIC_API_KEY
+      - BROKER_URL=http://perf-regression-broker:8765
+      # Local runs push to try themselves, with the developer's own token.
+      - LANDO_ACCESS_TOKEN
+      - LANDO_URL
+      - ARTIFACTS_DIR=/artifacts
+    volumes:
+      - perf-regression-workspace:/workspace
+      - ${HOME}/hackbot/artifacts:/artifacts
+    depends_on:
+      perf-regression-broker:
+        condition: service_started
+
+volumes:
+  perf-regression-workspace:
