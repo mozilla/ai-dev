@@ -554,22 +554,24 @@ def rollback(
     dry_run: DryRun = False,
     record_only: RecordOnly = False,
     output: Output = None,
+    request: Annotated[
+        str | None,
+        typer.Option(
+            help="What asked for the rollback: roll back at most once per request."
+        ),
+    ] = None,
 ) -> None:
     """Roll back to the deployment before the current one.
 
     Takes no images: a rollback only steps back through the recorded history.
     """
-    kind, short = deploy.split_id(name)
-    roll_back = (
-        deploy.deploy_service if kind == deploy.SERVICES else deploy.deploy_agent
-    )
     cloud = GoogleCloud()
     _report(
-        roll_back(
+        deploy.rollback(
             cloud,
-            short,
+            name,
             deploy.ENVIRONMENTS[env],
-            rollback=True,
+            request=request or None,
             dry_run=dry_run,
             record_only=record_only,
             actor=_actor(cloud),

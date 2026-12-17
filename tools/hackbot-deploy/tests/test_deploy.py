@@ -1548,3 +1548,49 @@ def test_spacelift_apply_after_a_record_only_deploy_needs_a_stack(tmp_path) -> N
     with pytest.raises(SystemExit) as done:
         cli.main(["spacelift-apply", "--result", str(result)])
     assert done.value.code == 0
+
+
+def test_a_rollback_happens_once_per_request(services: FakeCloud) -> None:
+    images = [
+        deploy_service(
+            services,
+            "hackbot-api",
+            DEV,
+            api_image(services, n, f"2026-10-09T1{n}:00:00Z"),
+        ).images
+        for n in (1, 2, 3)
+    ]
+
+    first = deploy.rollback(
+        services, "services/hackbot-api", DEV, request="m1", record_only=True
+    )
+    assert first.action == "rolled back"
+    assert first.images == images[1]
+
+    # The build is retried after its apply failed: the same request again.
+    retry = deploy.rollback(
+        services, "services/hackbot-api", DEV, request="m1", record_only=True
+    )
+    assert retry.action == "unchanged"
+    assert services.record(DEV, "services/hackbot-api")["images"] == images[1]
+
+    # Another request rolls back further.
+    again = deploy.rollback(
+        services, "services/hackbot-api", DEV, request="m2", record_only=True
+    )
+    assert again.images == images[0]
+
+
+def test_a_deploy_after_a_rollback_forgets_its_request(services: FakeCloud) -> None:
+    for n in (1, 2):
+        deploy_service(
+            services,
+            "hackbot-api",
+            DEV,
+            api_image(services, n, f"2026-10-09T1{n}:00:00Z"),
+        )
+    deploy.rollback(services, "services/hackbot-api", DEV, request="m1")
+    deploy_service(
+        services, "hackbot-api", DEV, api_image(services, 3, "2026-10-09T13:00:00Z")
+    )
+    assert "request" not in services.record(DEV, "services/hackbot-api")

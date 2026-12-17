@@ -308,6 +308,7 @@ def _ship(
     actor: str,
     update: Callable[[], None],
     runners: dict[str, str] | None = None,
+    request: str | None = None,
 ) -> Result:
     """Build the deployment record, apply the update, and write the record."""
     record: dict[str, Any] = {
@@ -323,6 +324,7 @@ def _ship(
         "deployed_at": _now(),
         "deployed_by": actor,
         "history": _history(current, images, rollback=rollback)[:HISTORY_LIMIT],
+        **({"request": request} if request else {}),
     }
     action = "rolled back" if rollback else "deployed"
     if dry_run:
@@ -488,6 +490,7 @@ def deploy_agent(
     force: bool = False,
     dry_run: bool = False,
     record_only: bool = False,
+    request: str | None = None,
     actor: str = "unknown",
 ) -> Result:
     """Put ``images`` on ``agent`` in ``env``, or roll back to the last deployment.
@@ -588,6 +591,7 @@ def deploy_agent(
         dry_run=dry_run,
         actor=actor,
         update=update,
+        request=request,
     )
 
 
@@ -604,6 +608,7 @@ def deploy_service(
     force: bool = False,
     dry_run: bool = False,
     record_only: bool = False,
+    request: str | None = None,
     actor: str = "unknown",
 ) -> Result:
     """Put ``image`` on ``service`` in ``env``, or roll back to the last deployment.
@@ -691,6 +696,7 @@ def deploy_service(
         dry_run=dry_run,
         actor=actor,
         update=update,
+        request=request,
     )
 
 
@@ -758,6 +764,37 @@ def promote(
             cloud, name, target, next(iter(images.values())), **kwargs
         )
     return deploy_agent(cloud, name, target, images, **kwargs)
+
+
+def rollback(
+    cloud: Cloud,
+    deployable: str,
+    env: Environment,
+    *,
+    request: str | None = None,
+    **kwargs: Any,
+) -> Result:
+    """Roll ``deployable`` in ``env`` back to the deployment before the current one.
+
+    With ``request``, at most once per request: a rollback whose request the
+    record already names is done, and reports itself unchanged. Record-only,
+    the history moves before the apply that follows, so retrying a build
+    whose apply failed must not roll back a second time.
+    """
+    kind, name = split_id(deployable)
+    if request:
+        current, _ = _read_record(cloud, env, deployable)
+        if current and current.get("request") == request:
+            return Result(
+                deployable,
+                env.name,
+                "unchanged",
+                current["images"],
+                current.get("config_hash"),
+                current,
+            )
+    roll_back = deploy_service if kind == SERVICES else deploy_agent
+    return roll_back(cloud, name, env, rollback=True, request=request, **kwargs)
 
 
 # --- Builds --------------------------------------------------------------------

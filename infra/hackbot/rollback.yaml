@@ -29,19 +29,22 @@ steps:
       - uv run --frozen --package hackbot-deploy python -m hackbot_deploy wait-turn "$BUILD_ID" --project "$PROJECT_ID" --location "$LOCATION" --tag hackbot-prod-release --timeout 7200
 
   # The name reaches the tool through the environment, never as part of a
-  # shell command.
+  # shell command. The record keeps the message's id: the history moves now,
+  # before the apply, so retrying a build whose apply failed must find this
+  # rollback done (unchanged) rather than roll back a second time.
   - id: Rollback
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
     entrypoint: bash
     env:
       - NAME=${_NAME}
+      - REQUEST=${_REQUEST}
       # Recorded as deployed_by: whoever approved the build.
       - BUILD_ID=$BUILD_ID
       - PROJECT_ID=$PROJECT_ID
       - LOCATION=$LOCATION
     args:
       - -c
-      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy rollback "$$NAME" --env prod --record-only --output /workspace/rollback.json
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy rollback "$$NAME" --env prod --record-only --request "$$REQUEST" --output /workspace/rollback.json
 
   # The record is written; the apply is what rolls back, so it's required,
   # and runs after "unchanged" too (a retry).
@@ -52,10 +55,11 @@ steps:
       - -c
       - uv run --frozen --package hackbot-deploy python -m hackbot_deploy spacelift-apply --stack "${_SPACELIFT_STACK_ID}" --api-key-id "${_SPACELIFT_API_KEY_ID}" --result /workspace/rollback.json --required
 
-# Every substitution comes from the trigger: the message's name, and prod's
-# Spacelift stack and key.
+# Every substitution comes from the trigger: the message's name and id, and
+# prod's Spacelift stack and key.
 substitutions:
   _NAME: ""
+  _REQUEST: ""
   _SPACELIFT_STACK_ID: ""
   _SPACELIFT_API_KEY_ID: ""
 
