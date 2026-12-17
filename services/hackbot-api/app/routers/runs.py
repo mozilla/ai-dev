@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import Response
 from hackbot_client import HackbotClient
-from pydantic import BeforeValidator, StringConstraints
+from pydantic import BaseModel, BeforeValidator, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +32,9 @@ from app.jobs import ExecutionStatus
 from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
+    AttachmentInputs,
+    AttachmentUploadRequest,
+    AttachmentUploads,
     BugRun,
     BugRuns,
     Identity,
@@ -95,6 +98,38 @@ async def list_agents() -> list[AgentDescriptor]:
         )
         for spec in AGENT_REGISTRY.values()
     ]
+
+
+@router.post("/agents/{agent_name}/attachments")
+async def create_attachment_uploads(
+    agent_name: str, request: AttachmentUploadRequest
+) -> AttachmentUploads:
+    """Return a signed upload URL for each file to attach to a run."""
+    agent = _lookup_agent(agent_name)
+    if not issubclass(agent.input_schema, AttachmentInputs):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Agent '{agent.name}' does not accept attachments",
+        )
+    max_bytes = settings.input_attachment_max_bytes
+    too_big = [file.name for file in request.files if file.size > max_bytes]
+    if too_big:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Attachments over the {max_bytes / 1024 / 1024:.1f} MiB limit: "
+                f"{', '.join(too_big)}"
+            ),
+        )
+    try:
+        uploads = await gcs.generate_input_attachment_upload_urls(request.files)
+    except Exception as exc:
+        log.exception("Failed to create attachment upload URLs")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to create attachment upload URLs",
+        ) from exc
+    return AttachmentUploads(files=uploads)
 
 
 @router.post(
@@ -196,6 +231,8 @@ async def create_run(
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
 
+    await _describe_attachments(inputs)
+
     # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
     # the UI's email to a google account, as the migration did for past runs.
     if account_id is None and on_behalf_of:
@@ -282,6 +319,7 @@ async def create_run(
             "HACKBOT_RUNNER": inputs.runner,
             **input_env,
             **(await _parent_artifacts_env(parent)),
+            **(await _input_attachments_env(inputs, timeout)),
         }
         if batch_spec is not None:
             images = await registry.deployed_images(agent.name)
@@ -330,6 +368,34 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
         settings.job_execution_timeout_seconds,
     )
     return {"PARENT_ARTIFACTS": json.dumps(urls)}
+
+
+async def _describe_attachments(inputs: BaseModel) -> None:
+    """Check the run's attachments were uploaded, and record their metadata."""
+    if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
+        return
+    try:
+        inputs.attachments = await gcs.describe_input_attachments(inputs.attachments)
+    except gcs.InvalidInputAttachmentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Failed to look up input attachments")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to look up input attachments",
+        ) from exc
+
+
+async def _input_attachments_env(
+    inputs: BaseModel, timeout_seconds: int
+) -> dict[str, str]:
+    """Signed download URLs for the run's attachments, for the runtime."""
+    if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
+        return {}
+    urls = await gcs.generate_input_attachment_download_urls(
+        inputs.attachments, timeout_seconds + settings.signed_policy_grace_seconds
+    )
+    return {"INPUT_ATTACHMENTS": json.dumps(urls)}
 
 
 @router.get("/runs")
