@@ -470,11 +470,7 @@ class ReproductionResults:
         if self.reproduced:
             return None
 
-        android = [
-            result for (_, extra), result in self.results.items() if extra == "android"
-        ]
-        for result in android or self.results.values():
-            # Return the first failure reason we got
+        for result in reversed(self.results.values()):
             if (
                 isinstance(result, ReproductionResult)
                 and result.failure_reason is not None
