@@ -32,7 +32,6 @@ class FakeCloud:
         self.updates: list[tuple[str, dict[str, str]]] = []
         self.revisions_fail = False
         self.builds: list[dict[str, Any]] = []
-        self.tags: dict[str, str] = {}
         self.calls: list[str] = []
         self.failing_jobs: set[str] = set()
 
@@ -43,7 +42,6 @@ class FakeCloud:
         agent: str,
         applied: str,
         compatible: list[str] | None = None,
-        images: dict[str, str] | None = None,
         runners: list[dict[str, Any]] | None = None,
     ) -> None:
         # Without runners, a default Cloud Run runner with a broker.
@@ -52,8 +50,6 @@ class FakeCloud:
             "applied": applied,
             "compatible": compatible or [applied],
         }
-        if images:
-            entry["images"] = images
         body = {"agents": {agent: entry}}
         self.put(env.registry_bucket, "applied.json", body)
 
@@ -156,9 +152,6 @@ class FakeCloud:
         if not self.revisions_fail:
             svc["latestReadyRevision"] = f"r{n}"
         self.updates.append((name, images))
-
-    def image_digest(self, image: str) -> str:
-        return self.tags[image]
 
     def get_build(self, project: str, location: str, build_id: str) -> dict[str, Any]:
         return next(b for b in self.builds if b["id"] == build_id)
@@ -694,82 +687,6 @@ def test_deployed_by(
     assert cli._actor(SignedIn()) == actor  # type: ignore[arg-type]
 
 
-def test_built_images_are_pinned_by_digest() -> None:
-    fake = FakeCloud()
-    for container, n in (("agent", 1), ("broker", 2)):
-        fake.tags[f"{REPO}/bug-fix-{container}:abc"] = fake.build(
-            image(f"bug-fix-{container}", n), "h2"
-        )
-    images = deploy.built_images(fake, REPO, "bug-fix", "abc", "h2", has_broker=True)
-    assert images == {
-        "agent": image("bug-fix-agent", 1),
-        "broker": image("bug-fix-broker", 2),
-    }
-
-
-def test_images_built_for_an_older_shape_are_not_pinned() -> None:
-    fake = FakeCloud()
-    fake.tags[f"{REPO}/bug-fix-agent:abc"] = fake.build(image("bug-fix-agent", 1), "h1")
-    assert (
-        deploy.built_images(fake, REPO, "bug-fix", "abc", "h2", has_broker=False)
-        is None
-    )
-
-
-def terraform_moves_to_a_new_shape(cloud: FakeCloud, n: int) -> dict[str, str]:
-    """What an apply does: the new shape, with the images pinned for it."""
-    pinned = {
-        "agent": cloud.build(image("bug-fix-agent", n), "h3"),
-        "broker": cloud.build(image("bug-fix-broker", n), "h3"),
-    }
-    cloud.apply(DEV, "bug-fix", "h3", ["h2", "h3"], images=pinned)
-    cloud.job(DEV, "bug-fix", ["agent", "broker"], label="h3")
-    cloud.set_job_images(DEV.project_id, deploy.REGION, DEV.job_name("bug-fix"), pinned)
-    return pinned
-
-
-def test_images_terraform_put_on_are_recorded(cloud: FakeCloud) -> None:
-    ship(cloud, 1)
-    pinned = terraform_moves_to_a_new_shape(cloud, 3)
-
-    result = ship(cloud, 3, config_hash="h3")
-    assert result.action == "unchanged"
-    record = cloud.record(DEV, "agents/bug-fix")
-    assert record["images"] == pinned
-    assert record["deployed_by"] == "terraform"
-    assert [h["images"]["agent"] for h in record["history"]] == [
-        image("bug-fix-agent", 1)
-    ]
-
-
-def test_rollback_after_terraform_goes_back_to_what_ran_before(
-    cloud: FakeCloud,
-) -> None:
-    ship(cloud, 1)
-    terraform_moves_to_a_new_shape(cloud, 3)
-    result = deploy_agent(cloud, "bug-fix", DEV, rollback=True, actor="test")
-    assert result.images["agent"] == image("bug-fix-agent", 1)
-
-
-def test_a_deploy_after_terraform_keeps_its_images_in_history(cloud: FakeCloud) -> None:
-    ship(cloud, 1)
-    pinned = terraform_moves_to_a_new_shape(cloud, 3)
-    ship(cloud, 4, config_hash="h3", created="2026-10-09T11:00:00Z")
-    history = cloud.record(DEV, "agents/bug-fix")["history"]
-    assert [h["images"] for h in history][:2] == [pinned, ship_images(1)]
-
-
-def test_a_dry_run_records_nothing_terraform_did(cloud: FakeCloud) -> None:
-    ship(cloud, 1)
-    terraform_moves_to_a_new_shape(cloud, 3)
-    ship(cloud, 4, config_hash="h3", created="2026-10-09T11:00:00Z", dry_run=True)
-    assert cloud.record(DEV, "agents/bug-fix")["images"] == ship_images(1)
-
-
-def ship_images(n: int) -> dict[str, str]:
-    return {"agent": image("bug-fix-agent", n), "broker": image("bug-fix-broker", n)}
-
-
 def test_the_record_carries_the_version(cloud: FakeCloud) -> None:
     ship(cloud, 1)
     assert cloud.record(DEV, "agents/bug-fix")["version"] == "1.0.0"
@@ -1161,54 +1078,6 @@ def test_an_agent_without_a_cloud_run_runner_is_not_supported_yet() -> None:
     cloud = runner_cloud({**ANDROID, "name": "default"}, jobs={})
     with pytest.raises(DeployError, match="no cloud_run_job runner"):
         deploy_agent(cloud, "repro", DEV, repro_images(cloud, 1, "agent"))
-
-
-def test_images_terraform_put_on_every_runner_job_are_recorded() -> None:
-    cloud = runner_cloud(
-        DEFAULT, {**ANDROID, "broker": {}}, jobs={"default": ["agent"]}
-    )
-    pinned = repro_images(cloud, 2, "agent", "broker")
-    cloud.apply(
-        DEV,
-        "repro",
-        "h1",
-        images=pinned,
-        runners=[DEFAULT, {**ANDROID, "broker": {}}],
-    )
-    # Terraform put the agent image on the Job; the broker one is for Batch.
-    cloud.jobs[DEV.job_name("repro")]["template"]["template"]["containers"][0][
-        "image"
-    ] = pinned["agent"]
-
-    result = deploy_agent(cloud, "repro", DEV, pinned, actor="test")
-
-    assert result.action == "unchanged"
-    record = cloud.record(DEV, "agents/repro")
-    assert (record["images"], record["deployed_by"]) == (pinned, "terraform")
-    assert record["runners"] == {"default": "cloud_run_job", "android": "cloud_batch"}
-
-
-def test_terraform_pins_are_adopted_only_once() -> None:
-    # The broker runs only on Batch, so no Job shows that a later deploy
-    # replaced the pinned one.
-    batch = {**ANDROID, "broker": {}}
-    cloud = runner_cloud(DEFAULT, batch, jobs={"default": ["agent"]})
-    pinned = repro_images(cloud, 2, "agent", "broker")
-    cloud.apply(DEV, "repro", "h1", images=pinned, runners=[DEFAULT, batch])
-    cloud.jobs[DEV.job_name("repro")]["template"]["template"]["containers"][0][
-        "image"
-    ] = pinned["agent"]
-    newer = {
-        "agent": pinned["agent"],
-        "broker": repro_images(cloud, 3, "broker")["broker"],
-    }
-
-    deploy_agent(cloud, "repro", DEV, newer, actor="test")
-    assert deploy_agent(cloud, "repro", DEV, newer).action == "unchanged"
-    assert cloud.record(DEV, "agents/repro")["images"] == newer
-
-    result = deploy_agent(cloud, "repro", DEV, rollback=True, actor="test")
-    assert result.images == pinned
 
 
 # --- Record-only (prod's promotions and rollbacks) ---------------------------

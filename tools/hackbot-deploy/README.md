@@ -142,49 +142,16 @@ needs.
 An entry mirrors the `[deploy]` table: `secret_env`, then the `runner` list,
 sorted by name so reordering the TOML doesn't churn the file. That is
 `schema_version` 2; a version 1 manifest (one `runtime` per agent, from before
-runners) is refused. A contract still ships in one change, because the apply that moves an
-environment to the new shape also puts on the images built for it (see
-[Pinned images](#pinned-images)).
+runners) is refused. An apply never changes an agent's images (Terraform takes
+them from its deployment record), so an environment keeps running its current
+image on the new shape until the next deploy: an expand fits it; for a
+contract, ship the code that stops needing what's removed first.
 
 `config_hash` is sha256 over the canonical JSON of the entry (sorted keys, no
 whitespace, UTF-8) with the agent's name added and the bookkeeping keys
-(`config_hash`, `compatible`, `images`) removed, first 16 hex characters. webservices-infra documents the same
+(`config_hash`, `compatible`) removed, first 16 hex characters. webservices-infra documents the same
 algorithm; the two must not drift. The file is written with 4-space indent and
 non-ASCII escaped, exactly as that repo's `pretty-format-json` hook wants.
-
-## Pinned images
-
-An entry can carry `images`: the digests built for that shape, by container.
-In each environment, Terraform leaves the images alone while the shape is the
-one it has applied, and the deploy pipeline owns them. When an apply moves the
-environment to a new shape (or creates the agent), it puts on the pinned images
-in the same update, so the infrastructure and the image never disagree, not
-even in prod before a promotion. Apply the PR one environment at a time (dev,
-check, then stage, then prod) to control when each moves.
-
-Pins are optional, and set by hand: a shape change without them keeps each
-environment's running image (an expand fits it; for a contract, ship the code
-that stops needing what's removed first). To move a contract and its image
-together, pin the build's images when generating the infra PR:
-
-```sh
-hackbot-deploy resolve-images bug-fix --tag <commit> \
-    --repository us-docker.pkg.dev/moz-fx-hackbot-prod/hackbot-prod --output images.json
-hackbot-deploy manifest --previous <infra main's agents.json> \
-    --pending <the open bot PR's agents.json> --images images.json --output agents.json
-```
-
-`resolve-images` pins the build's `:<commit>` tags to digests, and writes `{}`
-when the images were built for a shape the agent no longer has. `manifest`
-pins images only for an agent whose shape differs from `--previous`; it keeps
-what `--pending` pinned for the same shape, and drops them once the shape moves
-on. An unchanged shape keeps what it had: a new image for it is the deploy
-pipeline's to ship.
-
-The deploy script notices when Terraform has put the pinned images on (the Job
-runs `images` from `applied.json` but the record names something else) and
-records that as a deployment by `terraform` before doing anything else, so
-rollback and history include it.
 
 ## Deploying
 
@@ -284,8 +251,8 @@ stage's triggers pass the topic (`_PROMOTION_TOPIC`); without it,
 Rolling prod back works the same way. Someone in bugbug publishes
 `{"name": "<kind>/<name>"}` to prod's rollbacks topic; once someone approves
 it, `infra/hackbot/rollback.yaml` runs `rollback --record-only` and the
-Spacelift apply. A shape change reaches prod by applying the infra PR's prod
-directory, which puts on the images pinned for it.
+Spacelift apply. A shape change reaches prod with prod's next Terraform apply,
+which keeps the images prod's records name.
 
 Record-only means the migrations run before Spacelift moves the API to the new
 image, so for the length of the apply the old image serves the new schema:

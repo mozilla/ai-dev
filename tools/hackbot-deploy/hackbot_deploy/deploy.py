@@ -147,9 +147,6 @@ class Cloud(Protocol):
 
     def image_labels(self, image: str) -> dict[str, str]: ...
 
-    def image_digest(self, image: str) -> str:
-        """Pin a tagged image (host/path:tag) to the digest the tag names now."""
-
     def get_job(self, project: str, region: str, name: str) -> dict[str, Any]: ...
 
     def set_job_images(
@@ -415,64 +412,6 @@ def _runs(jobs: dict[str, dict[str, str]], images: dict[str, str]) -> bool:
     )
 
 
-def _adopt_terraform_deploy(
-    cloud: Cloud,
-    env: Environment,
-    key: str,
-    applied: dict[str, Any],
-    jobs: dict[str, dict[str, str]],
-    current: dict[str, Any] | None,
-    generation: int,
-    *,
-    dry_run: bool,
-) -> tuple[dict[str, Any] | None, int]:
-    """Record images Terraform put on, if it did, as the current deployment.
-
-    An apply that moves an agent to a new shape also puts on the images pinned
-    for it (``images`` in applied.json), without touching the record. Left
-    alone, the record would name the old images, and a rollback would step
-    back past them. Each Job runs only the pinned images for its containers.
-
-    Only a record from before that shape is behind. Once a deployment of the
-    shape is recorded, the pins are history: a Job can't tell them apart from
-    a later deploy that changed only images no Job runs (a broker only on
-    Batch), and adopting them again would put the old ones back in the record.
-    """
-    pinned = applied.get("images")
-    if (
-        not pinned
-        or not _runs(jobs, pinned)
-        or (current and current.get("images") == pinned)
-        or (current and current.get("config_hash") == applied["applied"])
-    ):
-        return current, generation
-    runners = applied["runner"]
-    labels = cloud.image_labels(pinned["agent"])
-    record = {
-        "name": key,
-        "environment": env.name,
-        "runtime": _default_runtime(runners),
-        "runners": {r["name"]: r["runtime"] for r in runners},
-        "images": pinned,
-        "config_hash": applied["applied"],
-        "version": labels.get(LABEL_VERSION),
-        "revision": labels.get(LABEL_REVISION),
-        "created": labels.get(LABEL_CREATED),
-        "deployed_at": _now(),
-        "deployed_by": "terraform",
-        "history": _history(current, pinned, rollback=False)[:HISTORY_LIMIT],
-    }
-    if dry_run:
-        return record, generation
-    cloud.write_object(
-        env.registry_bucket,
-        f"deployments/{key}.json",
-        (json.dumps(record, indent=2) + "\n").encode(),
-        if_generation_match=generation,
-    )
-    return _read_record(cloud, env, key)
-
-
 def _default_runtime(runners: list[dict[str, Any]]) -> str:
     return next(r["runtime"] for r in runners if r["name"] == DEFAULT_RUNNER)
 
@@ -518,10 +457,6 @@ def deploy_agent(
             )
         jobs[job_name] = _job_images(job)
         _check_job_containers(job_name, runner, set(jobs[job_name]))
-    current, generation = _adopt_terraform_deploy(
-        cloud, env, key, applied, jobs, current, generation, dry_run=dry_run
-    )
-
     if rollback:
         images = _rollback_target(current, key, env)
     if not images or "agent" not in images:
@@ -808,30 +743,6 @@ def wait_for_older_builds(
             )
         on_wait(older)
         sleep(poll_seconds)
-
-
-def built_images(
-    cloud: Cloud,
-    repository: str,
-    agent: str,
-    tag: str,
-    config_hash: str,
-    has_broker: bool,
-) -> dict[str, str] | None:
-    """Return the digests of the images a build pushed for ``agent`` as ``tag``.
-
-    None when they were built for another shape: the agent's shape has changed
-    since that commit, and the build of the newer commit pins its own images.
-    """
-    containers = ["agent", "broker"] if has_broker else ["agent"]
-    images = {
-        container: cloud.image_digest(f"{repository}/{agent}-{container}:{tag}")
-        for container in containers
-    }
-    for image in images.values():
-        if cloud.image_labels(image).get(LABEL_CONFIG_HASH) != config_hash:
-            return None
-    return images
 
 
 def older_builds(
