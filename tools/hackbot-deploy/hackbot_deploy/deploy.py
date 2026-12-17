@@ -175,9 +175,13 @@ class Cloud(Protocol):
     ) -> dict[str, Any]: ...
 
     def ongoing_builds(
-        self, project: str, location: str, trigger_id: str
+        self,
+        project: str,
+        location: str,
+        trigger_id: str | None = None,
+        tag: str | None = None,
     ) -> list[dict[str, Any]]:
-        """The trigger's builds that are queued or running."""
+        """The trigger's (or, with ``tag``, the tag's) builds that are queued or running."""
 
 
 @dataclass
@@ -781,6 +785,7 @@ def wait_for_older_builds(
     location: str,
     build_id: str,
     *,
+    tag: str | None = None,
     timeout_seconds: float,
     poll_seconds: float = 30.0,
     on_wait: Callable[[list[str]], None] = lambda older: None,
@@ -791,10 +796,12 @@ def wait_for_older_builds(
 
     Builds of one trigger deploy to one environment, so taking turns keeps
     two of them from deploying at once while every build still deploys, in
-    the order they started.
+    the order they started. With ``tag``, builds with that tag take turns
+    instead, whichever trigger started them: prod's promotions and rollbacks
+    all write prod's records and apply prod.
     """
     deadline = clock() + timeout_seconds
-    while older := older_builds(cloud, project, location, build_id):
+    while older := older_builds(cloud, project, location, build_id, tag=tag):
         if clock() >= deadline:
             raise DeployError(
                 f"older builds of this trigger are still running after {timeout_seconds:.0f}s: {', '.join(older)}"
@@ -827,15 +834,21 @@ def built_images(
     return images
 
 
-def older_builds(cloud: Cloud, project: str, location: str, build_id: str) -> list[str]:
-    """Return the builds of this build's trigger that started earlier and are still going."""
+def older_builds(
+    cloud: Cloud, project: str, location: str, build_id: str, *, tag: str | None = None
+) -> list[str]:
+    """Return the builds of this build's trigger (or with ``tag``) that started earlier and are still going."""
     build = cloud.get_build(project, location, build_id)
     trigger = build.get("buildTriggerId")
-    if not trigger:  # started by hand, not by a trigger
+    if tag:
+        ongoing = cloud.ongoing_builds(project, location, tag=tag)
+    elif trigger:
+        ongoing = cloud.ongoing_builds(project, location, trigger_id=trigger)
+    else:  # started by hand, not by a trigger
         return []
     created = datetime.fromisoformat(build["createTime"])
     return sorted(
         b["id"]
-        for b in cloud.ongoing_builds(project, location, trigger)
+        for b in ongoing
         if b["id"] != build_id and datetime.fromisoformat(b["createTime"]) < created
     )

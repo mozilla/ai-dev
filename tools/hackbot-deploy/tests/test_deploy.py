@@ -164,12 +164,20 @@ class FakeCloud:
         return next(b for b in self.builds if b["id"] == build_id)
 
     def ongoing_builds(
-        self, project: str, location: str, trigger_id: str
+        self,
+        project: str,
+        location: str,
+        trigger_id: str | None = None,
+        tag: str | None = None,
     ) -> list[dict[str, Any]]:
         return [
             b
             for b in self.builds
-            if b.get("buildTriggerId") == trigger_id
+            if (
+                tag in b.get("tags", [])
+                if tag
+                else b.get("buildTriggerId") == trigger_id
+            )
             and b["status"] in ("QUEUED", "WORKING")
         ]
 
@@ -601,6 +609,21 @@ def test_a_build_stops_while_an_older_one_of_its_trigger_runs() -> None:
     ]
     assert deploy.older_builds(fake, "p", "us-west1", "this") == ["older"]
     assert deploy.older_builds(fake, "p", "us-west1", "older") == []
+
+
+def test_builds_with_a_tag_take_turns_across_triggers() -> None:
+    fake = FakeCloud()
+    tagged = {"tags": ["hackbot-prod-release"]}
+    fake.builds = [
+        {**build("promotion", "2026-10-10T13:00:00Z", trigger="promote"), **tagged},
+        {**build("other", "2026-10-10T13:10:00Z", trigger="unrelated")},
+        {**build("this", "2026-10-10T13:25:40Z", trigger="rollback"), **tagged},
+    ]
+    assert deploy.older_builds(
+        fake, "p", "us-west1", "this", tag="hackbot-prod-release"
+    ) == ["promotion"]
+    # Without the tag, only the rollback trigger's own builds count.
+    assert deploy.older_builds(fake, "p", "us-west1", "this") == []
 
 
 def test_a_build_started_by_hand_is_never_stopped() -> None:

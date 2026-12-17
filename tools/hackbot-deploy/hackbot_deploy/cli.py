@@ -264,16 +264,21 @@ def wait_turn(
     timeout: Annotated[
         int, typer.Option(help="Seconds to wait before failing.")
     ] = 3600,
+    tag: Annotated[
+        str | None,
+        typer.Option(help="Take turns with every build with this tag instead."),
+    ] = None,
 ) -> None:
-    """Wait until no older build of this build's trigger is still running."""
+    """Wait until no older build of this build's trigger (or tag) is still running."""
     deploy.wait_for_older_builds(
         GoogleCloud(),
         project,
         location,
         build_id,
+        tag=tag,
         timeout_seconds=timeout,
         on_wait=lambda older: print(
-            f"waiting for older builds of this trigger: {', '.join(older)}",
+            f"waiting for older builds: {', '.join(older)}",
             file=sys.stderr,
         ),
     )
