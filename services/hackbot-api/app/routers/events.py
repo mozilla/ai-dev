@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from hackbot_client import HackbotClient
+from phabricator_client import PhabricatorClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,7 @@ from app.auth import require_push_auth
 from app.database.connection import get_db
 from app.database.models import Run
 from app.hackbot_client import get_hackbot_client
+from app.phabricator_client import get_phabricator_client
 from app.routers.runs import finalize_run
 
 log = logging.getLogger(__name__)
@@ -155,6 +157,7 @@ async def apply_run_actions(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     hackbot_client: Annotated[HackbotClient, Depends(get_hackbot_client)],
+    phabricator_client: Annotated[PhabricatorClient, Depends(get_phabricator_client)],
 ) -> None:
     """Consumer of `run.completed`: record the run's actions, auto-apply if opted in.
 
@@ -173,4 +176,4 @@ async def apply_run_actions(
         log.warning("No run found for run_id %s", run_id)
         return
 
-    await on_run_completed(db, run, hackbot_client)
+    await on_run_completed(db, run, hackbot_client, phabricator_client)

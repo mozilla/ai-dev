@@ -13,18 +13,14 @@ from unittest.mock import AsyncMock
 import pytest
 from app.action_handlers import ApplyContext, ArtifactTooLargeError, phabricator_handler
 from app.action_handlers.registry import PATCH_ACTION_TYPES, get_handler
+from phabricator_client import PhabricatorClient, PhabricatorSettings
+
+_CLIENT = PhabricatorClient(PhabricatorSettings(api_key="api-" + "a" * 28))
 
 
 @pytest.fixture(autouse=True)
-def _phabricator_env(monkeypatch):
-    """Provide a dummy Phabricator API key for the handler's client.
-
-    The handler builds a PhabricatorClient, whose settings now require an API
-    key (Conduit calls themselves are mocked, so the value is irrelevant beyond
-    matching the required format). Forget any repository PHID looked up by an
-    earlier test so each test starts clean.
-    """
-    monkeypatch.setenv("PHABRICATOR_API_KEY", "api-" + "a" * 28)
+def _forget_repository_phids():
+    """Forget any repository PHID looked up by an earlier test."""
     phabricator_handler._repository_phids.clear()
     yield
     phabricator_handler._repository_phids.clear()
@@ -59,6 +55,7 @@ def _ctx(diff=_DIFF_PAYLOAD, local_commits=None, agent="test-agent"):
         agent=agent,
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=_CLIENT,
     )
 
 
@@ -516,6 +513,7 @@ async def test_missing_artifact_fails(handler, params):
         agent="test-agent",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=_CLIENT,
     )
     result = await getattr(phabricator_handler, handler)().apply(params, ctx)
     assert result.status == "failed"
@@ -541,6 +539,7 @@ async def test_oversized_artifact_is_not_submitted(monkeypatch, handler, params)
         agent="test-agent",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=_CLIENT,
     )
     result = await getattr(phabricator_handler, handler)().apply(params, ctx)
 
@@ -589,6 +588,7 @@ async def test_add_comment_posts_comment_transaction(monkeypatch):
             agent="test-agent",
             download_artifact=None,
             hackbot_client=object(),
+            phabricator_client=_CLIENT,
         ),
     )
 
@@ -611,6 +611,7 @@ async def test_mark_inline_comment_done_edits_the_revision(monkeypatch):
             agent="test-agent",
             download_artifact=None,
             hackbot_client=object(),
+            phabricator_client=_CLIENT,
         ),
     )
 
@@ -723,6 +724,7 @@ async def test_add_comment_conduit_error_fails(monkeypatch):
             agent="test-agent",
             download_artifact=None,
             hackbot_client=object(),
+            phabricator_client=_CLIENT,
         ),
     )
     assert result.status == "failed"
@@ -801,62 +803,18 @@ async def test_repository_phid_lookup_is_reused(monkeypatch):
     assert len(calls) == 1
 
 
-class _ClosingClient:
-    """Stands in for the handler's PhabricatorClient, recording that it was closed."""
-
-    def __init__(self):
-        self.closed = False
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        self.closed = True
-
-    def revision_url(self, revision_id):
-        return f"https://phabricator.example/D{revision_id}"
-
-
-async def test_submit_patch_closes_its_client(monkeypatch):
-    client = _ClosingClient()
-    fake, _ = _fake_conduit(
-        {
-            "differential.creatediff": {"phid": "PHID-DIFF-1", "diffid": 1},
-            "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
-        }
-    )
-    monkeypatch.setattr(phabricator_handler, "_client", lambda: client)
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
-    monkeypatch.setattr(
-        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
-    )
-
-    result = await phabricator_handler.SubmitPatchHandler().apply(
-        {"bug_id": 1, "title": "Fix"}, _ctx()
-    )
-
-    assert result.status == "applied"
-    assert client.closed
-
-
-async def test_add_comment_closes_its_client_when_conduit_fails(monkeypatch):
-    client = _ClosingClient()
+async def test_add_comment_uses_the_shared_client(monkeypatch):
+    clients = []
 
     async def fake(client, method, **payload):
-        raise RuntimeError("Conduit error ERR-CONDUIT-CORE: nope")
+        clients.append(client)
+        return {}
 
-    monkeypatch.setattr(phabricator_handler, "_client", lambda: client)
     monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
 
     result = await phabricator_handler.AddCommentHandler().apply(
-        {"revision_id": 42, "text": "x"},
-        ApplyContext(
-            run_id="run-1",
-            agent="test-agent",
-            download_artifact=None,
-            hackbot_client=object(),
-        ),
+        {"revision_id": 42, "text": "x"}, _ctx()
     )
 
-    assert result.status == "failed"
-    assert client.closed
+    assert result.status == "applied"
+    assert clients == [_CLIENT]

@@ -87,6 +87,7 @@ async def test_github_review_keeps_multiple_summaries_and_inline_lists(monkeypat
         _FakeRun(status=RunStatus.succeeded.value),
         [inline, (extra, []), general],
         None,
+        None,
     )
     assert len(handler.calls) == 1
     assert (
@@ -118,6 +119,7 @@ async def test_github_general_comments_without_inline_comments_stay_separate(
         _FakeRun(status=RunStatus.succeeded.value),
         [general, (another, [])],
         None,
+        None,
     )
     assert handler.calls == [general[0].params, another.params]
 
@@ -141,7 +143,7 @@ async def test_github_comments_post_as_one_review_and_keep_result_urls(monkeypat
     rows = _github_comment_rows()
     db = _FakeDB()
     run = _FakeRun(status=RunStatus.succeeded.value)
-    await actions_applier._apply_pending_rows(db, run, rows, None)
+    await actions_applier._apply_pending_rows(db, run, rows, None, None)
     assert dispatched == ["github.add_inline_comments"]
     assert handler.calls == [
         {
@@ -159,7 +161,7 @@ async def test_github_comments_post_as_one_review_and_keep_result_urls(monkeypat
     }
     assert rows[1][0].result == result
     assert db.commits == 2  # claim, then apply the combined review
-    await actions_applier._apply_pending_rows(db, run, rows, None)
+    await actions_applier._apply_pending_rows(db, run, rows, None, None)
     assert len(handler.calls) == 1
 
 
@@ -179,7 +181,7 @@ async def test_github_comments_stay_separate_when_needed(monkeypatch, separation
     else:
         rows[1][0].params["summary"] = "See {{actions.general.comment_url}}"
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None, None
     )
     assert handler.calls[0] == rows[0][0].params
     assert len(handler.calls) == (1 if separation == "applied" else 2)
@@ -192,7 +194,7 @@ async def test_failed_github_review_retries_both_actions(monkeypatch):
     monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
     rows = _github_comment_rows()
     run = _FakeRun(status=RunStatus.succeeded.value)
-    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None)
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None, None)
     assert len(handler.calls) == 1
     assert all(row.status == "failed" and row.applied_at is None for row, _ in rows)
     handler.outcome = SimpleNamespace(
@@ -204,7 +206,7 @@ async def test_failed_github_review_retries_both_actions(monkeypatch):
         },
         error=None,
     )
-    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None)
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None, None)
     assert len(handler.calls) == 2
     assert all(row.status == "applied" and row.error is None for row, _ in rows)
 
@@ -230,7 +232,9 @@ async def test_github_review_grouping_respects_auto_apply_policy(
         SimpleNamespace(status="applied", result={}, error=None)
     )
     monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
-    await on_run_completed(_FakeDB(), _FakeRun(status=RunStatus.succeeded.value), None)
+    await on_run_completed(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), None, None
+    )
     assert len(handler.calls) == 1
     for row, _ in rows:
         assert row.status == ("pending" if row.type == held_type else "applied")
@@ -539,7 +543,7 @@ def _patch_applier(monkeypatch, *, auto: bool | None, consent=False):
         calls["ensured"] = True
         return [(SimpleNamespace(type="bugzilla.add_comment"), [])]
 
-    async def fake_apply(db, run, rows, hackbot_client):
+    async def fake_apply(db, run, rows, hackbot_client, phabricator_client):
         calls["applied"] = True
 
     monkeypatch.setattr(actions_applier, "ensure_action_rows", fake_ensure)
@@ -552,14 +556,16 @@ def _patch_applier(monkeypatch, *, auto: bool | None, consent=False):
 async def test_non_succeeded_run_records_nothing(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=True)
     for status in (RunStatus.failed.value, RunStatus.timed_out.value):
-        await on_run_completed(_FakeDB(), _FakeRun(status=status), _CLIENT)
+        await on_run_completed(_FakeDB(), _FakeRun(status=status), _CLIENT, _CLIENT)
     assert calls == {"ensured": False, "applied": False}
 
 
 async def test_succeeded_opted_in_agent_records_and_applies(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=True)
     db = _FakeDB()
-    await on_run_completed(db, _FakeRun(status=RunStatus.succeeded.value), _CLIENT)
+    await on_run_completed(
+        db, _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
+    )
     assert calls == {"ensured": True, "applied": True}
     assert db.commits >= 1
 
@@ -569,14 +575,16 @@ async def test_succeeded_run_with_review_required_records_but_does_not_apply(
 ):
     calls = _patch_applier(monkeypatch, auto=True)
     run = _FakeRun(status=RunStatus.succeeded.value, inputs={"require_review": True})
-    await on_run_completed(_FakeDB(), run, _CLIENT)
+    await on_run_completed(_FakeDB(), run, _CLIENT, _CLIENT)
     assert calls == {"ensured": True, "applied": False}
 
 
 async def test_succeeded_non_opted_agent_records_but_does_not_apply(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=False)
     db = _FakeDB()
-    await on_run_completed(db, _FakeRun(status=RunStatus.succeeded.value), _CLIENT)
+    await on_run_completed(
+        db, _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
+    )
     assert calls == {"ensured": True, "applied": False}
     assert db.commits >= 1
 
@@ -584,21 +592,25 @@ async def test_succeeded_non_opted_agent_records_but_does_not_apply(monkeypatch)
 async def test_succeeded_unknown_agent_does_not_apply(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=None)
     await on_run_completed(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
     )
     assert calls == {"ensured": True, "applied": False}
 
 
 async def test_succeeded_vouched_for_run_applies(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=True, consent=True)
-    await on_run_completed(_FakeDB(), _run_with_findings(auto_apply=True), _CLIENT)
+    await on_run_completed(
+        _FakeDB(), _run_with_findings(auto_apply=True), _CLIENT, _CLIENT
+    )
     assert calls == {"ensured": True, "applied": True}
 
 
 async def test_succeeded_unvouched_run_records_but_does_not_apply(monkeypatch):
     calls = _patch_applier(monkeypatch, auto=True, consent=True)
     # Recorded for the UI (and manual apply), but nothing reaches Bugzilla.
-    await on_run_completed(_FakeDB(), _run_with_findings(auto_apply=False), _CLIENT)
+    await on_run_completed(
+        _FakeDB(), _run_with_findings(auto_apply=False), _CLIENT, _CLIENT
+    )
     assert calls == {"ensured": True, "applied": False}
 
 
@@ -612,7 +624,7 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     async def fake_ensure(db, run):
         return rows
 
-    async def fake_apply(db, run, selected_rows, hackbot_client):
+    async def fake_apply(db, run, selected_rows, hackbot_client, phabricator_client):
         applied_types.extend(row.type for row, _ in selected_rows)
 
     spec = _spec(
@@ -624,7 +636,7 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     monkeypatch.setattr(actions_applier, "AGENT_REGISTRY", {"bug-fix": spec})
 
     await on_run_completed(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
     )
 
     assert applied_types == ["bugzilla.update_bug"]
@@ -646,7 +658,7 @@ async def test_apply_all_pending_always_applies(monkeypatch):
     # Manual apply ignores the opt-in flag entirely.
     calls = _patch_applier(monkeypatch, auto=False)
     await apply_all_pending(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
     )
     assert calls == {"ensured": True, "applied": True}
 
@@ -680,7 +692,7 @@ async def test_actions_on_one_revision_apply_as_one_edit(monkeypatch):
         ),
     ]
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None, None
     )
     assert calls == [
         (
@@ -754,6 +766,7 @@ async def test_a_caller_that_loses_the_claim_dispatches_nothing(monkeypatch):
         _FakeRun(status=RunStatus.succeeded.value),
         [(created, []), (comment, [])],
         _CLIENT,
+        _CLIENT,
     )
 
     assert handler.calls == []
@@ -791,6 +804,7 @@ async def test_the_winner_applies_the_whole_chain_so_refs_still_resolve(monkeypa
         _FakeRun(status=RunStatus.succeeded.value),
         [(created, []), (comment, [])],
         _CLIENT,
+        _CLIENT,
     )
 
     assert calls[1] == {"text": "Created at https://bugzilla.example/1"}
@@ -810,7 +824,7 @@ async def test_apply_pending_rows_retries_failed_and_skips_applied(monkeypatch):
     rows = [(applied, []), (failed, []), (pending, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # The already-applied row is untouched; its handler never runs.
@@ -856,6 +870,7 @@ async def test_try_result_resolves_in_phabricator_summary(monkeypatch):
         _FakeRun(status=RunStatus.succeeded.value),
         [(try_push, []), (patch, [])],
         _CLIENT,
+        _CLIENT,
     )
 
     assert patch_handler.calls == [
@@ -893,7 +908,7 @@ async def test_coalesces_update_and_comment_into_one_put(monkeypatch):
     rows = [(update, []), (other, []), (comment, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # Two calls: the standalone comment on bug 99, then ONE combined PUT for
@@ -937,7 +952,7 @@ async def test_extra_comments_applied_separately(monkeypatch):
     rows = [(update, []), (near, []), (far, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # Field change rides with the closest comment ("near"); "far" is its own PUT.
@@ -986,7 +1001,7 @@ async def test_handlers_get_the_action_id_of_the_comment_they_post(monkeypatch):
     rows = [(update, []), (comment, []), (other, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # Row IDs: the update is 1, its comment 2, the other bug's comment 3.
@@ -1042,7 +1057,7 @@ async def test_merged_updates_carry_the_id_of_the_comment_in_their_changes(
     )
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # Bug 5's comment came from the second update (row 2). Bug 6 posts no
@@ -1071,7 +1086,7 @@ async def test_lone_same_type_actions_on_different_bugs_not_merged(monkeypatch):
     rows = [(u5, []), (u6, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
     # Different bugs, one update each -> no coalescing, two raw PUTs.
     assert handler.calls == [
@@ -1109,7 +1124,7 @@ async def test_coalesced_group_failure_marks_all_then_retries(monkeypatch):
     rows = [(update, []), (comment, []), (done, [])]
     run = _FakeRun(status=RunStatus.succeeded.value)
 
-    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, _CLIENT)
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, _CLIENT, _CLIENT)
     # One combined call; both members failed; the already-applied row untouched.
     assert len(failing.calls) == 1
     assert update.status == "failed" and comment.status == "failed"
@@ -1120,7 +1135,7 @@ async def test_coalesced_group_failure_marks_all_then_retries(monkeypatch):
         SimpleNamespace(status="applied", result={"bug_id": 5}, error=None)
     )
     monkeypatch.setattr(actions_applier, "get_handler", lambda t: ok)
-    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, _CLIENT)
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, _CLIENT, _CLIENT)
     assert len(ok.calls) == 1
     assert update.status == "applied" and comment.status == "applied"
 
@@ -1149,7 +1164,7 @@ async def test_backward_placeholder_resolves_in_coalesced_comment(monkeypatch):
     rows = [(patch, []), (update, []), (comment, [])]
 
     await actions_applier._apply_pending_rows(
-        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT, _CLIENT
     )
 
     # The patch applies first (its own idx), seeding results_by_ref; the
@@ -1193,6 +1208,7 @@ async def test_comment_and_needinfo_clear_coalesce_into_one_update(monkeypatch):
         _FakeDB(),
         _FakeRun(status=RunStatus.succeeded.value),
         [(comment, []), (clear, [])],
+        _CLIENT,
         _CLIENT,
     )
 

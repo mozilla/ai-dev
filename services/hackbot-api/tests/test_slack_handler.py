@@ -18,6 +18,7 @@ def _ctx():
         agent="test-agent",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=object(),
     )
 
 

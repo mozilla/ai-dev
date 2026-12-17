@@ -32,6 +32,7 @@ def _ctx(attachments=None, artifacts=None, agent="test-agent", action_id=None):
         attachments=attachments or [],
         agent=agent,
         hackbot_client=object(),
+        phabricator_client=object(),
         action_id=action_id,
     )
 

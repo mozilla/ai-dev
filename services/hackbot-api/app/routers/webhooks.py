@@ -38,6 +38,7 @@ from app.github_webhook import (
 )
 from app.hackbot_client import get_hackbot_client
 from app.phabricator_authorization import PhabricatorAuthorizer
+from app.phabricator_client import get_phabricator_client
 from app.phabricator_webhook import (
     detect_mention_and_revision,
     follow_up_agent,
@@ -48,11 +49,6 @@ from app.slack.app import build_request_handler
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/webhooks")
-
-
-def get_phabricator_client(request: Request) -> PhabricatorClient:
-    """Dependency: the app-scoped Conduit client, closed when the app shuts down."""
-    return request.state.phabricator_client
 
 
 def get_slack_handler(request: Request) -> AsyncSlackRequestHandler:

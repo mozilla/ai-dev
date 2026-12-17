@@ -25,6 +25,7 @@ def _ctx():
         agent="test-repair",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=object(),
     )
 
 
