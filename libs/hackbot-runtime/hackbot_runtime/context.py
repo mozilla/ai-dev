@@ -13,8 +13,10 @@ its capability declarations come from the agent's ``hackbot.toml``
 import datetime
 import logging
 import os
+import shutil
 import tempfile
 import uuid
+from collections.abc import Iterable
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -93,6 +95,10 @@ class HackbotContext(BaseSettings):
     # The runner this run executes on, from the agent's [[deploy.runner]]
     # list: what the request asked for, "default" otherwise.
     runner: Annotated[str, Field(validation_alias="HACKBOT_RUNNER")] = "default"
+    # Signed download URLs for the run's attachments, by name. Unset locally.
+    input_attachments: dict[str, str] | None = None
+    # The run's attachments in local runs. Set via LOCAL_INPUT_ATTACHMENTS_DIR.
+    local_input_attachments_dir: Path | None = None
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -276,6 +282,40 @@ class HackbotContext(BaseSettings):
         if self._parent_artifacts_dir is None:
             raise RuntimeError("this run was not started by another run")
         return self._parent_artifacts_dir
+
+    @property
+    def input_attachment_names(self) -> list[str]:
+        """Names of the files the run was started with, sorted. Empty if none."""
+        if self.input_attachments is not None:
+            return sorted(self.input_attachments)
+        if self.local_input_attachments_dir is not None:
+            return sorted(
+                path.name
+                for path in self.local_input_attachments_dir.iterdir()
+                if path.is_file()
+            )
+        return []
+
+    def download_input_attachments(
+        self, dest: Path | None = None, names: Iterable[str] | None = None
+    ) -> list[Path]:
+        """Download the run's attachments, or only ``names``, and return their paths."""
+        available = self.input_attachment_names
+        wanted = available if names is None else sorted(set(names))
+        unknown = sorted(set(wanted) - set(available))
+        if unknown:
+            raise ValueError(f"unknown attachments: {', '.join(unknown)}")
+        if dest is None:
+            dest = Path(tempfile.mkdtemp(prefix=f"hackbot-{self.run_id}-inputs-"))
+        dest.mkdir(parents=True, exist_ok=True)
+        if self.input_attachments is not None:
+            artifacts.download_all(
+                {name: self.input_attachments[name] for name in wanted}, dest
+            )
+        elif self.local_input_attachments_dir is not None:
+            for name in wanted:
+                shutil.copyfile(self.local_input_attachments_dir / name, dest / name)
+        return [dest / name for name in wanted]
 
     @cached_property
     def actions(self) -> ActionsRecorder:
