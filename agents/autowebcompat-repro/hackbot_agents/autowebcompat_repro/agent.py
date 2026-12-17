@@ -693,8 +693,8 @@ async def run_autowebcompat_repro(
             and test_plan_result.affects_platforms == ["android"]
         ):
             result = repro_results.into_result()
-            result.summary = "Issue was identified as Android only and didn't reproduce on desktop nightly"
-            result.failure_reason = "unsupported_android"
+            result.summary = "Issue was identified as Android only and didn't reproduce on desktop nightly; no Android emulator is available"
+            result.failure_reason = "android_unavailable"
             return result
 
         # If we don't think this is ESR only, try stable
