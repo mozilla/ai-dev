@@ -71,6 +71,8 @@ steps:
         EOF
 
   # The record is written; the apply is what deploys it, so it's required.
+  # It runs after "unchanged" too: retrying a build whose apply failed finds
+  # the record already written, and only the apply is left to do.
   - id: Apply
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
     entrypoint: bash

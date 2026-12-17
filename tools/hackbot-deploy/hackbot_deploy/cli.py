@@ -58,8 +58,11 @@ Output = Annotated[
     typer.Option(help="Where to write what happened, as JSON (for later steps)."),
 ]
 
-# What a deploy did that the environment's Terraform still has to apply.
-_CHANGED = ("deployed", "rolled back")
+# What a deploy did that the environment's Terraform has to apply. Unchanged
+# included: a retry finds the record already written, and its apply is what
+# the failed build didn't finish. The apply only ever puts on what the
+# records say, so running it again is safe.
+_TO_APPLY = ("deployed", "rolled back", "unchanged")
 
 
 def _actor(cloud: GoogleCloud) -> str:
@@ -465,7 +468,7 @@ def spacelift_apply(
     result: Annotated[
         Path | None,
         typer.Option(
-            help="What a promote or rollback wrote with --output; nothing is applied unless it changed something."
+            help="What a promote or rollback wrote with --output; nothing is applied if it was superseded."
         ),
     ] = None,
     required: Annotated[
@@ -482,8 +485,8 @@ def spacelift_apply(
     if plan is not None and not plan.read_text().strip():
         print("Nothing was released; nothing to apply.")
         return
-    if result is not None and json.loads(result.read_text())["action"] not in _CHANGED:
-        print("Nothing changed; nothing to apply.")
+    if result is not None and json.loads(result.read_text())["action"] not in _TO_APPLY:
+        print("Nothing was recorded; nothing to apply.")
         return
     target = spacelift.target(stack, api_key_id)
     if target is None:

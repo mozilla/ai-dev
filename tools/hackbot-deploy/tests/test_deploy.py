@@ -1523,13 +1523,21 @@ def test_promote_writes_what_happened_for_later_steps(
     assert written["version"] == "1.2.0"
 
 
-@pytest.mark.parametrize("action", ["unchanged", "superseded"])
-def test_spacelift_apply_skips_when_nothing_changed(tmp_path, action: str) -> None:
+def test_spacelift_apply_skips_a_superseded_promotion(tmp_path) -> None:
     result = tmp_path / "promotion.json"
-    result.write_text(json.dumps({"action": action}))
+    result.write_text(json.dumps({"action": "superseded"}))
     with pytest.raises(SystemExit) as done:
         cli.main(["spacelift-apply", "--result", str(result), "--required"])
     assert done.value.code == 0
+
+
+@pytest.mark.parametrize("action", ["deployed", "rolled back", "unchanged"])
+def test_spacelift_apply_applies_whatever_was_recorded(tmp_path, action: str) -> None:
+    # Unchanged too: a retry after a failed apply finds the record written,
+    # and the apply is what's left. Without a stack, --required says so.
+    result = tmp_path / "promotion.json"
+    result.write_text(json.dumps({"action": action}))
+    assert cli.main(["spacelift-apply", "--result", str(result), "--required"]) == 1
 
 
 def test_spacelift_apply_after_a_record_only_deploy_needs_a_stack(tmp_path) -> None:

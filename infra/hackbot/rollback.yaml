@@ -43,7 +43,8 @@ steps:
       - -c
       - uv run --frozen --package hackbot-deploy python -m hackbot_deploy rollback "$$NAME" --env prod --record-only --output /workspace/rollback.json
 
-  # The record is written; the apply is what rolls back, so it's required.
+  # The record is written; the apply is what rolls back, so it's required,
+  # and runs after "unchanged" too (a retry).
   - id: Apply
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
     entrypoint: bash
