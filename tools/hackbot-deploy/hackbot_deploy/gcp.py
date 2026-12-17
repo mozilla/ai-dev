@@ -64,7 +64,6 @@ class GoogleCloud:
         # None stops the client failing when the credentials don't carry one.
         self.storage = storage.Client(project=project, credentials=credentials)
         self.jobs = run_v2.JobsClient(credentials=credentials)
-        self.services = run_v2.ServicesClient(credentials=credentials)
         self.builds = cloudbuild_v1.CloudBuildClient(credentials=credentials)
         self.registry = AuthorizedSession(credentials)
         self.credentials = credentials
@@ -160,12 +159,6 @@ class GoogleCloud:
 
     # --- Cloud Run ---
 
-    def get_job(self, project: str, region: str, name: str) -> dict[str, Any]:
-        with _calling(f"reading Cloud Run Job {name}"):
-            return _as_dict(
-                self.jobs.get_job(name=self.jobs.job_path(project, region, name))
-            )
-
     def set_job_images(
         self, project: str, region: str, name: str, images: dict[str, str]
     ) -> None:
@@ -186,27 +179,6 @@ class GoogleCloud:
         if execution.failed_count or not execution.succeeded_count:
             raise DeployError(
                 f"{name}: execution {execution.name.rsplit('/', 1)[-1]} failed; see its logs"
-            )
-
-    def get_service(self, project: str, region: str, name: str) -> dict[str, Any]:
-        with _calling(f"reading Cloud Run service {name}"):
-            return _as_dict(
-                self.services.get_service(
-                    name=self.services.service_path(project, region, name)
-                )
-            )
-
-    def set_service_images(
-        self, project: str, region: str, name: str, images: dict[str, str]
-    ) -> None:
-        with _calling(f"updating Cloud Run service {name}"):
-            service = self.services.get_service(
-                name=self.services.service_path(project, region, name)
-            )
-            for container in service.template.containers:
-                container.image = images[container.name]
-            self.services.update_service(service=service).result(
-                timeout=self.timeout_seconds
             )
 
     # --- Cloud Build ---

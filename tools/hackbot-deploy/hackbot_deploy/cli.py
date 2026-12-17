@@ -48,12 +48,6 @@ Name = Annotated[
 ]
 EnvOption = Annotated[Env, typer.Option("--env")]
 DryRun = Annotated[bool, typer.Option("--dry-run")]
-RecordOnly = Annotated[
-    bool,
-    typer.Option(
-        help="Only write the record (after the API's migrations); the Terraform apply that follows puts the images on."
-    ),
-]
 Output = Annotated[
     Path | None,
     typer.Option(help="Where to write what happened, as JSON (for later steps)."),
@@ -399,7 +393,10 @@ def deploy_(
     ] = False,
     dry_run: DryRun = False,
 ) -> None:
-    """Deploy images to an environment."""
+    """Record images for an environment; its next Terraform apply puts them on.
+
+    Run spacelift-apply (or let the environment's next apply run) afterwards.
+    """
     kind, short = deploy.split_id(name)
     cloud = GoogleCloud()
     common = {"force": force, "dry_run": dry_run, "actor": _actor(cloud)}
@@ -434,7 +431,6 @@ def rollback(
     name: Name,
     env: EnvOption,
     dry_run: DryRun = False,
-    record_only: RecordOnly = False,
     output: Output = None,
     request: Annotated[
         str | None,
@@ -455,7 +451,6 @@ def rollback(
             deploy.ENVIRONMENTS[env],
             request=request or None,
             dry_run=dry_run,
-            record_only=record_only,
             actor=_actor(cloud),
         ),
         output,
@@ -474,7 +469,6 @@ def promote(
         ),
     ] = None,
     dry_run: DryRun = False,
-    record_only: RecordOnly = False,
     output: Output = None,
 ) -> None:
     """Deploy the images one environment runs to another."""
@@ -487,7 +481,6 @@ def promote(
             deploy.ENVIRONMENTS[target],
             revision=revision,
             dry_run=dry_run,
-            record_only=record_only,
             actor=_actor(cloud),
         ),
         output,
