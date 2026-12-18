@@ -5,6 +5,9 @@ robustcheckout = /version-control-tools/hgext/robustcheckout/__init__.py
 hgmo = /version-control-tools/hgext/hgmo
 mozext = /version-control-tools/hgext/mozext
 
+[format]
+maxchainlen = 1000
+
 [mozext]
 # The push dates of the changesets ({firstpushdate}) come from the pushes recorded by
 # mozext in its `changetracker.db` database, instead of the pushlog extension, which
