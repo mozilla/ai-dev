@@ -146,12 +146,12 @@ def test_test_repair_registry_entry():
     assert spec.build_env is None
     assert spec.input_schema is TestRepairInputs
     assert spec.job_name == "hackbot-agent-test-repair"
-    # Only the notifications and the hand-off to the fix agent auto-apply.
     assert spec.auto_apply_actions is False
     assert spec.always_apply_actions == {
         "email.send",
         "slack.post_message",
         "agents.start_run",
+        "repo.backout",
     }
 
 
