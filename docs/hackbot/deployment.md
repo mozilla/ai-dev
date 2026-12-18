@@ -59,7 +59,7 @@ What infra provides (the template and job spec per runner, the rest shared):
 - An instance template, `hackbot-agent-<agent>--<runner><suffix>`, with the runner's
   `machine_type`, nested virtualization when `nested_virtualization = true`, the subnet
   and no external IP. The stock `batch-debian-12-official` image is enough for `/dev/kvm`;
-  `host_image` is only for a custom image later.
+  custom VM images (`host_image`) aren't supported yet.
 - The agent account (`hackbot-agent-job`) as the VM's service account, as on Cloud Run, so
   federation to model providers works unchanged. It gains `roles/logging.logWriter`,
   `roles/batch.agentReporter` and `roles/serviceusage.serviceUsageConsumer` (without it,
@@ -95,8 +95,9 @@ and labels. It refuses a run with an input over 100 KiB: each variable becomes a
 and a 4 MB one left the job in SCHEDULED indefinitely). It matches notifications to runs by
 job id, since their `JobName` uses the project number.
 
-The agent waits for the broker to come up, since Batch starts the next runnable without
-waiting for the background one to be ready (about 2 seconds in the spike).
+An agent whose `hackbot.toml` declares a broker waits for it to come up, since Batch starts
+the next runnable without waiting for the background one to be ready (about 2 seconds in
+the spike).
 
 Timing: about 2.5 to 3 minutes from submitting the job to the agent running, mostly VM boot
 and the image pull (64 seconds for a 5.2 GB image). The Android emulator then boots in

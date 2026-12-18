@@ -25,6 +25,7 @@ members = [
     "hackbot-agent-dataset-eval",
     "hackbot-agent-frontend-triage",
     "hackbot-agent-gecko-triage",
+    "hackbot-agent-perf-fix-scout",
     "hackbot-agent-perf-triage",
     "hackbot-agent-test-plan-generator",
     "hackbot-agent-test-repair",
@@ -647,6 +648,7 @@ dependencies = [
     { name = "mercurial" },
     { name = "microannotate" },
     { name = "mozci" },
+    { name = "mozsystemmonitor" },
     { name = "numpy" },
     { name = "orjson" },
     { name = "ortools" },
@@ -679,7 +681,7 @@ dependencies = [
 nlp = [
     { name = "spacy" },
 ]
-perf-regression-predictor = [
+nn = [
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "transformers" },
@@ -732,6 +734,7 @@ requires-dist = [
     { name = "mercurial", specifier = "~=7.2" },
     { name = "microannotate", specifier = "~=0.0.24" },
     { name = "mozci", specifier = "~=2.6.7" },
+    { name = "mozsystemmonitor", specifier = "~=2.0.0" },
     { name = "numpy", specifier = ">=2.4.3,<2.6.0" },
     { name = "optuna", marker = "extra == 'perf-simulation'", specifier = ">=5.0.0" },
     { name = "orjson", specifier = ">=3.11.7,<3.14.0" },
@@ -755,16 +758,16 @@ requires-dist = [
     { name = "tabulate", specifier = "~=0.10.0" },
     { name = "taskcluster", specifier = "~=117.2" },
     { name = "tenacity", specifier = "~=9.1.4" },
-    { name = "torch", marker = "(sys_platform == 'linux' and extra == 'perf-regression-predictor') or (sys_platform == 'win32' and extra == 'perf-regression-predictor')", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'perf-regression-predictor'", specifier = "==2.15.0" },
+    { name = "torch", marker = "(sys_platform == 'linux' and extra == 'nn') or (sys_platform == 'win32' and extra == 'nn')", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "sys_platform != 'linux' and sys_platform != 'win32' and extra == 'nn'", specifier = "==2.15.0" },
     { name = "tqdm", specifier = ">=4.67.3,<4.71.0" },
-    { name = "transformers", marker = "extra == 'perf-regression-predictor'", specifier = "==5.24.1" },
+    { name = "transformers", marker = "extra == 'nn'", specifier = "==5.24.1" },
     { name = "unidiff", specifier = ">=0.7.5,<1.1.0" },
     { name = "weave", specifier = ">=0.53.12" },
     { name = "whatthepatch", specifier = "~=1.0.7" },
     { name = "xgboost", specifier = ">=3.2,<3.5" },
 ]
-provides-extras = ["nlp", "nn", "perf-regression-predictor", "perf-simulation"]
+provides-extras = ["nlp", "nn", "perf-simulation"]
 
 [package.metadata.requires-dev]
 spawn-pipeline = [
@@ -807,8 +810,8 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-perf-regression-predictor = [
-    { name = "bugbug", extra = ["perf-regression-predictor"] },
+nn = [
+    { name = "bugbug", extra = ["nn"] },
 ]
 
 [package.metadata]
@@ -816,7 +819,7 @@ requires-dist = [
     { name = "apispec", extras = ["yaml"], specifier = "~=6.10.0" },
     { name = "apispec-webframeworks", specifier = "~=1.2.0" },
     { name = "bugbug", editable = "." },
-    { name = "bugbug", extras = ["perf-regression-predictor"], marker = "extra == 'perf-regression-predictor'", editable = "." },
+    { name = "bugbug", extras = ["nn"], marker = "extra == 'nn'", editable = "." },
     { name = "cerberus", specifier = "~=1.3.8" },
     { name = "flask", specifier = "~=3.1.3" },
     { name = "flask-apispec", specifier = "~=0.11.4" },
@@ -829,7 +832,7 @@ requires-dist = [
     { name = "rq-dashboard", specifier = ">=0.8.6,<0.10.0" },
     { name = "sentry-sdk", extras = ["flask"], specifier = ">=2.60.0" },
 ]
-provides-extras = ["perf-regression-predictor"]
+provides-extras = ["nn"]
 
 [[package]]
 name = "bugbug-mcp"
@@ -880,6 +883,19 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.26.0" },
     { name = "pydantic-settings", specifier = ">=2.1.0" },
     { name = "tenacity", specifier = ">=9.1.0" },
+]
+
+[[package]]
+name = "cachecontrol"
+version = "0.15.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "msgpack" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f6/03/825d9b1cb14c5ca1ce4dec89fbb87ef87bdd5d45eb5bd96a463aa1ead457/cachecontrol-0.15.0.tar.gz", hash = "sha256:52157b539eb64d85c8c793660e86cf05cf95fad7b98c8ef6846e4a0ddffdb193", size = 31535, upload-time = "2026-11-16T20:48:41.99Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8d/4b/fb590767eef526df867d79f1ebfaf737ce85365a752fa1f4cc428497da7d/cachecontrol-0.15.0-py3-none-any.whl", hash = "sha256:10b7ab4387355ad9361d5b89bc0f6758e48099017be173241c4e0f20d9e1dad2", size = 22333, upload-time = "2026-11-16T20:48:40.674Z" },
 ]
 
 [[package]]
@@ -2698,6 +2714,41 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [[package]]
+name = "hackbot-agent-perf-fix-scout"
+source = { editable = "agents/perf-fix-scout" }
+dependencies = [
+    { name = "bugzilla-client" },
+    { name = "claude-agent-sdk" },
+    { name = "hackbot-runtime", extra = ["claude-sdk"] },
+    { name = "mcp" },
+    { name = "moz-agent-tools", extra = ["bugzilla", "searchfox"] },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "bugzilla-client", editable = "libs/bugzilla-client" },
+    { name = "claude-agent-sdk", specifier = ">=0.2.165" },
+    { name = "hackbot-runtime", extras = ["claude-sdk"], editable = "libs/hackbot-runtime" },
+    { name = "mcp", specifier = ">=1.0.0" },
+    { name = "moz-agent-tools", extras = ["bugzilla", "searchfox"], editable = "libs/agent-tools" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
+    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1.0" },
+    { name = "starlette", specifier = ">=0.36.0" },
+    { name = "uvicorn", specifier = ">=0.27.0" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "hackbot-agent-perf-triage"
 source = { editable = "agents/perf-triage" }
 dependencies = [
@@ -2866,6 +2917,7 @@ dependencies = [
     { name = "async-lru" },
     { name = "asyncpg" },
     { name = "bugzilla-client" },
+    { name = "cachecontrol" },
     { name = "cachetools" },
     { name = "cloud-sql-python-connector", extra = ["asyncpg"] },
     { name = "cryptography" },
@@ -2910,6 +2962,7 @@ requires-dist = [
     { name = "async-lru", specifier = ">=2.0.0" },
     { name = "asyncpg", specifier = ">=0.29.0" },
     { name = "bugzilla-client", editable = "libs/bugzilla-client" },
+    { name = "cachecontrol", specifier = ">=0.14.0" },
     { name = "cachetools", specifier = ">=5.3.0" },
     { name = "cloud-sql-python-connector", extras = ["asyncpg"], specifier = ">=1.5.0" },
     { name = "cryptography", specifier = ">=42.0.0" },
