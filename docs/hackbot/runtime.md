@@ -74,10 +74,16 @@ what makes local runs faithful.
 | --------------------------------- | ---------------------------------------------------------- |
 | `summary.json`                    | The run contract: status, error, findings, actions         |
 | `logs/agent.log`                  | The rendered agent transcript                              |
+| `logs/sccache-stats.json`         | Native Firefox sccache report, when available              |
 | `changes/changes.patch`           | mbox patch, applied with `git am`                          |
 | `changes/changes.json`            | Base commit, repo URL, commits and files touched           |
 | `changes/phabricator_diff.json`   | Prebuilt Phabricator submission payload (only when needed) |
 | `attachments/<action_idx>/<name>` | Files attached to a recorded action                        |
+
+For full builds, `build_firefox` asks Firefox to write its native sccache report
+to a per-run directory. The runtime publishes the last report Firefox wrote.
+Counters are cumulative for the daemon, not per build. Failed builds and
+directory targets may leave no report. Its absence does not prove sccache was off.
 
 ### Chained runs
 
