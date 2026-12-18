@@ -28,6 +28,7 @@ dependencies = [
     "aiohttp>=3.9.0",
     "sendgrid>=6.12.5",
     "markdown2>=2.4.0",
+    "matrix-nio>=0.26.0",
     "python-multipart>=0.0.9",
     "bugzilla-client",
     "hackbot-client",
