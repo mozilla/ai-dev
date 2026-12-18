@@ -269,8 +269,7 @@ def input_attachment_key(run_id: str, name: str) -> str:
     return f"{run_id}/{name}"
 
 
-# How much of a file is held in memory before it is sent on to GCS. Must be a
-# multiple of 256 KiB.
+# Must be a multiple of 256 KiB.
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
@@ -283,7 +282,7 @@ def _open_input_attachment_sync(key: str, content_type: str) -> BlobWriter:
 
 
 async def open_input_attachment(key: str, content_type: str) -> BlobWriter:
-    """Start streaming one file to GCS. Nothing is stored until it is closed."""
+    """Nothing is stored until the writer is closed."""
     return await asyncio.to_thread(_open_input_attachment_sync, key, content_type)
 
 
@@ -296,7 +295,6 @@ async def close_input_attachment(writer: BlobWriter) -> None:
 
 
 async def cancel_input_attachment(writer: BlobWriter) -> None:
-    """Abandon a file part way, so it is never stored."""
     try:
         await asyncio.to_thread(writer.terminate)
     except Exception:

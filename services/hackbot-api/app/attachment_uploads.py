@@ -1,9 +1,3 @@
-"""Read a multipart run request and stream its files straight to GCS.
-
-The body is read as it arrives, so a file is never held in memory whole: each
-piece goes on to GCS before the next is read.
-"""
-
 import json
 from collections import deque
 from collections.abc import AsyncIterable, AsyncIterator
@@ -58,7 +52,6 @@ class MultipartRun:
             },
         )
 
-    # The parser calls these as it reads; they only queue what they saw.
     def _on_part_begin(self) -> None:
         self._headers = {}
 
@@ -103,7 +96,6 @@ class MultipartRun:
         return self._events.popleft()
 
     async def read_inputs(self) -> dict:
-        """The run's inputs, from the JSON part named `inputs`."""
         event = await self._next()
         name, filename, _ = _describe_part(event)
         if name != INPUTS_PART or filename is not None:
@@ -126,10 +118,7 @@ class MultipartRun:
         return inputs
 
     async def upload_files(self, run_id: str) -> list[InputAttachment]:
-        """Stream every remaining part to GCS as `<run_id>/<name>`.
-
-        If anything fails, the files already stored are deleted again.
-        """
+        """Stream the remaining parts to GCS, deleting them again on failure."""
         uploaded: list[InputAttachment] = []
         total = 0
         try:
@@ -163,7 +152,6 @@ class MultipartRun:
 
 
 def _describe_part(event: tuple[str, object] | None) -> tuple[str, str | None, str]:
-    """A part's name, file name and content type."""
     if event is None or event[0] != "part":
         raise InvalidUploadError("Expected another part in the multipart body")
     headers: dict[bytes, bytes] = event[1]

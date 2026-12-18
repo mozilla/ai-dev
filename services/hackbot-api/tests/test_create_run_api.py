@@ -1,6 +1,4 @@
-"""Tests for POST /agents/{agent_name}/runs and /attachments.
-
-Covers requester attribution, dedupe, chained runs and attachments.
+"""Tests for POST /agents/{agent_name}/runs: requester attribution and dedupe.
 
 These go through a TestClient rather than calling the handler directly: the
 `X-On-Behalf-Of` normalization and the dedupe key live in the parameters'
@@ -757,8 +755,6 @@ class _FakeWriter:
 
 
 class _FakeInputsBucket:
-    """Stands in for the gcs helpers that stream files to the inputs bucket."""
-
     def __init__(self):
         self.objects: dict[str, tuple[bytes, str]] = {}
         self.cancelled: list[str] = []

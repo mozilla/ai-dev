@@ -50,7 +50,6 @@ class _Writer:
 
 @pytest.fixture
 def stored(monkeypatch):
-    """Files written through the gcs helpers, by key."""
     writers: dict[str, _Writer] = {}
     deleted: list[str] = []
 

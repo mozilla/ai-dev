@@ -119,7 +119,6 @@ async def test_files_stream_in_small_chunks(inputs_bucket):
     [(mode, kwargs)] = blob.opened
     assert mode == "wb"
     assert kwargs["content_type"] == "image/png"
-    # A file is sent on in pieces of this size, not held in memory whole.
     assert kwargs["chunk_size"] == 1024 * 1024
 
 

@@ -367,7 +367,6 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
 async def _read_body(
     request: Request, agent: AgentSpec
 ) -> tuple[dict, MultipartRun | None]:
-    """The run's inputs, and the files still to upload for a multipart request."""
     content_type = request.headers.get("content-type")
     if not is_multipart(content_type):
         try:
@@ -401,7 +400,6 @@ async def _read_body(
 async def _upload_attachments(
     upload: MultipartRun, run_id: str
 ) -> list[InputAttachment]:
-    """Stream the request's files to GCS under the run's id."""
     try:
         return await upload.upload_files(run_id)
     except InvalidUploadError as exc:
@@ -415,7 +413,6 @@ async def _upload_attachments(
 
 
 async def _describe_attachments(inputs: BaseModel) -> None:
-    """Check the run's attachments were uploaded, and record their metadata."""
     if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
         return
     try:
@@ -433,7 +430,6 @@ async def _describe_attachments(inputs: BaseModel) -> None:
 async def _input_attachments_env(
     inputs: BaseModel, timeout_seconds: int
 ) -> dict[str, str]:
-    """Signed download URLs for the run's attachments, for the runtime."""
     if not isinstance(inputs, AttachmentInputs) or not inputs.attachments:
         return {}
     urls = await gcs.generate_input_attachment_download_urls(
