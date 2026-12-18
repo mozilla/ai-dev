@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
     hackbot_client = HackbotClient(
         base_url=settings.hackbot_api_url,
         api_key=settings.external_api_key,
+        audience=settings.service_account_audience,
     )
     phabricator_client = PhabricatorClient(settings.phabricator)
     try:
