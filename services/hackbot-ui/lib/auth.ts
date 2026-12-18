@@ -1,6 +1,8 @@
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 
+import { GOOGLE_DRIVE_SCOPE } from "./google-files";
+
 // Only Mozilla staff may use the app.
 const ALLOWED_DOMAIN = "@mozilla.com";
 
@@ -42,6 +44,10 @@ export const auth = betterAuth({
       // the authoritative checks are mapProfileToUser (below) and the
       // per-request domain check in lib/session.ts.
       hd: "mozilla.com",
+      // Reads the Google files linked in a run. Offline access lets it refresh.
+      scope: [GOOGLE_DRIVE_SCOPE],
+      accessType: "offline",
+      prompt: "select_account consent",
       // Reject any non-mozilla.com identity during the OAuth callback, before
       // a session is issued. This runs in stateless mode (unlike databaseHooks,
       // which only fire when a database adapter is configured).

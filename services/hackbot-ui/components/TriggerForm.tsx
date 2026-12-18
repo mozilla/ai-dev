@@ -18,6 +18,15 @@ import {
   overLimitMessage,
 } from "@/lib/attachments";
 import { parseBugId } from "@/lib/bugzilla";
+import {
+  findGoogleFileLinks,
+  type GoogleFile,
+  type GoogleFileFailure,
+  type GoogleFileResult,
+  isFailure,
+  toFile,
+  unreadLinksFile,
+} from "@/lib/google-files";
 import { saveRun } from "@/lib/store";
 import type { RunRef } from "@/lib/types";
 import { parseUpliftSources } from "@/lib/uplift";
@@ -26,6 +35,19 @@ function parseAgent(value: string | null): AgentValue {
   return AGENTS.some((a) => a.value === value)
     ? (value as AgentValue)
     : "bug-fix";
+}
+
+async function readGoogleFiles(links: string[]): Promise<GoogleFileResult[]> {
+  const res = await fetch("/api/google-files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ links }),
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(body?.error ?? `Request failed (${res.status})`);
+  }
+  return body.files as GoogleFileResult[];
 }
 
 // The API wants the inputs before the files, so they are appended first.
@@ -122,6 +144,7 @@ export function TriggerForm() {
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linkFailures, setLinkFailures] = useState<GoogleFileFailure[]>([]);
 
   const isWebcompatAgent = agent.startsWith("autowebcompat-");
   const isBuildRepairAgent = agent === "build-repair";
@@ -141,9 +164,12 @@ export function TriggerForm() {
   const scopeOverLimit = overLimitMessage("Test scope", testScope.trim());
   let attachments: File[] = [];
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setLinkFailures([]);
+    const skipUnreadLinks =
+      (e.nativeEvent as SubmitEvent).submitter?.id === "skipUnreadLinks";
 
     const inputs: Record<string, unknown> = { require_review: requireReview };
 
@@ -282,6 +308,27 @@ export function TriggerForm() {
 
     setSubmitting(true);
     try {
+      const links = isTestPlanAgent
+        ? findGoogleFileLinks(featureDescription, testScope, otherDetails)
+        : [];
+      if (links.length) {
+        const results = await readGoogleFiles(links.map((link) => link.url));
+        const failures = results.filter(isFailure);
+        const read = results.filter((r): r is GoogleFile => !isFailure(r));
+        if (failures.length && !skipUnreadLinks) {
+          setLinkFailures(failures);
+          setSubmitting(false);
+          return;
+        }
+        const taken = new Set(attachments.map((file) => file.name));
+        attachments = [
+          ...attachments,
+          ...read.map((file) => toFile(file, taken)),
+          ...(failures.length ? [unreadLinksFile(failures)] : []),
+        ];
+        const attachmentError = checkAttachments(attachments);
+        if (attachmentError) throw new Error(attachmentError);
+      }
       const res = await runRequest(agent, inputs, attachments);
       const body = await res.json();
       if (!res.ok) {
@@ -321,6 +368,19 @@ export function TriggerForm() {
   return (
     <form onSubmit={onSubmit}>
       {error && <div className="error-banner">{error}</div>}
+      {linkFailures.length > 0 && (
+        <div className="error-banner">
+          <p>Some Google file links in your text could not be read:</p>
+          <ul>
+            {linkFailures.map((failure) => (
+              <li key={failure.url}>{failure.reason}</li>
+            ))}
+          </ul>
+          <button id="skipUnreadLinks" type="submit" disabled={submitting}>
+            Start without them
+          </button>
+        </div>
+      )}
 
       <div className="field">
         <label htmlFor="agent">Agent</label>
