@@ -1,5 +1,6 @@
 """Tests for summary persistence when no uploader is configured."""
 
+import contextlib
 import json
 
 import pytest
@@ -8,6 +9,7 @@ from hackbot_runtime import (
     AgentError,
     HackbotAgentResult,
     HackbotContext,
+    config,
     run_async,
     runtime,
 )
@@ -162,7 +164,9 @@ def _dummy_entry(ctx):  # stand-in entrypoint for discovery tests
 
 
 def test_config_auto_discovered_from_cwd(tmp_path, monkeypatch):
-    (tmp_path / "hackbot.toml").write_text('[source]\nrepo_url = "https://x/y.git"\n')
+    (tmp_path / "hackbot.toml").write_text(
+        '[source]\nrepo_url = "https://x/y.git"\n\n[[deploy.runner]]\nname = "default"\n'
+    )
     monkeypatch.chdir(tmp_path)
 
     assert _discover_config_path(_dummy_entry) == tmp_path / "hackbot.toml"
@@ -226,6 +230,21 @@ def test_run_async_exits_zero_and_writes_summary(tmp_path, monkeypatch):
     summary = json.loads((tmp_path / "t" / "summary.json").read_text())
     assert summary["status"] == "ok"
     assert summary["findings"] == {"num_turns": 1, "total_cost_usd": None}
+
+
+def test_run_async_records_agent_version(tmp_path, monkeypatch):
+    _run_env(tmp_path, monkeypatch)
+    versions = {"hackbot-agent-tests": "1.2.3"}
+    monkeypatch.setattr(config.metadata, "version", versions.__getitem__)
+
+    async def main(ctx):
+        return HackbotAgentResult(num_turns=1)
+
+    with pytest.raises(SystemExit):
+        run_async(main)
+
+    summary = json.loads((tmp_path / "t" / "summary.json").read_text())
+    assert summary["agent_version"] == "1.2.3"
 
 
 def test_run_async_exits_nonzero_when_agent_raises(tmp_path, monkeypatch):
@@ -339,3 +358,103 @@ def test_publish_file_copies_locally_without_uploader(tmp_path):
     assert key == "logs/agent.log"
     written = tmp_path / "artifacts" / "local-test" / "logs" / "agent.log"
     assert written.read_text() == "hello log"
+
+
+class _Connection:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_wait_for_broker_needs_its_url(monkeypatch):
+    monkeypatch.delenv("BROKER_URL", raising=False)
+
+    with pytest.raises(RuntimeError, match="BROKER_URL is not set"):
+        runtime.wait_for_broker()
+
+
+def test_wait_for_broker_retries_until_the_broker_listens(monkeypatch):
+    monkeypatch.setenv("BROKER_URL", "http://127.0.0.1:8765")
+    attempts = []
+
+    def connect(address, timeout):
+        attempts.append(address)
+        if len(attempts) < 3:
+            raise ConnectionRefusedError
+        return _Connection()
+
+    monkeypatch.setattr(runtime.socket, "create_connection", connect)
+    monkeypatch.setattr(runtime.time, "sleep", lambda _: None)
+    runtime.wait_for_broker()
+    assert attempts == [("127.0.0.1", 8765)] * 3
+
+
+def test_wait_for_broker_gives_up_after_the_timeout(monkeypatch):
+    def connect(address, timeout):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(runtime.socket, "create_connection", connect)
+    monkeypatch.setattr(runtime.time, "sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="didn't accept connections within 0s"):
+        runtime.wait_for_broker("http://localhost:8765", timeout=0)
+
+
+def _broker_waits(monkeypatch):
+    waits = []
+    monkeypatch.setenv("BROKER_URL", "http://127.0.0.1:8765")
+    monkeypatch.setattr(runtime, "wait_for_broker", lambda: waits.append(1))
+    return waits
+
+
+async def _ok(ctx):
+    return HackbotAgentResult(num_turns=1)
+
+
+def test_an_agent_without_a_broker_does_not_wait_for_one(tmp_path, monkeypatch):
+    _run_env(tmp_path, monkeypatch)
+    waits = _broker_waits(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        run_async(_ok)
+
+    assert waits == []
+
+
+def test_an_agent_with_a_broker_waits_for_it(tmp_path, monkeypatch):
+    _run_env(tmp_path, monkeypatch)
+    waits = _broker_waits(monkeypatch)
+    (tmp_path / "hackbot.toml").write_text(
+        '[[deploy.runner]]\nname = "default"\n\n[deploy.runner.broker]\n'
+    )
+
+    with pytest.raises(SystemExit):
+        run_async(_ok)
+
+    assert waits == [1]
+
+
+def _record_configured(monkeypatch):
+    configured = []
+
+    @contextlib.contextmanager
+    def configure(settings):
+        configured.append(settings.provider_id)
+        yield
+
+    monkeypatch.setattr(runtime.wif, "configure", configure)
+    return configured
+
+
+def test_auth_configures_only_declared_llm_providers(monkeypatch):
+    configured = _record_configured(monkeypatch)
+    cfg = config.HackbotConfig(
+        deploy=config.DeployConfig(runner=[]),
+        llm_provider=[config.LLMProviderConfig(name="openai")],
+    )
+
+    with runtime._configure_auth(cfg):
+        pass
+
+    assert configured == ["openai"]

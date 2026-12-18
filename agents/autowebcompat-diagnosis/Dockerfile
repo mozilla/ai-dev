@@ -26,7 +26,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PATH="/opt/venv/bin:$PATH"
 
-FROM base AS agent
+FROM base AS desktop
 
 # The agent needs Node.js + npm to run the DevTools MCP servers (npm packages;
 # the python base ships neither) and the shared libraries the browsers require
@@ -56,14 +56,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Install the DevTools MCP servers and Puppeteer from the pinned
-# package.json/lockfile. PUPPETEER_SKIP_DOWNLOAD stops Puppeteer's install
-# script from fetching its own bundled Chrome: the browsers this agent drives
-# are downloaded at startup instead (see browser.py).
-COPY agents/autowebcompat-diagnosis/package.json \
-     agents/autowebcompat-diagnosis/package-lock.json \
-     agents/autowebcompat-diagnosis/repro_reference.mjs \
-     /app/diagnosis/
-RUN cd /app/diagnosis && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --omit=dev
+# package.json/lockfile.
+COPY libs/autowebcompat-tools/package.json \
+     libs/autowebcompat-tools/package-lock.json \
+     /app/
+RUN cd /app && npm ci --omit=dev
+COPY agents/autowebcompat-diagnosis/repro_reference.mjs /app/diagnosis/
 
 # hackbot.toml lives at the agent root (not inside the package), so copy it into
 # the working dir; the runtime discovers it there (cwd) at startup.
@@ -83,6 +81,46 @@ USER agent
 COPY --from=builder /opt/venv /opt/venv
 
 CMD ["python", "-m", "hackbot_agents.autowebcompat_diagnosis"]
+
+FROM desktop AS android-base
+
+USER root
+
+ENV ANDROID_HOME=/opt/android-sdk \
+    ANDROID_USER_HOME=/home/agent/.android \
+    ANDROID_AVD_HOME=/home/agent/.android/avd
+ENV PATH="/opt/android-sdk/platform-tools:/opt/android-sdk/emulator:$PATH"
+
+ARG TARGETARCH
+RUN test "$TARGETARCH" = amd64 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpulse0 libglu1-mesa \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM android-base AS android-sdk
+
+ARG ANDROID_API=37.0
+ARG CMDLINE_TOOLS_VERSION=15859902
+
+ENV PATH="/opt/android-sdk/cmdline-tools/latest/bin:$PATH"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends default-jre-headless curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY libs/autowebcompat-tools/setup-android-sdk.sh /tmp/setup-android-sdk.sh
+RUN sh /tmp/setup-android-sdk.sh && rm /tmp/setup-android-sdk.sh
+
+FROM android-base AS agent
+
+# Java and the SDK command-line tools are only needed to prepare the AVD.
+COPY --from=android-sdk /opt/android-sdk/platform-tools /opt/android-sdk/platform-tools
+COPY --from=android-sdk /opt/android-sdk/system-images /opt/android-sdk/system-images
+COPY --from=android-sdk --chown=agent:agent /opt/android-sdk/emulator /opt/android-sdk/emulator
+COPY --from=android-sdk --chown=agent:agent /home/agent/.android /home/agent/.android
+
+USER agent
 
 FROM base AS broker
 

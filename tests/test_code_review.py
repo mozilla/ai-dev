@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from langchain_core.exceptions import ContextOverflowError
 from unidiff import PatchSet
 
 from bugbug.tools.code_review import data_types, langchain_tools, review_context
@@ -27,25 +28,30 @@ from bugbug.tools.code_review.langchain_tools import (
 )
 from bugbug.tools.code_review.prompts import SYSTEM_PROMPT_TEMPLATE
 from bugbug.tools.code_review.review_context import (
+    ChangedFile,
     _merge_rules,
+    collect_actions,
     external_content_manifest,
     format_external_content,
     github_repo_allowed,
     load_external_content_for_diff,
-    parse_diff_files,
+    parse_changed_files,
     parse_review_context_toml,
     rule_matches,
 )
 from bugbug.tools.code_review.review_context_schema import (
+    AllFilesPredicate,
     AnyFilePredicate,
     BugzillaPredicate,
     FilePredicate,
+    NotPredicate,
     ReviewContextValidationError,
     Rule,
 )
 from bugbug.tools.code_review.review_context_schema import (
     main as validate_review_context_main,
 )
+from bugbug.tools.code_review.stack import PatchStack, StackEntry
 from bugbug.tools.code_review.utils import (
     convert_generated_comments_to_inline,
     find_comment_scope,
@@ -71,7 +77,14 @@ FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "fixtures/phabricator")
 
 def make_patch(raw_diff):
     patch_set = PatchSet.from_string(raw_diff)
-    return SimpleNamespace(patch_set=patch_set, patch_stack=[patch_set])
+    return SimpleNamespace(
+        patch_id="1",
+        patch_set=patch_set,
+        patch_stack=[patch_set],
+        get_stack_ancestors=AsyncMock(return_value=[]),
+        get_stack_descendants=AsyncMock(return_value=[]),
+        load_stack_file_changes=lambda ancestors: {},
+    )
 
 
 def make_patch_stack(*raw_diffs):
@@ -245,6 +258,9 @@ def test_patch_stack_bails_on_nonlinear_graph():
         def __init__(self):
             pass
 
+        async def load(self):
+            pass
+
         @property
         def _revision_metadata(self):
             return {"phid": "PHID-D"}
@@ -258,16 +274,8 @@ def test_patch_stack_bails_on_nonlinear_graph():
                 "PHID-D": ["PHID-B", "PHID-C"],  # diamond
             }
 
-        @property
-        def patch_set(self):
-            return PatchSet.from_string("")
-
-    fake = FakePatch()
-    try:
-        _ = fake.patch_stack
-        raise AssertionError("expected ValueError")
-    except ValueError as e:
-        assert "not linear" in str(e)
+    with pytest.raises(ValueError, match="not linear"):
+        asyncio.run(FakePatch().get_stack_patches())
 
 
 def test_patch_stack_linear_despite_unrelated_diamond():
@@ -278,6 +286,9 @@ def test_patch_stack_linear_despite_unrelated_diamond():
     # the fixed code must return the 3-entry linear chain without any error.
     class FakePatch(PhabricatorPatch):
         def __init__(self, revision_phid=None):
+            pass
+
+        async def load(self):
             pass
 
         @property
@@ -294,13 +305,90 @@ def test_patch_stack_linear_despite_unrelated_diamond():
                 "PHID-E": ["PHID-C"],
             }
 
-        @property
-        def patch_set(self):
-            return PatchSet.from_string("")
-
-    fake = FakePatch()
-    stack = fake.patch_stack
+    stack = asyncio.run(FakePatch().get_stack_patches())
     assert len(stack) == 3  # A, C, E
+
+
+def make_graph_revision(phid, stack_graph=None):
+    number = int(phid.removeprefix("PHID-"))
+    return {
+        "phid": phid,
+        "id": number,
+        "fields": {"title": f"Revision {number}", "stackGraph": stack_graph or {}},
+    }
+
+
+def make_graph_patch_class(stack_graph):
+    """Build a `PhabricatorPatch` subclass whose revisions come from `stack_graph`."""
+
+    class FakeGraphPatch(phab_platform.PhabricatorPatch):
+        async def load(self):
+            self._revision_metadata = make_graph_revision(
+                self._revision_phid, stack_graph
+            )
+
+    return FakeGraphPatch
+
+
+def fake_revision_search(monkeypatch):
+    """Answer `differential.revision.search`, recording the PHIDs of each call."""
+    searches = []
+
+    async def conduit(method, **params):
+        assert method == "differential.revision.search", f"Unexpected `{method}`."
+        phids = params["constraints"]["phids"]
+        searches.append(phids)
+        return {"data": [make_graph_revision(phid) for phid in phids]}
+
+    monkeypatch.setattr(phab_platform, "_conduit", conduit)
+    return searches
+
+
+def test_stack_ancestors_and_descendants(monkeypatch):
+    # 1 <- 2 <- 3 <- 4, and 5 also builds on 3.
+    stack_graph = {
+        "PHID-1": [],
+        "PHID-2": ["PHID-1"],
+        "PHID-3": ["PHID-2"],
+        "PHID-4": ["PHID-3"],
+        "PHID-5": ["PHID-3"],
+    }
+    searches = fake_revision_search(monkeypatch)
+    middle = make_graph_patch_class(stack_graph)(revision_phid="PHID-2")
+    asyncio.run(middle.load())
+
+    ancestors = asyncio.run(middle.get_stack_ancestors())
+    descendants = asyncio.run(middle.get_stack_descendants())
+
+    assert [ancestor.display_id for ancestor in ancestors] == ["D1"], (
+        "`get_stack_ancestors` should list the revisions below this one, oldest first."
+    )
+    assert [descendant.display_id for descendant in descendants] == [
+        "D3",
+        "D4",
+        "D5",
+    ], "`get_stack_descendants` should list every dependent revision, nearest first."
+    assert descendants[0].patch_title == "Revision 3", (
+        "Descendants should have their titles loaded."
+    )
+    assert searches == [["PHID-3", "PHID-4", "PHID-5"]], (
+        "The descendants should load with one revision search."
+    )
+
+
+def test_stack_of_single_revision_is_empty(monkeypatch):
+    searches = fake_revision_search(monkeypatch)
+    single = make_graph_patch_class({})(revision_phid="PHID-7")
+    asyncio.run(single.load())
+
+    assert asyncio.run(single.get_stack_ancestors()) == [], (
+        "A lone revision should have no ancestors."
+    )
+    assert asyncio.run(single.get_stack_descendants()) == [], (
+        "A lone revision should have no descendants."
+    )
+    assert searches == [], "A lone revision should make no Conduit calls."
+    assert single.display_id == "D7", "`display_id` should be the `D` revision ID."
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +537,7 @@ async def test_load_skill_fetch_failure(caplog):
     client.get = AsyncMock(side_effect=httpx.ConnectError("boom"))
     with (
         patch.object(data_types, "get_http_client", return_value=client),
+        patch.object(data_types._fetch_url.retry, "sleep", AsyncMock()),
         caplog.at_level(logging.ERROR, logger=langchain_tools.logger.name),
     ):
         result = await tool.ainvoke({"name": "mozilla-style"})
@@ -544,11 +633,14 @@ def make_phabricator_stack(
     first_public_parent, if any. Returns the top patch and the list of requests.
     """
     phids = [f"PHID-DREV-{i}" for i in range(len(revisions))]
-    by_phid = dict(zip(phids, revisions))
+    by_phid = dict(zip(phids, revisions, strict=True))
     if stack_graph is None:
         stack_graph = {phid: phids[i - 1 : i] for i, phid in enumerate(phids)}
 
     class FakeStackPatch(phab_platform.PhabricatorPatch):
+        async def load(self):
+            pass
+
         @property
         def _revision_metadata(self):
             return {
@@ -571,8 +663,7 @@ def make_phabricator_stack(
         def raw_diff(self):
             return by_phid[self._revision_phid][1]
 
-        @property
-        def _changesets(self):
+        async def _get_changesets(self):
             return [
                 {
                     "id": f"{self._revision_phid}:{pf.path}",
@@ -620,7 +711,7 @@ def make_phabricator_stack(
             return httpx.Response(200, json=body, request=request)
         return httpx.Response(200, text=body, request=request)
 
-    def conduit(method, ids):
+    async def conduit(method, ids):
         requests.append((method, ids))
         local_commits = {"local-node": {"firstPublicParent": first_public_parent}}
         return {
@@ -635,11 +726,7 @@ def make_phabricator_stack(
     monkeypatch.setattr(
         phab_platform, "get_http_client", lambda: SimpleNamespace(get=get)
     )
-    monkeypatch.setattr(
-        phab_platform,
-        "get_phabricator_client",
-        lambda: SimpleNamespace(request=conduit),
-    )
+    monkeypatch.setattr(phab_platform, "_conduit", conduit)
     return FakeStackPatch(revision_phid=phids[-1]), requests
 
 
@@ -867,13 +954,17 @@ def test_expand_context_does_not_read_latest_when_base_lookup_fails(monkeypatch)
 
 
 def test_expand_context_reports_github_error_without_reading_latest(monkeypatch):
-    patch, _ = make_phabricator_stack(
+    patch, requests = make_phabricator_stack(
         monkeypatch,
         [(CENTRAL, A_DIFF, {}), (LOCAL_PARENT, B_DIFF, {})],
         repo_files={(CENTRAL, "c.txt"): 503},
     )
+    monkeypatch.setattr(
+        phab_platform.PhabricatorPatch._get_github_file.retry, "sleep", AsyncMock()
+    )
     result, searchfox = run_expand_context(monkeypatch, patch, "c.txt")
     assert result.startswith("Warning: could not retrieve c.txt")
+    assert requests.count(f"{GITHUB}/{CENTRAL}/c.txt") == 4
     searchfox.get_file_at_revision.assert_not_awaited()
     searchfox.get_file.assert_not_awaited()
 
@@ -974,7 +1065,7 @@ def _mock_search_client():
 async def test_search_text_accepts_double_encoded_tests_value():
     """Models sometimes send '"exclude"' (quotes included); it must validate.
 
-    Regression test for https://github.com/mozilla/bugbug/issues/6140.
+    Regression test for https://github.com/mozilla/ai-dev/issues/6140.
     """
     client = _mock_search_client()
     with patch.object(langchain_tools, "_get_client", return_value=client):
@@ -1100,9 +1191,437 @@ diff --git a/dom/webidl/Foo.webidl b/dom/webidl/Foo.webidl
 """
 
 
-def test_parse_diff_files():
-    files = parse_diff_files(_DIFF_MEDIA)
-    assert files == {"dom/media/Foo.cpp"}
+def _changed(*paths: str) -> dict[str, ChangedFile]:
+    return {path: ChangedFile(path=path) for path in paths}
+
+
+def test_parse_changed_files_paths():
+    files = parse_changed_files(_DIFF_MEDIA)
+    assert set(files) == {"dom/media/Foo.cpp"}
+
+
+_CONTENT_DIFF = """\
+--- a/dom/media/Foo.cpp
++++ b/dom/media/Foo.cpp
+@@ -1,3 +1,3 @@
+ int x;
+-old_call();
++new_call();
+ int y;
+"""
+
+
+def test_parse_changed_files_splits_sides():
+    file = parse_changed_files(_CONTENT_DIFF)["dom/media/Foo.cpp"]
+    assert file.old_lines == ("int x;", "old_call();", "int y;")
+    assert file.new_lines == ("int x;", "new_call();", "int y;")
+
+
+def test_parse_changed_files_merges_entries_for_same_path():
+    # A symlink replaced by a regular file: git emits a deletion then an
+    # addition for the same path.
+    diff = """\
+--- a/dom/media/link.cpp
++++ /dev/null
+@@ -1,1 +0,0 @@
+-old_call();
+--- /dev/null
++++ b/dom/media/link.cpp
+@@ -0,0 +1,1 @@
++new_call();
+"""
+    assert parse_changed_files(diff) == {
+        "dom/media/link.cpp": ChangedFile(
+            path="dom/media/link.cpp",
+            old_lines=("old_call();",),
+            new_lines=("new_call();",),
+        )
+    }
+
+
+def test_parse_changed_files_added_file_has_no_old_lines():
+    diff = """\
+--- /dev/null
++++ b/dom/media/New.cpp
+@@ -0,0 +1,2 @@
++first();
++second();
+"""
+    file = parse_changed_files(diff)["dom/media/New.cpp"]
+    assert file.old_lines == ()
+    assert file.new_lines == ("first();", "second();")
+
+
+def test_parse_changed_files_includes_removed_file_with_old_lines_only():
+    diff = """\
+--- a/dom/media/Gone.cpp
++++ /dev/null
+@@ -1,1 +0,0 @@
+-old_call();
+"""
+    assert parse_changed_files(diff) == {
+        "dom/media/Gone.cpp": ChangedFile(
+            path="dom/media/Gone.cpp", old_lines=("old_call();",)
+        )
+    }
+
+
+def test_parse_changed_files_rename_uses_new_path_and_both_sides():
+    diff = """\
+--- a/dom/media/Old.cpp
++++ b/dom/media/New.cpp
+@@ -1,1 +1,1 @@
+-old_call();
++new_call();
+"""
+    files = parse_changed_files(diff)
+    assert set(files) == {"dom/media/New.cpp"}
+    assert files["dom/media/New.cpp"].old_lines == ("old_call();",)
+    assert files["dom/media/New.cpp"].new_lines == ("new_call();",)
+
+
+def test_parse_changed_files_ignores_no_newline_marker():
+    diff = """\
+--- a/dom/media/Foo.cpp
++++ b/dom/media/Foo.cpp
+@@ -1,1 +1,1 @@
+-old_call();
+\\ No newline at end of file
++new_call();
+"""
+    file = parse_changed_files(diff)["dom/media/Foo.cpp"]
+    assert file.old_lines == ("old_call();",)
+    assert file.new_lines == ("new_call();",)
+
+
+def test_parse_changed_files_strips_crlf_from_content_lines():
+    diff = "--- a/f.cpp\n+++ b/f.cpp\n@@ -1,1 +1,1 @@\n-old\r\n+new\r\n"
+    file = parse_changed_files(diff)["f.cpp"]
+    assert file.old_lines == ("old",)
+    assert file.new_lines == ("new",)
+
+
+def test_parse_changed_files_unparseable_diff_keeps_paths_without_lines(caplog):
+    diff = """\
+--- a/dom/media/Foo.cpp
++++ b/dom/media/Foo.cpp
+@@ -1,3 +1,3 @@
+-old_call();
+"""
+    with caplog.at_level(logging.WARNING):
+        files = parse_changed_files(diff)
+    assert files == {"dom/media/Foo.cpp": ChangedFile(path="dom/media/Foo.cpp")}
+    assert "Could not parse diff" in caplog.text
+
+
+def _content_file(path="dom/media/Foo.cpp"):
+    return ChangedFile(
+        path=path,
+        old_lines=("int x;", "old_call();"),
+        new_lines=("int x;", "new_call();"),
+    )
+
+
+def _content_rule(predicate):
+    return Rule(name="test", when=AnyFilePredicate(predicate), load=[])
+
+
+@pytest.mark.parametrize(
+    "side, expected",
+    [("old", True), ("new", False), ("any", True)],
+)
+def test_diff_regex_matches_removed_line_by_side(side, expected):
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side=side)
+    assert (
+        rule_matches(_content_rule(predicate), {"dom/media/Foo.cpp": _content_file()})
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    "side, expected",
+    [("old", False), ("new", True), ("any", True)],
+)
+def test_diff_regex_matches_added_line_by_side(side, expected):
+    predicate = FilePredicate(diff_regex=re.compile(r"new_call"), side=side)
+    assert (
+        rule_matches(_content_rule(predicate), {"dom/media/Foo.cpp": _content_file()})
+        is expected
+    )
+
+
+@pytest.mark.parametrize("side", ["old", "new", "any"])
+def test_diff_regex_matches_context_line_on_every_side(side):
+    predicate = FilePredicate(diff_regex=re.compile(r"^int x;$"), side=side)
+    assert rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+@pytest.mark.parametrize("side", ["old", "new", "any"])
+def test_diff_regex_no_match_on_any_side(side):
+    predicate = FilePredicate(diff_regex=re.compile(r"absent"), side=side)
+    assert not rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_anchors_apply_per_line():
+    predicate = FilePredicate(diff_regex=re.compile(r"^old_call\(\);$"), side="old")
+    assert rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_does_not_match_across_lines():
+    predicate = FilePredicate(diff_regex=re.compile(r"int x;\s*old_call"), side="any")
+    assert not rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_requires_path_globs_to_match_too():
+    predicate = FilePredicate(
+        include=["dom/canvas/**"], diff_regex=re.compile(r"old_call"), side="old"
+    )
+    assert not rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_respects_exclude():
+    predicate = FilePredicate(
+        exclude=["dom/media/**"], diff_regex=re.compile(r"old_call"), side="old"
+    )
+    assert not rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_respects_ext():
+    predicate = FilePredicate(
+        ext=[".js"], diff_regex=re.compile(r"old_call"), side="old"
+    )
+    assert not rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+
+
+def test_diff_regex_alone_matches_any_path():
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    assert rule_matches(
+        _content_rule(predicate), {"other/Bar.rs": _content_file("other/Bar.rs")}
+    )
+
+
+def test_diff_regex_any_file_matches_when_one_file_matches():
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    changed = {
+        "dom/media/A.cpp": ChangedFile(path="dom/media/A.cpp", old_lines=("nothing",)),
+        "dom/media/B.cpp": _content_file("dom/media/B.cpp"),
+    }
+    assert rule_matches(_content_rule(predicate), changed)
+
+
+def test_diff_regex_all_files_requires_every_file_to_match():
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    rule = Rule(name="test", when=AllFilesPredicate(predicate), load=[])
+    one_missing = {
+        "dom/media/A.cpp": ChangedFile(path="dom/media/A.cpp", old_lines=("nothing",)),
+        "dom/media/B.cpp": _content_file("dom/media/B.cpp"),
+    }
+    both_match = {
+        "dom/media/A.cpp": _content_file("dom/media/A.cpp"),
+        "dom/media/B.cpp": _content_file("dom/media/B.cpp"),
+    }
+    assert not rule_matches(rule, one_missing)
+    assert rule_matches(rule, both_match)
+    assert not rule_matches(rule, {})
+
+
+def test_diff_regex_under_not_predicate():
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    rule = Rule(name="test", when=NotPredicate(AnyFilePredicate(predicate)), load=[])
+    assert not rule_matches(rule, {"dom/media/Foo.cpp": _content_file()})
+    assert rule_matches(
+        rule, {"dom/media/Foo.cpp": ChangedFile(path="dom/media/Foo.cpp")}
+    )
+
+
+def test_diff_regex_matches_removed_file_on_old_side_only():
+    diff = """\
+--- a/dom/media/Gone.cpp
++++ /dev/null
+@@ -1,1 +0,0 @@
+-old_call();
+"""
+    changed = parse_changed_files(diff)
+    old = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    new = FilePredicate(diff_regex=re.compile(r"old_call"), side="new")
+    assert rule_matches(_content_rule(old), changed)
+    assert not rule_matches(_content_rule(new), changed)
+
+
+def test_diff_regex_side_defaults_to_any():
+    config = parse_review_context_toml(
+        """
+version = 1
+
+[[rules]]
+name = "Rule"
+when = { any_file = { diff_regex = "old_call" } }
+load = [{ type = "file", path = "skills/guide.md" }]
+"""
+    )
+    predicate = config.rules[0].when.predicate
+    assert predicate.side == "any"
+    assert rule_matches(
+        _content_rule(predicate), {"dom/media/Foo.cpp": _content_file()}
+    )
+    assert rule_matches(
+        _content_rule(predicate),
+        {
+            "dom/media/Foo.cpp": ChangedFile(
+                path="dom/media/Foo.cpp", new_lines=("old_call();",)
+            )
+        },
+    )
+
+
+def test_diff_regex_old_side_ignores_added_file():
+    diff = """\
+--- /dev/null
++++ b/dom/media/New.cpp
+@@ -0,0 +1,1 @@
++old_call();
+"""
+    predicate = FilePredicate(diff_regex=re.compile(r"old_call"), side="old")
+    assert not rule_matches(_content_rule(predicate), parse_changed_files(diff))
+
+
+def test_collect_actions_matches_diff_regex_on_old_side():
+    config = parse_review_context_toml(
+        """
+version = 1
+
+[[rules]]
+name = "Removed call"
+when = { any_file = { ext = [".cpp"], diff_regex = "old_call", side = "old" } }
+load = [{ type = "file", path = "skills/guide.md" }]
+"""
+    )
+    actions = collect_actions(_CONTENT_DIFF, config)
+    assert [a.matched_rules for a in actions] == [["Removed call"]]
+    assert collect_actions(_CONTENT_DIFF.replace("old_call", "other"), config) == []
+
+
+@pytest.mark.parametrize(
+    "when, message",
+    [
+        (
+            '{ any_file = { ext = [".cpp"], side = "old" } }',
+            "side: requires diff_regex",
+        ),
+        (
+            '{ any_file = { diff_regex = "x", side = "both" } }',
+            "expected one of old, new, any",
+        ),
+        ('{ any_file = { diff_regex = 3, side = "old" } }', "expected string"),
+    ],
+)
+def test_parse_diff_regex_rejects_invalid(when, message):
+    toml = f"""
+version = 1
+
+[[rules]]
+name = "Bad rule"
+when = {when}
+load = [{{ type = "file", path = "skills/guide.md" }}]
+"""
+    with pytest.raises(ReviewContextValidationError, match=message):
+        parse_review_context_toml(toml)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(",  # unbalanced group: re.error
+        "[a-",  # unterminated set: re.error
+        "*a",  # nothing to repeat: re.error
+        "(?P=missing)",  # unknown group reference: re.error
+        "(?<=a+)b",  # variable-width lookbehind: re.error
+        "a{99999999999}",  # repeat count too large: OverflowError
+        "(" * 5000 + "a" + ")" * 5000,  # nesting too deep: RecursionError
+    ],
+)
+def test_parse_diff_regex_rejects_every_invalid_pattern(pattern):
+    toml = f"""
+version = 1
+
+[[rules]]
+name = "Bad rule"
+when = {{ any_file = {{ diff_regex = "{pattern}", side = "old" }} }}
+load = [{{ type = "file", path = "skills/guide.md" }}]
+"""
+    with pytest.raises(ReviewContextValidationError, match="invalid regex"):
+        parse_review_context_toml(toml)
+
+
+@pytest.mark.parametrize("pattern", ["(", "a{99999999999}", "(" * 5000 + ")" * 5000])
+def test_validator_cli_rejects_invalid_diff_regex(tmp_path, capsys, pattern):
+    review_context_path = tmp_path / "review-context.toml"
+    review_context_path.write_text(
+        f"""
+version = 1
+
+[[rules]]
+name = "Bad rule"
+when = {{ any_file = {{ diff_regex = "{pattern}", side = "old" }} }}
+load = [{{ type = "file", path = "skills/guide.md" }}]
+"""
+    )
+
+    assert validate_review_context_main([str(review_context_path)]) == 1
+
+    captured = capsys.readouterr()
+    assert "invalid regex" in captured.err
+
+
+def test_parse_diff_regex_accepts_side_with_path_fields():
+    config = parse_review_context_toml(
+        """
+version = 1
+
+[[rules]]
+name = "Rule"
+when = { any_file = { include = ["dom/**"], diff_regex = "old_call", side = "any" } }
+load = [{ type = "file", path = "skills/guide.md" }]
+"""
+    )
+    predicate = config.rules[0].when.predicate
+    assert predicate.include == ["dom/**"]
+    assert predicate.diff_regex.pattern == "old_call"
+    assert predicate.side == "any"
+
+
+def test_parse_diff_regex_through_definitions_ref():
+    config = parse_review_context_toml(
+        """
+version = 1
+
+[definitions.files.calls]
+diff_regex = "old_call"
+side = "old"
+
+[[rules]]
+name = "Rule"
+when = { any_file = { ref = "files.calls" } }
+load = [{ type = "file", path = "skills/guide.md" }]
+"""
+    )
+    predicate = config.rules[0].when.predicate
+    assert predicate.diff_regex.pattern == "old_call"
+    assert predicate.side == "old"
 
 
 def test_github_repo_allowed_policy():
@@ -1119,9 +1638,9 @@ def test_rule_matches_extension_and_path():
         when=AnyFilePredicate(FilePredicate(include=["dom/media/**"], ext=[".cpp"])),
         load=[],
     )
-    assert rule_matches(rule, {"dom/media/Foo.cpp"})
-    assert not rule_matches(rule, {"dom/canvas/Foo.cpp"})
-    assert not rule_matches(rule, {"dom/media/Foo.js"})
+    assert rule_matches(rule, _changed("dom/media/Foo.cpp"))
+    assert not rule_matches(rule, _changed("dom/canvas/Foo.cpp"))
+    assert not rule_matches(rule, _changed("dom/media/Foo.js"))
 
 
 def test_rule_matches_extension_only():
@@ -1130,8 +1649,8 @@ def test_rule_matches_extension_only():
         when=AnyFilePredicate(FilePredicate(ext=[".webidl"])),
         load=[],
     )
-    assert rule_matches(rule, {"dom/webidl/Foo.webidl"})
-    assert not rule_matches(rule, {"dom/media/Foo.cpp"})
+    assert rule_matches(rule, _changed("dom/webidl/Foo.webidl"))
+    assert not rule_matches(rule, _changed("dom/media/Foo.cpp"))
 
 
 def test_parse_review_context_toml_rejects_missing_when():
@@ -1232,7 +1751,7 @@ def test_rule_bugzilla_component_fails_closed_without_component():
         when=BugzillaPredicate(component=["Core::DOM: Web Audio"]),
         load=[],
     )
-    assert not rule_matches(rule, {"dom/media/Foo.cpp"}, bug_component=None)
+    assert not rule_matches(rule, _changed("dom/media/Foo.cpp"), bug_component=None)
 
 
 def test_rule_bugzilla_component_matches():
@@ -1242,10 +1761,10 @@ def test_rule_bugzilla_component_matches():
         load=[],
     )
     assert rule_matches(
-        rule, {"dom/media/Foo.cpp"}, bug_component="Core::DOM: Web Audio"
+        rule, _changed("dom/media/Foo.cpp"), bug_component="Core::DOM: Web Audio"
     )
     assert not rule_matches(
-        rule, {"dom/media/Foo.cpp"}, bug_component="Core::Networking"
+        rule, _changed("dom/media/Foo.cpp"), bug_component="Core::Networking"
     )
 
 
@@ -1296,7 +1815,6 @@ async def test_load_external_content_for_diff_file_load():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, review_context_branch="release"
@@ -1338,7 +1856,6 @@ async def test_load_external_content_for_diff_no_match():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(diff, review_context_repo)
 
@@ -1353,7 +1870,7 @@ async def test_load_external_content_for_diff_rules_fetch_failure():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
+        patch.object(data_types._fetch_url.retry, "sleep", AsyncMock()),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, "mozilla-firefox/firefox"
@@ -1392,7 +1909,6 @@ load = [{ type = "file", path = "skills/guide.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(_DIFF_MEDIA, review_context_repo)
 
@@ -1428,7 +1944,6 @@ load = [{ type = "file", path = "skills/high.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1462,7 +1977,6 @@ load = [{ type = "file", repo = "whatwg/html", path = "review.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1496,7 +2010,6 @@ load = [{ type = "file", repo = "mozilla/cubeb", path = "review.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1600,7 +2113,6 @@ async def test_content_override_used_instead_of_fetch():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, content_overrides=overrides
@@ -1626,7 +2138,6 @@ async def test_external_content_manifest_and_prompt_body():
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA, review_context_repo, content_overrides=overrides
@@ -1692,7 +2203,6 @@ load = [{ type = "file", path = ".claude/skills/dom-media.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             diff_js,
@@ -1729,7 +2239,6 @@ load = [{ type = "file", path = ".claude/skills/dom-media-v2.md" }]
 
     with (
         patch.object(data_types, "get_http_client", return_value=client),
-        patch.object(review_context, "get_http_client", return_value=client),
     ):
         results = await load_external_content_for_diff(
             _DIFF_MEDIA,
@@ -1765,41 +2274,27 @@ def _make_scope_tool(scope_response):
     return tool
 
 
-def test_assess_patch_scope_returns_at_most_one_comment():
-    # The model returns two comments; the pass must keep only the first.
-    comments = [
-        GeneratedReviewComment(
-            file="b/f.txt",
-            code_line=1,
-            comment=f"Split this patch {i}",
-            explanation="bundles unrelated changes",
-            order=1,
-            severity=CommentSeverity.MINOR,
-            category=CommentCategory.SCOPE,
-        )
-        for i in range(2)
-    ]
-    tool = _make_scope_tool(PatchScopeResponse(comments=comments))
+def test_assess_patch_scope_returns_split_suggestion():
+    tool = _make_scope_tool(
+        PatchScopeResponse(split_suggestion="  Split this patch.\n")
+    )
 
     patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
     result = asyncio.run(tool.assess_patch_scope(patch, "summary"))
 
-    assert len(result) == 1
-    assert result[0].comment == "Split this patch 0"
+    assert result == "Split this patch."
 
 
 def test_assess_patch_scope_returns_empty_when_no_split_warranted():
-    tool = _make_scope_tool(PatchScopeResponse(comments=[]))
+    tool = _make_scope_tool(PatchScopeResponse(split_suggestion=""))
 
     patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
     result = asyncio.run(tool.assess_patch_scope(patch, "summary"))
 
-    assert result == []
+    assert result == ""
 
 
-def test_run_appends_scope_suggestion_last():
-    pytest.importorskip("langchain")
-
+def _run_with_scope_response(general_comment, split_suggestion):
     regular = GeneratedReviewComment(
         file="b/f.txt",
         code_line=1,
@@ -1809,48 +2304,55 @@ def test_run_appends_scope_suggestion_last():
         severity=CommentSeverity.MAJOR,
         category=CommentCategory.CORRECTNESS,
     )
-    scope = GeneratedReviewComment(
-        file="b/f.txt",
-        code_line=2,
-        comment="Split this patch into smaller pieces",
-        explanation="bundles unrelated changes",
-        order=1,
-        severity=CommentSeverity.CRITICAL,
-        category=CommentCategory.CORRECTNESS,
-    )
-    tool = _make_scope_tool(PatchScopeResponse(comments=[scope]))
+    tool = _make_scope_tool(PatchScopeResponse(split_suggestion=split_suggestion))
 
     patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
     patch.raw_diff = "diff"
+    patch.load = AsyncMock()
 
-    tool.count_tokens = MagicMock(return_value=10)
     tool._agent_model = "model-x"
     tool.patch_summarizer = MagicMock()
     tool.patch_summarizer.run = MagicMock(return_value="summary")
     tool.generate_review_comments = AsyncMock(
         return_value=(
-            AgentResponse(comments=[regular], general_comment="Looks sound."),
+            AgentResponse(comments=[regular], general_comment=general_comment),
             [],
         )
     )
     tool.suggestion_filterer = MagicMock()
     tool.suggestion_filterer.run = MagicMock(return_value=[regular])
 
-    result = asyncio.run(tool.run(patch))
+    return asyncio.run(tool.run(patch))
 
-    assert result.details["num_scope_suggestions"] == 1
+
+def test_run_puts_split_suggestion_in_general_comment():
+    pytest.importorskip("langchain")
+
+    result = _run_with_scope_response("Looks sound.", "Split this patch.")
+
+    assert result.details["split_suggested"] is True
+    assert result.general_comment == "Looks sound.\n\nSplit this patch."
+    assert [c.content for c in result.review_comments] == ["Fix the bug"], (
+        "The split suggestion should not be posted as an inline comment."
+    )
+
+
+def test_run_split_suggestion_without_general_comment():
+    pytest.importorskip("langchain")
+
+    result = _run_with_scope_response("", "Split this patch.")
+
+    assert result.general_comment == "Split this patch."
+
+
+def test_run_without_split_suggestion():
+    pytest.importorskip("langchain")
+
+    result = _run_with_scope_response("Looks sound.", "")
+
+    assert result.details["split_suggested"] is False
     assert result.general_comment == "Looks sound."
-    assert len(result.review_comments) == 2
-    # The split suggestion is sorted last (order = len(filtered) + 1).
-    last = result.review_comments[-1]
-    assert last.content == "Split this patch into smaller pieces"
-    assert last.order == 2
-    assert last.severity == CommentSeverity.MINOR, (
-        "The split suggestion should always be `minor`, whatever the model chose."
-    )
-    assert last.category == CommentCategory.SCOPE, (
-        "The split suggestion should always be in the `scope` category."
-    )
+    assert len(result.review_comments) == 1
 
 
 def test_system_prompt_describes_every_severity_and_category():
@@ -1912,8 +2414,12 @@ def _make_review_tool(review_context_repo=None):
 def _make_review_patch(github_repo_ref_return=None):
     patch_set = PatchSet.from_string("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,1 @@\n+a\n")
     return SimpleNamespace(
+        patch_id="1",
         raw_diff="diff",
         patch_set=patch_set,
+        get_stack_ancestors=AsyncMock(return_value=[]),
+        get_stack_descendants=AsyncMock(return_value=[]),
+        load_stack_file_changes=lambda ancestors: {},
         github_repo_ref=AsyncMock(return_value=github_repo_ref_return),
     )
 
@@ -2007,6 +2513,31 @@ def test_generate_review_comments_reports_missing_structured_response():
         asyncio.run(tool.generate_review_comments(fake_patch, "summary"))
 
 
+def test_initial_prompt_describes_patch_stack():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+    stack = PatchStack(ancestors=[StackEntry("D1", "Add `matcher`")])
+
+    prompt = asyncio.run(
+        tool.generate_initial_prompt(fake_patch, "summary", stack=stack)
+    )
+
+    assert "<patch_stack>" in prompt, "A stacked patch should get a stack section."
+    assert "- D1: Add `matcher`" in prompt, "The stack section should list ancestors."
+    assert prompt.index("</patch_stack>") < prompt.index("<patch>"), (
+        "The stack should be described before the patch under review."
+    )
+
+
+def test_initial_prompt_omits_stack_for_lone_patch():
+    tool = _make_review_tool(review_context_repo=None)
+    fake_patch = _make_review_patch()
+
+    prompt = asyncio.run(tool.generate_initial_prompt(fake_patch, "summary"))
+
+    assert "patch_stack" not in prompt, "A lone patch should get no stack section."
+
+
 @pytest.mark.parametrize(
     "before_patch,expected", [(True, "1| deleted"), (False, "1| kept")]
 )
@@ -2087,3 +2618,42 @@ def test_expand_context_handles_renamed_file_views(
     else:
         assert result == expected
         assert len(requests) == 1
+
+
+def test_searchfox_tools_say_they_do_not_see_the_stack():
+    for searchfox_tool in langchain_tools.SEARCHFOX_TOOLS:
+        if searchfox_tool is langchain_tools.expand_context:
+            continue
+        assert "without this patch or its stack" in searchfox_tool.description, (
+            f"`{searchfox_tool.name}` should say that Searchfox does not see the stack."
+        )
+
+
+def test_run_wraps_context_window_error():
+    tool = _make_scope_tool(PatchScopeResponse(split_suggestion=""))
+    tool.target_software = "Mozilla Firefox"
+    tool.patch_summarizer = MagicMock()
+    tool.patch_summarizer.run = MagicMock(
+        side_effect=ContextOverflowError("prompt is too long")
+    )
+
+    patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+    patch.load = AsyncMock()
+
+    with pytest.raises(
+        ContextOverflowError, match="exceeded the model's context window"
+    ):
+        asyncio.run(tool.run(patch))
+
+
+def test_run_reraises_other_errors():
+    tool = _make_scope_tool(PatchScopeResponse(split_suggestion=""))
+    tool.target_software = "Mozilla Firefox"
+    tool.patch_summarizer = MagicMock()
+    tool.patch_summarizer.run = MagicMock(side_effect=RuntimeError("boom"))
+
+    patch = make_patch("--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n")
+    patch.load = AsyncMock()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(tool.run(patch))

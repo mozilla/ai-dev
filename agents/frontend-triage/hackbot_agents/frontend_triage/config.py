@@ -151,7 +151,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox",
         "Sidebar",
-        "#p10y-bots",
+        "#core-x-frontend-bots",
         trees=("browser/components/sidebar/",),
         owns=("browser/components/sidebar/",),
         notes=(
@@ -216,7 +216,7 @@ TRIAGE_SCOPE = (
         ),
     ),
     # Site Permissions and Data Sanitization are triaged by the same team, so they share a
-    # channel, the way the installer and the updater do below.
+    # channel.
     ScopedComponent(
         "Toolkit",
         "Data Sanitization",
@@ -273,7 +273,7 @@ TRIAGE_SCOPE = (
             "shutdownhang from a reporter who has clear-on-shutdown enabled localizes "
             "here rather than in the crash reporter.\n\n"
             "**Coverage is good, so an empty `relevant_tests` is almost always wrong "
-            "here** -- the opposite of Installer. 23 files in "
+            "here**. 23 files in "
             "`browser/base/content/test/sanitize/`, 39 under "
             "`toolkit/components/cleardata/tests/` across xpcshell, browser and "
             "marionette, and `browser/modules/test/unit/test_Sanitizer_interrupted_v2.js` "
@@ -707,7 +707,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "QR",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -766,7 +766,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "Experimentation and Telemetry",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -840,7 +840,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "Logins",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -914,7 +914,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "Onboarding",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -979,7 +979,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "Privacy",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -1053,7 +1053,7 @@ TRIAGE_SCOPE = (
     ScopedComponent(
         "Firefox for Android",
         "Settings",
-        "#android-activation-and-trust",
+        "#android-activation-and-trust-triage",
         trees=(
             "mobile/android/fenix/",
             "mobile/android/android-components/",
@@ -1109,6 +1109,75 @@ TRIAGE_SCOPE = (
             "Firefox for Android :: Downloads",
             "Firefox for Android :: Experimentation and Telemetry",
             "Firefox for Android :: Privacy",
+        ),
+    ),
+    ScopedComponent(
+        "Firefox for Android",
+        "WebExtensions",
+        "#android-activation-and-trust-triage",
+        trees=(
+            "mobile/android/fenix/",
+            "mobile/android/android-components/",
+            "mobile/shared/components/extensions/",
+        ),
+        owns=(
+            "mobile/android/fenix/",
+            "mobile/android/android-components/",
+            "mobile/android/android-components/components/feature/addons/",
+            "mobile/android/android-components/components/support/webextensions/",
+            "mobile/android/android-components/components/concept/engine/src/main/java/mozilla/components/concept/engine/webextension/",
+            "mobile/android/android-components/components/browser/engine-gecko/src/main/java/mozilla/components/browser/engine/gecko/webextension/",
+            "mobile/android/fenix/app/src/main/java/org/mozilla/fenix/addons/",
+            "mobile/android/fenix/app/src/main/java/org/mozilla/fenix/extension/",
+            "mobile/shared/components/extensions/",
+        ),
+        notes=(
+            "**First decide whether the bug is Android's at all.** An API that "
+            "misbehaves the same way on desktop is `toolkit/components/extensions/`, "
+            "the WebExtensions product. `tabs`, `browserAction`, `pageAction` and "
+            "`browsingData` are reimplemented for Android in "
+            "`mobile/shared/components/extensions/`, so a wrong result from one of "
+            "them is fixed there, as `windowType` was in "
+            "`mobile/shared/components/extensions/ext-android.js`. When the API is "
+            "right but the app does the wrong thing, the call has left Gecko: "
+            "`GeckoViewTabBridge` in "
+            "`mobile/shared/modules/geckoview/GeckoViewTab.sys.mjs` hands it to the "
+            "delegates in "
+            "`mobile/android/android-components/components/browser/engine-gecko/src/main/java/mozilla/components/browser/engine/gecko/GeckoEngine.kt`, "
+            "and "
+            "`mobile/android/android-components/components/support/webextensions/src/main/java/mozilla/components/support/webextensions/WebExtensionSupport.kt` "
+            "applies it to the browser store, calling the `onNewTabOverride` that "
+            "`mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt` "
+            "passes in. A fix in `WebExtensionSupport` reaches Focus and the sample "
+            "browser too.\n\n"
+            "**Installs have one dispatcher.** Every prompt during an install is "
+            "chosen in "
+            "`mobile/android/fenix/app/src/main/java/org/mozilla/fenix/extension/WebExtensionPromptFeature.kt`, "
+            "which shows android-components' dialogs from "
+            "`mobile/android/android-components/components/feature/addons/src/main/java/mozilla/components/feature/addons/ui/` "
+            "and Fenix's own progress dialog, `DownloadAddonDialogFragment`. A wrong "
+            "failure message is usually a mapping, not a string: GeckoView's install "
+            "error code becomes a `WebExtensionInstallException` in "
+            "`mobile/android/android-components/components/browser/engine-gecko/src/main/java/mozilla/components/browser/engine/gecko/webextension/GeckoWebExtensionException.kt`, "
+            "and `handleInstallationFailedRequest` picks the message by type. The "
+            "add-ons manager and an installed extension's details and removal are "
+            "the screens in "
+            "`mobile/android/fenix/app/src/main/java/org/mozilla/fenix/addons/`. An "
+            "update that needs new permissions waits in the browser store's "
+            "`pendingExtensionUpdates`, and cancelling its prompt leaves it there, so "
+            "the prompt coming back at the next update check is intended.\n\n"
+            "**Coverage**: 18 unit test classes in "
+            "`mobile/android/android-components/components/feature/addons/src/test/`, "
+            "4 in "
+            "`mobile/android/android-components/components/support/webextensions/src/test/` "
+            "(`WebExtensionSupportTest.kt` for the tab plumbing), 22 mochitests and 2 "
+            "native-messaging xpcshell tests under "
+            "`mobile/shared/components/extensions/test/`, and in Fenix 11 under "
+            "`mobile/android/fenix/app/src/test/java/org/mozilla/fenix/addons/` plus "
+            "`mobile/android/fenix/app/src/test/java/org/mozilla/fenix/extension/WebExtensionPromptFeatureTest.kt`. "
+            "The UI tests are `SettingsAddonsTest.kt`, `ExtensionPrivateBrowsingTest.kt` "
+            "and `ExtensionOptionsFilePickerTest.kt` under "
+            "`mobile/android/fenix/app/src/androidTest/java/org/mozilla/fenix/ui/`."
         ),
     ),
     # Owns the build files of the standalone Fenix, Focus and android-components builds
@@ -1324,51 +1393,6 @@ TRIAGE_SCOPE = (
             "`browser/components/aiwindow/models/` alongside this component. Triage the "
             "bug under the component it was filed in and say where the code turned out to "
             "be; do not retitle or re-scope it to match."
-        ),
-    ),
-    # The installer and the updater are triaged by the same team, so two components
-    # share a channel. Keying by product-and-component rather than by channel is what
-    # lets them, without either one having to know about the other.
-    ScopedComponent(
-        "Toolkit",
-        "Application Update",
-        "#installer-updater-bug-triage",
-        trees=(
-            "toolkit/mozapps/update/",
-            "toolkit/components/maintenanceservice/",
-        ),
-        # The maintenance service is a separate tree, and the notes send the agent there.
-        owns=(
-            "toolkit/mozapps/update/",
-            "toolkit/components/maintenanceservice/",
-        ),
-        notes=(
-            "The layers the docs above describe write **separate** logs -- "
-            "`update.log`, `update-elevated.log`, and the maintenance service's own "
-            "`maintenanceservice.log`, the last from outside this tree "
-            "(`toolkit/components/maintenanceservice/`). A reporter attaches whichever "
-            "one they found, so check which log you are reading before trusting it to "
-            "describe the failure, and say which layer you localized to: a status code "
-            "from the updater binary is not a bug in the service that invoked it."
-        ),
-    ),
-    ScopedComponent(
-        "Firefox",
-        "Installer",
-        "#installer-updater-bug-triage",
-        trees=("browser/installer/",),
-        owns=("browser/installer/",),
-        notes=(
-            "The docs above list the installers; the triage question is which one the "
-            "reporter ran, because they share almost no code. Note also that not all of "
-            "it is NSIS: the stub's progress UI is HTML driven by JS in "
-            "`browser/installer/windows/nsis/content/`, so a bug about that screen's "
-            "text, layout, or high-contrast handling is localized there rather than in a "
-            "`.nsi`. Coverage is thin and specific: one xpcshell test drives the "
-            "**stub** only, and nothing exercises the full installer or the uninstaller. "
-            "So for most Installer bugs an empty `relevant_tests` is the correct answer; "
-            "say the area is uncovered rather than leaving the reader to wonder whether "
-            "you looked."
         ),
     ),
     # Password Manager and about:logins are triaged by the same team, and about:logins is a
@@ -3116,6 +3140,97 @@ TRIAGE_SCOPE = (
             "`browser_screenshots_splitview.js` and `browser_keyboard_tests.js` have had "
             "intermittents this year, so a failure there is not by itself evidence for "
             "a bug."
+        ),
+    ),
+    ScopedComponent(
+        "Firefox",
+        "Enterprise Policies",
+        "#enterprise-policies-triage",
+        trees=(
+            "browser/components/enterprisepolicies/",
+            "toolkit/components/enterprisepolicies/",
+        ),
+        owns=(
+            "browser/components/enterprisepolicies/",
+            "toolkit/components/enterprisepolicies/",
+        ),
+        notes=(
+            "For what a policy accepts, the source of truth is "
+            "`browser/components/enterprisepolicies/schemas/policies-schema.json`; for "
+            "what it does, see its entry in `Policies.sys.mjs`. Each policy's schema "
+            "entry also records the version it was added in for Firefox, ESR and "
+            "Firefox Enterprise (`x-compatibility`, with notes such as platform "
+            "limits).\n\n"
+            "**Decide first whether the policy or the feature is at fault.** Most "
+            "policies in `browser/components/enterprisepolicies/Policies.sys.mjs` only "
+            "set or lock prefs (`setAndLockPref`, `PoliciesUtils.setDefaultPref`) or "
+            "block an about: page, and the feature reading that pref belongs to "
+            "another component. If the policy writes the pref it should and the "
+            "feature ignores it, recommend moving the bug to the feature's component. "
+            "Only a wrong or missing pref, a bad schema or a callback timing problem "
+            "is this component's.\n\n"
+            "**A dropped policy shows on the Errors tab, except a deprecated one, "
+            "which is only logged when `browser.policies.loglevel` is raised.** "
+            "`_activatePolicies` in "
+            "`toolkit/components/enterprisepolicies/EnterprisePoliciesParent.sys.mjs` "
+            "skips a policy name the schema does not know, parameters that fail schema "
+            "validation or the policy's own `validate`, and a name still in the schema "
+            "but no longer implemented (a deprecated policy). The first three appear "
+            "on the about:policies Errors tab, as does an exception thrown by a "
+            "policy's callback; a deprecated policy leaves only an info line in the "
+            "log, which also shows on the Errors tab once the log level is raised. A "
+            "malformed `policies.json` also shows on the Errors tab, as an "
+            "`Error parsing JSON file` row with no policy name. If it is the only "
+            "source, the provider fails, no policy applies and the Active tab says the "
+            "service is inactive. If Group Policy or a macOS profile also sets "
+            "policies, Firefox uses those and drops the broken file, so only the "
+            "JSON policies disappear. Ask for the about:policies Errors tab, and the "
+            "Browser Console with `browser.policies.loglevel` raised and Firefox "
+            "restarted (policies load at startup), before blaming the policy's "
+            "code.\n\n"
+            "**Where the policies came from matters.** `_buildProvider` puts every "
+            "source into one `CombinedProvider`: a `policies.json` file, then Windows "
+            "Group Policy or macOS configuration profiles (the last two only with "
+            "`MOZ_SYSTEM_POLICIES`). The later source wins by top-level policy name "
+            "only, so a policy set in both places is taken entirely from Group Policy "
+            "or the profile, with nothing merged from the JSON file. On macOS, "
+            "policies from the user's own preferences or a user-scope profile rank "
+            "below all of those, and are dropped entirely when "
+            "`DisableMacOSUserPolicies` is true. On Linux the JSON file is "
+            "`/etc/firefox/policies/policies.json` when it exists, for Mozilla's "
+            "builds and distribution packages alike; otherwise it is "
+            "`distribution/policies.json` in the install directory. A Linux report of "
+            "a policy not applying is often an edit to the file Firefox is not "
+            "reading. Group Policy values arrive as registry types, so a boolean can "
+            "be `1`. Establish the mechanism and the Firefox version (check the "
+            "policy's `x-compatibility`: ESR and Firefox Enterprise can get a policy "
+            "at a different version from release) before localizing.\n\n"
+            "**Timing bugs look like policy bugs.** Each policy runs in one or more of "
+            "`onBeforeAddons`, `onProfileAfterChange`, `onBeforeUIStartup` and "
+            "`onAllWindowsRestored`. Plain Firefox reads policies only at startup, so "
+            "needing a restart after changing one is expected and is not a bug. A "
+            "setting that the user can briefly change is often a callback in the "
+            "wrong phase. Only Firefox Enterprise reads `x-restart-required`, so it "
+            "can be ignored.\n\n"
+            "**Firefox Enterprise is not this tree.** If the reporter's browser is "
+            "managed from the Firefox Enterprise Admin Console, the bug belongs in "
+            "`Enterprise Products :: Firefox`, and its client code lives in the "
+            "`mozilla/enterprise-firefox` fork, not in this checkout. Say so instead "
+            "of localizing it into the upstream policy engine.\n\n"
+            "**Coverage is per policy, but the file names are only close to the policy "
+            "names.** Browser tests are "
+            "`browser/components/enterprisepolicies/tests/browser/browser_policy_*.js`, "
+            "some in a subdirectory of their own, and xpcshell tests are "
+            "`tests/xpcshell/test_*.js` beside them. The policy "
+            "name is lowercased and sometimes split or shortened "
+            "(`browser_policy_app_auto_update.js`, `test_appupdatepin.js`), so list "
+            "the directories and search them instead of guessing a file name. Broken "
+            "JSON, Group Policy and source precedence are tested in "
+            "`toolkit/components/enterprisepolicies/tests/`; schema validation, the "
+            "macOS parser and the schema's metadata (`test_policies_schema.js`) are in "
+            "the browser `tests/xpcshell/`. Many policies have no "
+            "dedicated test. When one has none, say so in `relevant_tests` rather than "
+            "citing a neighbor."
         ),
     ),
     # The three buckets, which are where a filing lands when the reporter could not pick

@@ -1,16 +1,32 @@
 """Tests for the apply-side Bugzilla action handlers.
 
-Mocks the Bugzilla REST call each handler performs (`_request`) so these
-exercise the handlers' own logic — request construction, result parsing,
-error handling — without touching a network.
+Hands the handlers a real `BugzillaClient` whose low-level `request` is
+faked, so these exercise the handlers' own logic and the client methods they
+call — request construction, result parsing, error handling — without
+touching a network.
 """
 
 import base64
 
 from app.action_handlers import ApplyContext, bugzilla_handler
+from app.config import settings
+from bugzilla_client import BugzillaClient
 
 
-def _ctx(attachments=None, artifacts=None, agent="test-agent"):
+def _patch_request(monkeypatch, answer):
+    """Fake the REST call under the client, answering ``answer(method, path, body)``."""
+    client = BugzillaClient(settings.bugzilla)
+
+    async def fake(method, path, /, *, params=None, json=None):
+        # Every handler call is a write: its fields belong in the JSON body.
+        assert params is None
+        return answer(method, path, json)
+
+    monkeypatch.setattr(client, "request", fake)
+    monkeypatch.setattr(bugzilla_handler, "_client", lambda: client)
+
+
+def _ctx(attachments=None, artifacts=None, agent="test-agent", action_id=None):
     artifacts = artifacts or {}
 
     async def download(key):
@@ -22,14 +38,14 @@ def _ctx(attachments=None, artifacts=None, agent="test-agent"):
         attachments=attachments or [],
         agent=agent,
         hackbot_client=object(),
+        action_id=action_id,
     )
 
 
 async def test_update_bug_handler_success(monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        bugzilla_handler,
-        "_request",
+    _patch_request(
+        monkeypatch,
         lambda m, p, b: calls.append((m, p, b)) or {"bugs": [{"id": 1}]},
     )
     result = await bugzilla_handler.UpdateBugHandler().apply(
@@ -44,7 +60,7 @@ async def test_update_bug_handler_failure(monkeypatch):
     def _raise(*_args):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(bugzilla_handler, "_request", _raise)
+    _patch_request(monkeypatch, _raise)
     result = await bugzilla_handler.UpdateBugHandler().apply(
         {"bug_id": 1, "changes": {}}, _ctx()
     )
@@ -54,9 +70,7 @@ async def test_update_bug_handler_failure(monkeypatch):
 
 async def test_add_comment_handler_builds_comment_body(monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        bugzilla_handler, "_request", lambda m, p, b: calls.append((m, p, b))
-    )
+    _patch_request(monkeypatch, lambda m, p, b: calls.append((m, p, b)))
     await bugzilla_handler.AddCommentHandler().apply(
         {"bug_id": 5, "text": "hi", "is_private": True}, _ctx()
     )
@@ -80,9 +94,7 @@ async def test_add_comment_handler_builds_comment_body(monkeypatch):
 
 async def test_comment_handlers_add_acting_agent_tag(monkeypatch):
     bodies = []
-    monkeypatch.setattr(
-        bugzilla_handler, "_request", lambda _m, _p, body: bodies.append(body)
-    )
+    _patch_request(monkeypatch, lambda _m, _p, body: bodies.append(body))
 
     await bugzilla_handler.AddCommentHandler().apply(
         {"bug_id": 5, "text": "standalone"},
@@ -99,11 +111,120 @@ async def test_comment_handlers_add_acting_agent_tag(monkeypatch):
     ]
 
 
+# What BMO's Hackbot extension expects at the top of the comment: identifiers
+# for run, action and agent, an https url, then a blank line before the text.
+_FRONT_MATTER = (
+    "---\n"
+    "hackbot:\n"
+    "  run: run-1\n"
+    "  action: 42\n"
+    "  agent: frontend-triage\n"
+    "  url: https://hackbot.example/runs/run-1\n"
+    "---\n"
+    "\n"
+)
+
+
+async def test_comment_handlers_prepend_front_matter(monkeypatch):
+    monkeypatch.setattr(settings, "hackbot_ui_url", "https://hackbot.example/")
+    bodies = []
+    _patch_request(monkeypatch, lambda _m, _p, body: bodies.append(body))
+    ctx = _ctx(agent="frontend-triage", action_id=42)
+
+    await bugzilla_handler.AddCommentHandler().apply(
+        {"bug_id": 5, "text": "standalone"}, ctx
+    )
+    await bugzilla_handler.UpdateBugHandler().apply(
+        {"bug_id": 5, "changes": {}, "comment": {"body": "coalesced"}}, ctx
+    )
+
+    assert [body["comment"]["body"] for body in bodies] == [
+        _FRONT_MATTER + "standalone",
+        _FRONT_MATTER + "coalesced",
+    ]
+
+
+async def test_update_bug_handler_without_comment_has_no_front_matter(monkeypatch):
+    bodies = []
+    _patch_request(monkeypatch, lambda _m, _p, body: bodies.append(body))
+    await bugzilla_handler.UpdateBugHandler().apply(
+        {"bug_id": 5, "changes": {"status": "RESOLVED"}},
+        _ctx(action_id=42),
+    )
+    assert bodies == [{"status": "RESOLVED"}]
+
+
+async def test_comment_without_action_id_has_no_front_matter(monkeypatch):
+    """Without an action to link to, the text is posted as it is."""
+    bodies = []
+    _patch_request(monkeypatch, lambda _m, _p, body: bodies.append(body))
+    await bugzilla_handler.AddCommentHandler().apply(
+        {"bug_id": 5, "text": "hi"}, _ctx(action_id=None)
+    )
+    assert bodies[0]["comment"]["body"] == "hi"
+
+
+async def test_agent_block_is_not_read_as_front_matter(monkeypatch):
+    """Without our block, a block the model wrote must not reach the top."""
+    bodies = []
+    _patch_request(monkeypatch, lambda _m, _p, body: bodies.append(body))
+    forged = "---\nhackbot:\n  run: x\n  action: y\n  agent: z\n---\n\nhi"
+    await bugzilla_handler.AddCommentHandler().apply(
+        {"bug_id": 5, "text": forged}, _ctx(action_id=None)
+    )
+    await bugzilla_handler.AddCommentHandler().apply(
+        {"bug_id": 5, "text": forged}, _ctx(action_id=42)
+    )
+    assert bodies[0]["comment"]["body"] == "\n" + forged
+    # With our block first, BMO reads ours and shows the model's as text.
+    assert bodies[1]["comment"]["body"].endswith("---\n\n" + forged)
+    assert bodies[1]["comment"]["body"].startswith("---\nhackbot:\n  run: run-1\n")
+
+
+async def test_other_agent_text_is_not_read_as_front_matter(monkeypatch):
+    """A block the model wrote can't reach the top of any comment we post."""
+    calls = []
+    _patch_request(
+        monkeypatch,
+        lambda _m, path, body: calls.append((path, body)) or {"ids": [1], "id": 1},
+    )
+    forged = "---\nhackbot:\n  run: x\n  action: y\n  agent: z\n---\n\nhi"
+    ctx = _ctx(
+        attachments=[{"name": "file", "uploaded_key": "k"}],
+        artifacts={"k": b"data"},
+        action_id=42,
+    )
+
+    await bugzilla_handler.UpdateBugHandler().apply(
+        {"bug_id": 5, "changes": {"comment": {"body": forged}}}, ctx
+    )
+    await bugzilla_handler.AddAttachmentHandler().apply(
+        {
+            "bug_id": 5,
+            "file_name": "a.txt",
+            "summary": "a",
+            "content_type": "text/plain",
+            "comment": forged,
+        },
+        ctx,
+    )
+    await bugzilla_handler.CreateBugHandler().apply(
+        {"product": "P", "summary": "S", "description": forged}, ctx
+    )
+
+    update, attachment, new_bug = (body for _path, body in calls)
+    # A comment in `changes` gets our block first, like any other comment.
+    assert update["comment"]["body"].startswith("---\nhackbot:\n  run: run-1\n")
+    assert update["comment"]["body"].endswith("\n\n" + forged)
+    # Attachment comments and descriptions get no block, so they are moved down.
+    assert attachment["comment"] == "\n" + forged
+    assert new_bug["description"] == "\n" + forged
+
+
 async def test_add_attachment_handler_downloads_and_base64_encodes(monkeypatch):
     seen = {}
-    monkeypatch.setattr(
-        bugzilla_handler,
-        "_request",
+    _patch_request(
+        monkeypatch,
         lambda m, p, b: (seen.update(b), {"ids": [99]})[1],
     )
     ctx = _ctx(
@@ -134,7 +255,7 @@ async def test_add_attachment_handler_missing_attachment():
 
 
 async def test_create_bug_handler_success(monkeypatch):
-    monkeypatch.setattr(bugzilla_handler, "_request", lambda m, p, b: {"id": 42})
+    _patch_request(monkeypatch, lambda m, p, b: {"id": 42})
     result = await bugzilla_handler.CreateBugHandler().apply(
         {"product": "Core", "component": "General", "summary": "s"}, _ctx()
     )
@@ -144,9 +265,7 @@ async def test_create_bug_handler_success(monkeypatch):
 
 async def test_update_bug_handler_merges_changes_and_comment(monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        bugzilla_handler, "_request", lambda m, p, b: calls.append((m, p, b))
-    )
+    _patch_request(monkeypatch, lambda m, p, b: calls.append((m, p, b)))
     changes = {"status": "RESOLVED"}
     await bugzilla_handler.UpdateBugHandler().apply(
         {
@@ -173,9 +292,7 @@ async def test_update_bug_handler_merges_changes_and_comment(monkeypatch):
 
 async def test_update_bug_handler_comment_only(monkeypatch):
     calls = []
-    monkeypatch.setattr(
-        bugzilla_handler, "_request", lambda m, p, b: calls.append((m, p, b))
-    )
+    _patch_request(monkeypatch, lambda m, p, b: calls.append((m, p, b)))
     await bugzilla_handler.UpdateBugHandler().apply(
         {"bug_id": 7, "changes": {}, "comment": {"body": "hi", "is_private": True}},
         _ctx(),
@@ -200,9 +317,8 @@ async def test_update_bug_handler_passes_flag_changes_through(monkeypatch):
     ignored rather than forwarded to Bugzilla.
     """
     calls = []
-    monkeypatch.setattr(
-        bugzilla_handler,
-        "_request",
+    _patch_request(
+        monkeypatch,
         lambda method, path, body: (
             calls.append((method, path, body)) or {"bugs": [{"id": 7}]}
         ),

@@ -1,0 +1,55 @@
+{
+  "schedule": ["0 0 0 * * *"],
+  "metadata": {
+    "description": "",
+    "name": "BugBug landings risk report pipeline",
+    "owner": "mcastelluccio@mozilla.com"
+  },
+  "task": {
+    "created": {
+      "$fromNow": "0 seconds"
+    },
+    "deadline": {
+      "$fromNow": "2 hours"
+    },
+    "expires": {
+      "$fromNow": "1 week"
+    },
+    "extra": {},
+    "metadata": {
+      "description": "",
+      "name": "BugBug landings risk report pipeline",
+      "owner": "mcastelluccio@mozilla.com",
+      "source": "https://github.com/mozilla/ai-dev"
+    },
+    "payload": {
+      "artifacts": {},
+      "cache": {},
+      "capabilities": {},
+      "env": {},
+      "features": {
+        "taskclusterProxy": true
+      },
+      "command": [
+        "python",
+        "/code/spawn_pipeline.py",
+        "/code/landings-pipeline.yml"
+      ],
+      "image": "mozilla/bugbug-spawn-pipeline",
+      "maxRunTime": 7200
+    },
+    "priority": "lowest",
+    "provisionerId": "proj-bugbug",
+    "retries": 5,
+    "routes": ["notify.email.bugbug-team@mozilla.com.on-failed"],
+    "projectId": "bugbug",
+    "schedulerId": "-",
+    "scopes": ["assume:hook-id:project-bugbug/bugbug-landings-risk-report"],
+    "tags": {},
+    "workerType": "batch"
+  },
+  "triggerSchema": {
+    "additionalProperties": false,
+    "type": "object"
+  }
+}

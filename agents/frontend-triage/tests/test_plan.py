@@ -47,7 +47,7 @@ def test_the_system_prompt_renders():
     # The component list reaches the prompt as full routing keys, since a bare component
     # name would not say which product it belongs to.
     assert "Firefox :: New Tab Page" in prompt
-    assert "Toolkit :: Application Update" in prompt
+    assert "Toolkit :: Password Manager" in prompt
 
 
 def test_the_scope_lists_every_component_in_registry_order():
@@ -55,13 +55,13 @@ def test_the_scope_lists_every_component_in_registry_order():
     # the rendering when TRIAGE_SCOPE changes.
     scope = (
         ScopedComponent("Firefox", "New Tab Page", "#one", trees=("browser/",)),
-        ScopedComponent("Toolkit", "Application Update", "#two", trees=("toolkit/",)),
+        ScopedComponent("Toolkit", "Password Manager", "#two", trees=("toolkit/",)),
         ScopedComponent("Firefox", "Theme", "#one", trees=("browser/",)),
     )
     rendered = render_scope(scope)
     assert rendered.startswith(
         "- **Firefox :: New Tab Page**\n"
-        "- **Toolkit :: Application Update**\n"
+        "- **Toolkit :: Password Manager**\n"
         "- **Firefox :: Theme**\n"
     )
     # Routing is notify.py's decision, and the agent has no tool to act on it.
@@ -121,8 +121,12 @@ def test_only_the_matching_component_reaches_the_prompt():
     prompt = load_system_prompt(
         Path("rules"), "", guidance_for("Firefox", "New Tab Page"), ()
     )
-    assert "stub and the full installer" not in prompt
-    assert "State lives in the service" not in prompt
+    # Checked against the Sidebar prompt too, so the string can't go stale unnoticed.
+    sidebar = "Two sidebars ship at once"
+    assert sidebar in load_system_prompt(
+        Path("rules"), "", guidance_for("Firefox", "Sidebar"), ()
+    )
+    assert sidebar not in prompt
     # ...while the index still names every component, so a mislocalized bug is
     # recognisable as one.
     for entry in TRIAGE_SCOPE:
@@ -153,9 +157,6 @@ def test_a_nested_owner_wins_over_the_component_that_contains_it():
         o.component
         for o in owners_for_path(f"{fenix}/home/toolbar/HomeToolbarComposable.kt")
     ] == ["Toolbar"]
-    assert [
-        o.component for o in owners_for_path("browser/installer/windows/nsis/stub.nsi")
-    ] == ["Installer"]
 
 
 def test_a_path_no_component_owns_belongs_to_no_component():

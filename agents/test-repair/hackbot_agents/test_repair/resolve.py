@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 
 import mozci.push  # noqa: F401  (imported so mozci registers its data sources)
 import requests
+from mozci import config as mozci_config
 from mozci import data
 from mozci.task import is_verify
 
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _TC_TASK_URL = "https://firefox-ci-tc.services.mozilla.com/api/queue/v1/task/{task_id}"
 _LANDO_HG2GIT = "https://lando.moz.tools/api/hg2git/firefox/{rev}"
+_LANDO_GIT2HG = "https://lando.moz.tools/api/git2hg/firefox/{rev}"
 _HG_BASE = "https://hg.mozilla.org"
 # Taskcluster ``project`` tag -> hg pushlog repository path.
 _REPO_PATHS = {
@@ -48,6 +50,8 @@ RANGE_PUSHES = 20
 MAX_RANGE_COMMITS = 500
 # What the analysis publishes for the test-repair-fix run it hands on to.
 INVESTIGATION_ARTIFACT = "investigation.json"
+
+mozci_config.set(user_agent=_HEADERS["User-Agent"])
 
 
 @dataclass(frozen=True)
@@ -263,6 +267,30 @@ def _range_pushes(pushlog_url: str, head_rev: str) -> dict:
     return _pushlog(pushlog_url, f"startID={start_id}&endID={head_id}") or head
 
 
+def push_commits(project: str, commit: str) -> list[str]:
+    """Git hashes of every commit that landed in the same push as ``commit``, newest first.
+
+    Just ``commit`` when its push can't be resolved.
+    """
+    try:
+        hg_rev = _get_json(_LANDO_GIT2HG.format(rev=commit))["hg_hash"]
+    except requests.exceptions.RequestException, KeyError:
+        logger.warning("lando git2hg lookup failed for %s", commit)
+        return [commit]
+    path = _REPO_PATHS.get(project, project)
+    pushes = _pushlog(f"{_HG_BASE}/{path}/json-pushes", f"changeset={hg_rev}")
+    changesets = [
+        changeset["node"]
+        for push in pushes.values()
+        for changeset in push.get("changesets") or []
+    ]
+    commits = [_hg_to_git(node) for node in reversed(changesets)]
+    if commit not in commits or not all(commits):
+        logger.warning("Could not resolve the push of %s; backing it out alone", commit)
+        return [commit]
+    return commits
+
+
 def _resolve_range(project: str, head_rev: str, max_commits: int) -> CommitRange | None:
     """The window of commits to search, as a git head plus a depth.
 
@@ -290,9 +318,12 @@ def resolve_investigation(
     task = _get_json(_TC_TASK_URL.format(task_id=task_id))
     tags = task.get("tags") or {}
     project = tags.get("project") or "autoland"
-    hg_revision = (task.get("payload") or {}).get("env", {}).get("GECKO_HEAD_REV")
+    env = (task.get("payload") or {}).get("env") or {}
+    hg_revision = env.get("GECKO_HEAD_REV")
     if not hg_revision:
         raise ValueError(f"task {task_id} has no GECKO_HEAD_REV")
+    if env.get("GECKO_HEAD_REPOSITORY", "").startswith("https://github.com/"):
+        hg_revision = _get_json(_LANDO_GIT2HG.format(rev=hg_revision))["hg_hash"]
     logger.info("Resolved task %s: project=%s rev=%s", task_id, project, hg_revision)
 
     label = tags.get("label") or ""

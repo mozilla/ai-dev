@@ -265,7 +265,7 @@ class ClassCombinations:
                 [
                     all(
                         label == "any" or label == f"{kind}={dims[kind]}"
-                        for kind, label in zip(KINDS, labels)
+                        for kind, label in zip(KINDS, labels, strict=True)
                     )
                     for dims in (
                         test_scheduling.config_dimensions(c) for c in candidates
@@ -336,10 +336,9 @@ class TestConfigSelectPooledModel(DimensionSelector, Model):
         Model.__init__(self, lemmatization)
         self.training_dbs = [test_scheduling.PUSH_DATA_CONFIG_GROUP_DB]
         self.history = DimensionHistory()
-        self.known_configs: set[str] = set()
 
     def train(self, importance_cutoff=0.15, limit=None):
-        regressions, self.known_configs, _ = load_regressions(with_patches=False)
+        regressions, _ = load_regressions(with_patches=False)
         split = split_push_index(regressions)
 
         self.history = DimensionHistory()
@@ -387,7 +386,6 @@ class _DimensionClassifierModel(DimensionSelector, Model):
         self.entire_dataset_training = True
 
         self.history = DimensionHistory()
-        self.known_configs: set[str] = set()
         self._data: tuple | None = None
         self.row_weights: list[float] = []
         self.row_push_index: list[int] = []
@@ -419,7 +417,7 @@ class _DimensionClassifierModel(DimensionSelector, Model):
 
     def _load(self):
         if self._data is None:
-            regressions, self.known_configs, patches = load_regressions()
+            regressions, patches = load_regressions()
             self._data = (regressions, patches, split_push_index(regressions))
         return self._data
 
@@ -489,7 +487,7 @@ class _DimensionClassifierModel(DimensionSelector, Model):
         train_len = sum(1 for index in self.row_push_index if index < split)
         return X[:train_len], X[train_len:], y[:train_len], y[train_len:]
 
-    def get_sample_weights(self, y):
+    def get_sample_weights(self, X, y):
         return np.array(self.row_weights[: len(y)])
 
     def _predict_proba(self, features: Sequence[dict[str, float]]) -> np.ndarray:
@@ -576,7 +574,7 @@ class TestConfigSelectValueModel(_DimensionClassifierModel):
     def _state(self, group, candidates, inputs):
         values, features = inputs
         rates = self._predict_proba(features)[:, 1]
-        return ValueEvents(group, candidates, dict(zip(values, rates)))
+        return ValueEvents(group, candidates, dict(zip(values, rates, strict=True)))
 
 
 class TestConfigSelectClassModel(_DimensionClassifierModel):
@@ -596,7 +594,7 @@ class TestConfigSelectClassModel(_DimensionClassifierModel):
             y = np.concatenate([y, missing])
         super().fit_classifier(X, y)
 
-    def get_sample_weights(self, y):
+    def get_sample_weights(self, X, y):
         placeholders = getattr(self, "_placeholders", 0)
         weights = np.array(self.row_weights[: len(y) - placeholders])
         return np.concatenate([weights, np.full(placeholders, 1e-6)])
@@ -643,12 +641,12 @@ class TestConfigSelectClassModel(_DimensionClassifierModel):
             else []
         )
         classes = {kind: {"any": 1.0} for kind in KINDS}
-        for kind, p in zip(to_predict, probabilities):
+        for kind, p in zip(to_predict, probabilities, strict=True):
             values = inputs[kind][0]
             allowed = {"any"} | {f"{kind}={value}" for value in values}
             by_class = {
                 label: float(probability)
-                for label, probability in zip(self.le.classes_, p)
+                for label, probability in zip(self.le.classes_, p, strict=True)
                 if label in allowed
             }
             total = sum(by_class.values())

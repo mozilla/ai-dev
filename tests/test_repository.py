@@ -3,12 +3,17 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import base64
+import glob
 import json
 import os
 import pickle
 import re
 import shutil
+import subprocess
+import sys
 import time
+from compression import zstd
 from datetime import datetime, timezone
 from logging import INFO, basicConfig, getLogger
 
@@ -16,7 +21,6 @@ import hglib
 import pytest
 import responses
 import rs_parsepatch
-import zstandard
 from dateutil.relativedelta import relativedelta
 
 from bugbug import commit_features, repository, rust_code_analysis_server
@@ -46,9 +50,41 @@ def fake_hg_repo(tmpdir):
     hg.close()
 
 
-def copy_pushlog_database(remote, local):
-    shutil.copyfile(
-        os.path.join(remote, ".hg/pushlog2.db"), os.path.join(local, ".hg/pushlog2.db")
+def get_changetracker(repo_dir):
+    """The database where mozext records the pushes of the changesets of a repository."""
+    # Import it from the version-control-tools checkout used by Mercurial.
+    mozext_path = subprocess.run(
+        [hglib.HGPATH, "config", "extensions.mozext"],
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    sys.path.insert(
+        0,
+        os.path.join(
+            os.path.dirname(os.path.dirname(mozext_path)), "pylib", "mozautomation"
+        ),
+    )
+    from mozautomation.changetracker import ChangeTracker
+
+    return ChangeTracker(os.path.join(repo_dir, ".hg", "changetracker.db"))
+
+
+def push(hg, local, remote):
+    """Push the outgoing changesets, and record the push like mozext does when pulling.
+
+    mozext only retrieves pushes when pulling from hg.mozilla.org.
+    """
+    nodes = [
+        bytes.fromhex(rev[1].decode("ascii"))
+        for rev in hg.outgoing(path=bytes(remote, "ascii"))
+    ]
+    hg.push(dest=bytes(remote, "ascii"))
+
+    changetracker = get_changetracker(local)
+    last_push_id = changetracker.last_push_id("autoland") or 0
+    changetracker.add_pushes(
+        "autoland", [(last_push_id + 1, "milla@mozilla.org", int(time.time()), nodes)]
     )
 
 
@@ -133,6 +169,64 @@ def test_clone(fake_hg_repo):
     # Assert that we do have the file from the remote repository, since we cloned
     # and updated the working dir.
     assert os.path.exists(os.path.join(f"{tmp_repo_dir}2", "file1"))
+
+
+def test_clone_changetracker_db(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, "file1", "1\n")
+    commit(hg)
+    hg.push(dest=bytes(remote, "ascii"))
+
+    repository.clone("ciao", url=remote)
+
+    # mozext records the pushes in the changetracker.db of each repository, so it is only in the
+    # share and not in the pooled store, to download the pushlog only once.
+    assert os.path.exists(os.path.join("ciao", ".hg", "changetracker.db"))
+    assert not glob.glob(os.path.join("ciao-shared", "*", ".hg", "changetracker.db"))
+
+
+def test_get_stack_try(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, "file1", "1\n")
+    public = commit(hg)
+    hg.phase(revs=[public.encode("ascii")], public=True)
+
+    add_file(hg, local, "file2", "1\n")
+    revision1 = commit(hg)
+    add_file(hg, local, "try_task_config.json", "{}\n")
+    commit(hg)
+    add_file(hg, local, "file3", "1\n")
+    revision2 = commit(hg)
+
+    # The public changesets and the ones which only specify try parameters are not
+    # part of the stack.
+    assert repository.get_stack(local, "try", revision2) == [
+        revision1.encode("ascii"),
+        revision2.encode("ascii"),
+    ]
+
+
+def test_get_stack_hgmo(fake_hg_repo, monkeypatch):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, "file1", "1\n")
+    revision = commit(hg)
+
+    monkeypatch.setattr(
+        repository.utils,
+        "get_hgmo_stack",
+        lambda branch, rev: [f"hgmo {branch} {rev}".encode("ascii")],
+    )
+
+    # The pushes of the other repositories are only known by hg.mozilla.org.
+    branch = "integration/autoland"
+    assert repository.get_stack(local, branch, revision) == [
+        f"hgmo {branch} {revision}".encode("ascii")
+    ]
+    # Revisions which aren't full nodes are not evaluated as revsets.
+    assert repository.get_stack(local, "try", "tip") == [b"hgmo try tip"]
 
 
 def test_get_revs(fake_hg_repo):
@@ -243,6 +337,119 @@ def test_hg_modified_files(fake_hg_repo, tmp_path):
     repository.close_component_mapping()
 
 
+def test_get_ignore_revs(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+    repository._read_ignore_revs.cache_clear()
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + " # Reformat\n")
+    commit(hg, "Bug 1 - Ignore a. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    # The file is only read again when it changes.
+    add_file(hg, local, "file1", "1\n")
+    commit(hg, "Bug 2 - Prova. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + "\n" + "b" * 40 + "\n")
+    commit(hg, "Bug 3 - Ignore b. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+
+
+def test_refresh_backouts_and_ignored(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "")
+    commit(hg, "Bug 1 - Initial commit. r=moz")
+
+    add_file(hg, local, "file1", "1\n2\n3\n")
+    revision1 = commit(hg, "Bug 123 - Prova. r=moz")
+
+    add_file(hg, local, "file2", "1\n2\n3\n")
+    revision2 = commit(hg, "Bug 456 - Prova. r=moz")
+
+    hg.backout(
+        rev=revision1,
+        message=f"Backout {revision1[:12]}",
+        user="sheriff",
+        date=datetime(2019, 4, 16, tzinfo=timezone.utc),
+    )
+    revision3 = hg.log(limit=1)[0][1].decode("ascii")
+
+    # The commit is added to .hg-annotate-ignore-revs in a follow-up patch.
+    add_file(hg, local, ".hg-annotate-ignore-revs", f"{revision2}\n")
+    revision4 = commit(hg, "Bug 456 - Ignore the previous commit in annotate. r=moz")
+
+    push(hg, local, remote)
+
+    now = str(datetime.utcnow())
+    old = str(datetime.utcnow() - relativedelta(years=2))
+
+    def commit_dict(node, desc, pushdate):
+        # The information as it was when the commit was mined: the backout was
+        # not detected, and the commit was not in .hg-annotate-ignore-revs yet.
+        return {
+            "node": node,
+            "desc": desc,
+            "pushdate": pushdate,
+            "backsout": [],
+            "backedoutby": "",
+            "ignored": False,
+        }
+
+    # Everything is older than the refreshed window, except the last commit: old
+    # backouts that were not detected when mined are repaired anyway (they look like
+    # backouts), and ignore information is refreshed for all commits.
+    commits = [
+        commit_dict(revision1, "Bug 123 - Prova. r=moz", old),
+        commit_dict(revision2, "Bug 456 - Prova. r=moz", old),
+        commit_dict(revision3, f"Backout {revision1[:12]}", old),
+        commit_dict(
+            revision4, "Bug 456 - Ignore the previous commit in annotate. r=moz", now
+        ),
+    ]
+
+    repository.refresh_backouts_and_ignored(local, commits)
+
+    assert commits[2]["backsout"] == [revision1[:12]]
+    assert commits[0]["backedoutby"] == revision3
+    assert commits[0]["ignored"] is False
+    assert commits[1]["backedoutby"] == ""
+    assert commits[1]["backsout"] == []
+    assert commits[1]["ignored"] is True
+    assert commits[3]["ignored"] is False
+
+
+def test_get_backedoutby(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, "file0", "1\n")
+    commit(hg, "Bug 1 - Initial commit. r=moz")
+
+    add_file(hg, local, "file1", "1\n2\n3\n")
+    revision1 = commit(hg, "Bug 123 - Prova. r=moz")
+
+    add_file(hg, local, "file2", "1\n2\n3\n")
+    revision2 = commit(hg, "Bug 456 - Prova. r=moz")
+
+    hg.backout(
+        rev=revision1,
+        message=f"Backout {revision1[:12]}",
+        user="sheriff",
+        date=datetime(2019, 4, 16, tzinfo=timezone.utc),
+    )
+    revision3 = hg.log(limit=1)[0][1].decode("ascii")
+
+    assert repository.get_backedoutby(hg, []) == {}
+    assert repository.get_backedoutby(
+        hg, [revision1.encode("ascii"), revision2.encode("ascii")]
+    ) == {revision1: revision3, revision2: ""}
+
+
 def test_hg_log(fake_hg_repo):
     hg, local, remote = fake_hg_repo
 
@@ -250,7 +457,7 @@ def test_hg_log(fake_hg_repo):
     revision1 = commit(hg, date=datetime(1991, 4, 16, tzinfo=timezone.utc))
 
     first_push_date = datetime.utcnow()
-    hg.push(dest=bytes(remote, "ascii"))
+    push(hg, local, remote)
 
     add_file(hg, local, "file2", "1\n2\n3\n4\n5\n6\n7\n")
     revision2 = commit(hg, "Bug 123 - Prova. r=moz,rev2")
@@ -279,12 +486,10 @@ def test_hg_log(fake_hg_repo):
     time.sleep(1)
 
     second_push_date = datetime.utcnow()
-    hg.push(dest=bytes(remote, "ascii"))
+    push(hg, local, remote)
 
     add_file(hg, local, "file3", "1\n2\n3\n4\n5\n6\n7\n")
     revision6 = commit(hg)
-
-    copy_pushlog_database(remote, local)
 
     revs = repository.get_revs(hg)
 
@@ -407,8 +612,6 @@ def test_hg_log(fake_hg_repo):
 
 
 def test_download_coverage_mapping() -> None:
-    cctx = zstandard.ZstdCompressor()
-
     responses.add(
         responses.HEAD,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
@@ -420,7 +623,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(json.dumps({}).encode("ascii")),
+        body=zstd.compress(json.dumps({}).encode("ascii")),
     )
 
     repository.download_coverage_mapping()
@@ -437,7 +640,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(
+        body=zstd.compress(
             json.dumps(
                 {
                     "revision1": {
@@ -540,6 +743,21 @@ def test_download_component_mapping():
     )
     repository.close_component_mapping()
 
+    # The mapping is not built again from a file which didn't change.
+    with open("data/component_mapping.json", "w") as f:
+        json.dump({"AUTHORS": ["Core", "General"]}, f)
+    responses.reset()
+    responses.add(
+        responses.HEAD,
+        "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-central.latest.source.source-bugzilla-info/artifacts/public/components.json",
+        status=200,
+        headers={"ETag": "101"},
+    )
+    repository.download_component_mapping()
+    repository.get_component_mapping()
+    assert repository.path_to_component[b"AUTHORS"] == b"mozilla.org::Licensing"
+    repository.close_component_mapping()
+
     responses.reset()
     responses.add(
         responses.HEAD,
@@ -598,8 +816,7 @@ def test_download_commits(fake_hg_repo):
 
     add_file(hg, local, "file1", "1\n2\n3\n4\n5\n6\n7\n")
     revision1 = commit(hg, date=datetime(1991, 4, 16, tzinfo=timezone.utc))
-    hg.push(dest=bytes(remote, "ascii"))
-    copy_pushlog_database(remote, local)
+    push(hg, local, remote)
 
     responses.add(
         responses.HEAD,
@@ -608,11 +825,10 @@ def test_download_commits(fake_hg_repo):
         headers={"ETag": "123"},
     )
 
-    cctx = zstandard.ZstdCompressor()
     coverage_mapping = {revision1: None}
 
     def request_callback(request):
-        return 200, {}, cctx.compress(json.dumps(coverage_mapping).encode("ascii"))
+        return 200, {}, zstd.compress(json.dumps(coverage_mapping).encode("ascii"))
 
     responses.add_callback(
         responses.GET,
@@ -630,8 +846,7 @@ def test_download_commits(fake_hg_repo):
 
     add_file(hg, local, "file2", "1\n2\n3\n4\n5\n6\n7\n")
     revision2 = commit(hg, "Bug 123 - Prova. r=moz,rev2")
-    hg.push(dest=bytes(remote, "ascii"))
-    copy_pushlog_database(remote, local)
+    push(hg, local, remote)
 
     coverage_mapping = {
         revision1: None,
@@ -660,8 +875,7 @@ def test_download_commits(fake_hg_repo):
 
     add_file(hg, local, "file3", "1\n2\n3\n4\n5\n6\n7\n")
     revision3 = commit(hg, "Bug 456 - Prova. r=moz")
-    hg.push(dest=bytes(remote, "ascii"))
-    copy_pushlog_database(remote, local)
+    push(hg, local, remote)
 
     commits = repository.download_commits(local, rev_start=revision3)
     assert len(commits) == 1
@@ -1328,6 +1542,106 @@ def test_calculate_experiences(tmp_path) -> None:
         Exception, match=r"Can't get a day \(368\) from earlier than start day \(644\)"
     ):
         repository.calculate_experiences(commits.values(), datetime(2019, 1, 1))
+
+    repository.close_component_mapping()
+
+
+def _make_experience_commit(
+    node: str,
+    pushdate: datetime,
+    author: str = "author1",
+    reviewer: str = "reviewer1",
+    path: str = "dom/file1.cpp",
+):
+    return repository.Commit(
+        node=node,
+        author=author,
+        desc=node,
+        pushdate=pushdate,
+        bug_id=123,
+        backsout=[],
+        backedoutby="",
+        author_email=f"{author}@mozilla.org",
+        reviewers=[reviewer],
+    ).set_files([path], {})
+
+
+def test_calculate_experiences_out_of_order(tmp_path) -> None:
+    repository.path_to_component = LMDBDict(
+        str(tmp_path / "component_mapping.lmdb"), readonly=False
+    )
+    repository.path_to_component[b"dom/file1.cpp"] = b"Core::DOM"
+
+    # The commits are not in the order of their push dates, e.g. the commits landed directly on
+    # mozilla-central before the autoland commits merged after them, in a clone of autoland.
+    commits = [
+        _make_experience_commit("commit1", datetime(2019, 6, 1)),
+        _make_experience_commit("commit2", datetime(2019, 3, 1)),
+    ]
+    repository.calculate_experiences(commits, datetime(2019, 1, 1))
+
+    assert commits[0].seniority_author == 86400.0 * 92
+    assert commits[0].touched_prev_total_author_sum == 1
+    assert commits[0].touched_prev_total_component_sum == 1
+    assert commits[1].seniority_author == 0
+    assert commits[1].touched_prev_total_author_sum == 0
+    assert commits[1].touched_prev_total_component_sum == 0
+
+    repository.close_component_mapping()
+
+
+def test_calculate_experiences_failure(tmp_path) -> None:
+    repository.path_to_component = LMDBDict(
+        str(tmp_path / "component_mapping.lmdb"), readonly=False
+    )
+    repository.path_to_component[b"dom/file1.cpp"] = b"Core::DOM"
+    repository.path_to_component[b"apps/file2.jsm"] = b"Firefox::Boh"
+
+    repository.calculate_experiences(
+        [_make_experience_commit("commit1", datetime(2019, 6, 1))],
+        datetime(2019, 1, 1),
+    )
+
+    def read_experiences() -> dict:
+        db = LMDBDict("data/commit_experiences.lmdb", readonly=True)
+        try:
+            return {bytes(key): bytes(value) for key, value in db.txn.cursor()}
+        finally:
+            db.close()
+
+    experiences_before = read_experiences()
+
+    # A commit pushed earlier than the commits whose experiences are in the DB fails, after the
+    # experiences of a commit touching other files, by other people, are updated.
+    with pytest.raises(AssertionError) as exc_info:
+        repository.calculate_experiences(
+            [
+                _make_experience_commit(
+                    "commit2",
+                    datetime(2019, 2, 1),
+                    author="author2",
+                    reviewer="reviewer2",
+                    path="apps/file2.jsm",
+                ),
+                _make_experience_commit("commit3", datetime(2019, 3, 1)),
+            ],
+            datetime(2019, 1, 1),
+        )
+
+    # While the exception is kept with its traceback (as Sentry does), the DB can be opened again,
+    # also in a forked process (as the jobs of the HTTP service workers), and it has none of the
+    # experiences of the failed calculation.
+    assert exc_info.value.__traceback__ is not None
+    pid = os.fork()
+    if pid == 0:
+        try:
+            LMDBDict("data/commit_experiences.lmdb", readonly=True).close()
+        except BaseException:
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert read_experiences() == experiences_before
 
     repository.close_component_mapping()
 
@@ -2283,6 +2597,179 @@ def test_get_commits():
     assert included_commits.issubset({c["node"] for c in retrieved_commits})
 
 
+@pytest.mark.parametrize("recent_commits", [1, 3, 5, 6, 10, 100])
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {},
+        {"include_no_bug": True},
+        {"include_backouts": True},
+        {"include_ignored": True, "include_backouts": True, "include_no_bug": True},
+    ],
+)
+def test_get_last_commit(monkeypatch, recent_commits, filters):
+    # The last 5 of the 10 mock commits are filtered out by default.
+    monkeypatch.setattr(repository, "LAST_COMMIT_RECENT_COMMITS", recent_commits)
+
+    expected = list(repository.get_commits(**filters))[-1]
+    assert repository.get_last_commit(**filters) == expected
+
+
+def test_get_last_commit_reads_only_the_end(monkeypatch):
+    expected = list(repository.get_commits())[-1]
+
+    # The last allowed commit is the 6th from the end.
+    monkeypatch.setattr(repository, "LAST_COMMIT_RECENT_COMMITS", 6)
+
+    def get_commits(*args, **kwargs):
+        raise AssertionError("All the commits were read")
+
+    monkeypatch.setattr(repository, "get_commits", get_commits)
+
+    assert repository.get_last_commit() == expected
+
+
+def test_get_last_commit_none(monkeypatch):
+    ignored_commits = [
+        commit
+        for commit in repository.get_commits(
+            include_ignored=True, include_backouts=True, include_no_bug=True
+        )
+        if commit["ignored"]
+    ]
+    with open(repository.COMMITS_DB, "w") as f:
+        for commit in ignored_commits:
+            f.write(json.dumps(commit) + "\n")
+
+    monkeypatch.setattr(repository, "LAST_COMMIT_RECENT_COMMITS", 2)
+    assert repository.get_last_commit() is None
+
+    os.remove(repository.COMMITS_DB)
+    assert repository.get_last_commit() is None
+
+
+def test_get_commits_from_db(monkeypatch):
+    # Small blocks, to read the DB in several of them, with commits spanning two blocks.
+    monkeypatch.setattr(repository, "COMMITS_INDEX_BLOCK_SIZE", 7)
+
+    def commit(i, **kwargs):
+        return {"node": f"{i:040x}", "desc": str(i), **kwargs}
+
+    def write(commits, mode):
+        with open(repository.COMMITS_DB, mode) as f:
+            for c in commits:
+                f.write(json.dumps(c, separators=(",", ":")) + "\n")
+
+    def get(*nums):
+        return repository.get_commits_from_db(f"{i:040x}" for i in nums)
+
+    db_commits = [commit(i) for i in range(5)]
+    write(db_commits, "w")
+
+    assert get(1, 3, 7) == {c["node"]: c for c in (db_commits[1], db_commits[3])}
+
+    # The commits appended to the DB are indexed on the next lookup, also when they don't start
+    # with their node.
+    new_commits = [commit(7), {"desc": "8", "node": f"{8:040x}"}]
+    write(new_commits, "a")
+    assert get(0, 7, 8) == {
+        db_commits[0]["node"]: db_commits[0],
+        new_commits[0]["node"]: new_commits[0],
+        new_commits[1]["node"]: new_commits[1],
+    }
+
+    # A partially written commit is not indexed until it is complete.
+    with open(repository.COMMITS_DB, "a") as f:
+        f.write('{"node":"' + f"{9:040x}")
+    assert get(9) == {}
+    with open(repository.COMMITS_DB, "a") as f:
+        f.write('","desc":"9"}\n')
+    assert get(9) == {f"{9:040x}": {"node": f"{9:040x}", "desc": "9"}}
+
+    # Rewriting the DB (e.g. to refresh the coverage of the commits) invalidates the index, as
+    # the commits can move.
+    def set_commit_coverage(commits):
+        for c in commits:
+            c["desc"] *= 3
+
+    monkeypatch.setattr(repository, "download_coverage_mapping", lambda: None)
+    monkeypatch.setattr(repository, "set_commit_coverage", set_commit_coverage)
+    repository.update_commits()
+    assert get(9) == {f"{9:040x}": {"node": f"{9:040x}", "desc": "999"}}
+
+    os.remove(repository.COMMITS_DB)
+    assert get(1) == {}
+
+
+def test_get_bug_nodes_in_db(monkeypatch):
+    # Small blocks, to read the DB in several of them, with commits spanning two blocks.
+    monkeypatch.setattr(repository, "COMMITS_INDEX_BLOCK_SIZE", 7)
+
+    def node(i):
+        return f"{i:040x}"
+
+    def write(commits, mode):
+        with open(repository.COMMITS_DB, mode) as f:
+            for c in commits:
+                f.write(json.dumps(c, separators=(",", ":")) + "\n")
+
+    def get(*bug_ids):
+        return repository.get_bug_nodes_in_db(bug_ids)
+
+    write(
+        [
+            {"node": node(0), "author": 'A "bug_id":2,', "bug_id": 1, "desc": "0"},
+            {"node": node(1), "author": "B", "bug_id": None, "desc": "1"},
+            {"node": node(2), "author": "C", "bug_id": 2, "desc": "2"},
+            # The bug ID is the last field.
+            {"node": node(3), "bug_id": 1},
+        ],
+        "w",
+    )
+    assert get(1, 2, 3) == {1: [node(0), node(3)], 2: [node(2)], 3: []}
+
+    # The commits appended to the DB are indexed on the next lookup, also when they don't start
+    # with their node, or have no bug ID.
+    write(
+        [
+            {"desc": "4", "node": node(4), "bug_id": 2},
+            {"node": node(5), "desc": "5"},
+            {"node": node(6), "author": "D", "bug_id": 1},
+        ],
+        "a",
+    )
+    assert get(1, 2) == {1: [node(0), node(3), node(6)], 2: [node(2), node(4)]}
+
+    os.remove(repository.COMMITS_DB)
+    assert get(1) == {1: []}
+
+
+def test_get_new_revs(tmp_path):
+    repo_dir = str(tmp_path / "repo")
+    hglib.init(repo_dir)
+
+    with hglib.open(repo_dir) as hg:
+
+        def commit(name, parent=None):
+            if parent is not None:
+                hg.update(parent, clean=True)
+            path = os.path.join(repo_dir, name)
+            with open(path, "w") as f:
+                f.write(name)
+            hg.add([path.encode()])
+            return hg.commit(message=name, user="bugbug")[1]
+
+        base = commit("base")
+        landed = commit("landed")
+        # A commit pulled from try, with a higher revision number than the next autoland one.
+        commit("try", base)
+        tip = commit("tip", landed)
+
+        assert repository.get_new_revs(hg, base.decode(), tip.decode()) == [landed, tip]
+        assert repository.get_new_revs(hg, landed.decode(), tip.decode()) == [tip]
+        assert repository.get_new_revs(hg, tip.decode(), tip.decode()) == []
+
+
 def test_get_revision_id():
     commit = {
         "desc": "My desc",
@@ -2371,6 +2858,38 @@ def test_commit_dict_matches_expected():
     # commit_features.source_code_function_metrics()(merged_commit)
     # TODO: Support merging diff metrics in commit_features.merge_commits
     # commit_features.source_code_metrics_diff()(commit)
+
+
+def test_transform_metrics_diff(fake_hg_repo, monkeypatch):
+    hg, local, remote = fake_hg_repo
+
+    monkeypatch.setattr(repository, "path_to_component", {})
+
+    # Allow using the local code analysis server.
+    responses.add_passthru("http://127.0.0.1")
+
+    add_file(hg, local, "a.cpp", "int f() { return 1; }\n")
+    add_file(hg, local, "b.cpp", "int g() { return 1; }\n")
+    commit(hg, "Bug 1 - Add the files. r=moz")
+
+    # A function is added to a.cpp, and a function of b.cpp is changed.
+    add_file(hg, local, "a.cpp", "int f() { return 1; }\nint h() { return 2; }\n")
+    add_file(hg, local, "b.cpp", "int g() { return 2; }\n")
+    revision = commit(hg, "Bug 2 - Change the files. r=moz")
+
+    (mined_commit,) = repository.hg_log(hg, [revision.encode("ascii")])
+
+    repository.code_analysis_server = rust_code_analysis_server.RustCodeAnalysisServer(
+        1
+    )
+    try:
+        mined_commit = repository.transform(hg, local, mined_commit)
+    finally:
+        repository.code_analysis_server.terminate()
+
+    assert mined_commit.metrics["functions_total"] == 3
+    # The difference is computed from the files before the commit, for all files.
+    assert mined_commit.metrics_diff["functions_total"] == 1
 
 
 def test_set_commit_metrics():
@@ -2874,6 +3393,77 @@ void main() {
     }
 
 
+def test_set_commit_metrics_accumulates_diff_over_files():
+    # Allow using the local code analysis server.
+    responses.add_passthru("http://127.0.0.1")
+
+    commit = repository.Commit(
+        node="commit",
+        author="author",
+        desc="commit",
+        pushdate=datetime(2021, 1, 1),
+        bug_id=123,
+        backsout=[],
+        backedoutby="",
+        author_email="author@mozilla.org",
+        reviewers=["reviewer"],
+    ).set_files([], {})
+
+    code_analysis_server = rust_code_analysis_server.RustCodeAnalysisServer()
+
+    # (path, before, after, deleted_lines, added_lines)
+    files = [
+        # A function is added: +1.
+        (
+            "a.cpp",
+            "int f() { return 1; }\n",
+            "int f() { return 1; }\nint g() { return 2; }\n",
+            [],
+            [2],
+        ),
+        # Two functions are removed: -2.
+        (
+            "b.cpp",
+            "int h() { return 1; }\nint i() { return 2; }\nint j() { return 3; }\n",
+            "int h() { return 1; }\n",
+            [2, 3],
+            [],
+        ),
+        # A new file with three functions: +3.
+        (
+            "c.cpp",
+            None,
+            "int k() { return 1; }\nint l() { return 2; }\nint m() { return 3; }\n",
+            [],
+            [1, 2, 3],
+        ),
+    ]
+
+    for path, before, after, deleted_lines, added_lines in files:
+        after_metrics = code_analysis_server.metrics(path, after, unit=False)
+        before_metrics = (
+            code_analysis_server.metrics(path, before, unit=False)
+            if before is not None
+            else {}
+        )
+
+        repository.set_commit_metrics(
+            commit,
+            path,
+            deleted_lines,
+            added_lines,
+            before_metrics,
+            after_metrics,
+        )
+
+    # The metrics of the commit are the sum of the metrics of its files after
+    # the commit.
+    assert commit.metrics["functions_total"] == 2 + 1 + 3
+    # The difference is the sum of the differences of each file, not only the
+    # difference of the last one.
+    assert commit.metrics_diff["functions_total"] == 1 - 2 + 3
+
+
 def test_import_commits_single_commit(fake_hg_repo):
     """Test that a patch with a single commit returns one commit."""
     hg, local, _ = fake_hg_repo
@@ -2952,11 +3542,22 @@ new file mode 100644
 +line3
 """
 
+    # Move the working directory away from the base, as it is not updated to it.
+    add_file(hg, local, "other.txt", "other content\n")
+    other_rev = commit(hg, "Other commit")
+
     # Apply the patch
     revs = repository.import_commits(local, base_rev, patch)
 
     # Verify we got all three commits
     assert len(revs) == 3
+
+    # The commits are on top of the base, and the working directory is unchanged.
+    parent = hg.log(revrange=b"parents(min(%s))" % b"+".join(revs))[0]
+    assert parent.node.decode("ascii") == base_rev
+    assert hg.log(revrange=b".")[0].node.decode("ascii") == other_rev
+    assert not os.path.exists(os.path.join(local, "file1.txt"))
+    assert hg.status() == []
 
     # Verify the commits are in order (oldest to newest)
     commits = repository.hg_log(hg, revs)
@@ -3000,3 +3601,171 @@ def test_parse_hg_export_mercurial_diff_header():
     )
     assert export.message == "Speed up"
     assert export.diff == "diff -r def -r abc w.py\n--- a/w.py\n"
+
+
+def _git(repo_dir, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "user.name=bugbug", "-c", "user.email=bugbug@mozilla.com", *args],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def git_remote(tmp_path) -> tuple[str, str, str]:
+    """A git repository with a base commit and two commits on top of it.
+
+    Returns the URL of the repository, the base commit and the head commit.
+    """
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    _git(remote, "init", "--quiet")
+    # Allow partial fetches of commits by hash, as GitHub does.
+    _git(remote, "config", "uploadpack.allowFilter", "true")
+    _git(remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+
+    (remote / "file1.txt").write_text("1\n")
+    (remote / "file2.txt").write_text("2\n")
+    _git(remote, "add", ".")
+    _git(remote, "commit", "--quiet", "-m", "Old")
+    (remote / "file1.txt").write_text("1\n1\n")
+    _git(remote, "commit", "--quiet", "-am", "Base")
+    base = _git(remote, "rev-parse", "HEAD")
+
+    (remote / "file1.txt").write_text("1\n1\n1\n")
+    _git(remote, "commit", "--quiet", "-am", "Bug 1 - Change file1")
+    (remote / "file2.txt").unlink()
+    (remote / "file3.bin").write_bytes(b"\x00\x01")
+    _git(remote, "add", "-A")
+    _git(remote, "commit", "--quiet", "-m", "Bug 2 - Replace file2")
+    head = _git(remote, "rev-parse", "HEAD")
+
+    return f"file://{remote}", base, head
+
+
+def test_get_git_patch(tmp_path, git_remote: tuple[str, str, str]) -> None:
+    url, base, head = git_remote
+    local = str(tmp_path / "local")
+
+    patch = repository.get_git_patch(local, url, base, head)
+
+    assert re.findall(rb"^Subject: (.+)$", patch, re.MULTILINE) == [
+        b"[PATCH 1/2] Bug 1 - Change file1",
+        b"[PATCH 2/2] Bug 2 - Replace file2",
+    ]
+    assert b"GIT binary patch" in patch
+    # Only the commits of the push are fetched, without the history of the base.
+    assert _git(local, "rev-list", "--count", head) == "3"
+
+    # The repository is reused, with the base and the push already there.
+    assert repository.get_git_patch(local, url, base, head) == patch
+
+
+def test_get_git_patch_new_base(tmp_path, git_remote: tuple[str, str, str]) -> None:
+    url, base, head = git_remote
+    local = str(tmp_path / "local")
+    repository.get_git_patch(local, url, base, head)
+
+    # Another push, on top of commits which landed after the base of the first one.
+    remote = url.removeprefix("file://")
+    _git(remote, "checkout", "--quiet", "-b", "landed", base)
+    for i in range(2):
+        with open(f"{remote}/landed{i}.txt", "w") as f:
+            f.write(f"{i}\n")
+        _git(remote, "add", ".")
+        _git(remote, "commit", "--quiet", "-m", f"Landed {i}")
+    new_base = _git(remote, "rev-parse", "HEAD")
+    with open(f"{remote}/file1.txt", "w") as f:
+        f.write("2\n")
+    _git(remote, "commit", "--quiet", "-am", "Bug 3 - Change file1 again")
+    new_head = _git(remote, "rev-parse", "HEAD")
+
+    patch = repository.get_git_patch(local, url, new_base, new_head)
+
+    assert re.findall(rb"^Subject: (.+)$", patch, re.MULTILINE) == [
+        b"[PATCH] Bug 3 - Change file1 again"
+    ]
+    # The history of the new base is not fetched, even though the commits which are
+    # missing locally could be fetched lazily.
+    assert _git(local, "rev-list", "--count", new_head) == "2"
+    # The last base is kept, so that GitHub knows the trees the repository has.
+    assert _git(local, "rev-parse", repository.GIT_BASE_REF) == new_base
+
+
+def test_get_git_patch_not_ancestor(tmp_path, git_remote: tuple[str, str, str]) -> None:
+    url, base, head = git_remote
+
+    with pytest.raises(ValueError, match="is not an ancestor"):
+        repository.get_git_patch(str(tmp_path / "local"), url, head, base)
+
+
+def test_get_git_patch_prefetches_blobs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, git_remote: tuple[str, str, str]
+) -> None:
+    url, base, head = git_remote
+    local = str(tmp_path / "local")
+
+    fetches = []
+    orig_run_git = repository._run_git
+
+    def run_git(repo_dir, *args, **kwargs):
+        if "fetch" in args:
+            fetches.append(args)
+        return orig_run_git(repo_dir, *args, **kwargs)
+
+    monkeypatch.setattr(repository, "_run_git", run_git)
+
+    missing_after_prefetch = []
+    orig_prefetch = repository._prefetch_git_blobs
+
+    def prefetch(repo_dir, *args):
+        orig_prefetch(repo_dir, *args)
+        out = _git(
+            repo_dir, "rev-list", "--objects", "--missing=print", f"{base}..{head}"
+        )
+        missing_after_prefetch.extend(
+            line for line in out.splitlines() if line.startswith("?")
+        )
+
+    monkeypatch.setattr(repository, "_prefetch_git_blobs", prefetch)
+
+    repository.get_git_patch(local, url, base, head)
+
+    # The contents of the changed files are fetched at once, before the patch is
+    # generated.
+    assert missing_after_prefetch == []
+    assert len(fetches) == 3
+    assert "fetch.negotiationAlgorithm=noop" in fetches[2]
+    # The old and new contents of file1, the old content of file2 and the content of file3.
+    assert len(fetches[2]) - fetches[2].index(url) - 1 == 4
+
+
+def test_get_git_patch_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, git_remote: tuple[str, str, str]
+) -> None:
+    url, base, head = git_remote
+
+    envs: dict[str, list[dict[str, str] | None]] = {}
+    orig_run_git = repository._run_git
+
+    def run_git(repo_dir, *args, env=None, **kwargs):
+        command = next(
+            arg for arg in args if not arg.startswith("-") and "=" not in arg
+        )
+        envs.setdefault(command, []).append(env)
+        return orig_run_git(repo_dir, *args, env=env, **kwargs)
+
+    monkeypatch.setattr(repository, "_run_git", run_git)
+
+    repository.get_git_patch(str(tmp_path / "local"), url, base, head, token="secret")
+
+    # The commands which can make requests to GitHub are authenticated.
+    credentials = base64.b64encode(b"x-access-token:secret").decode()
+    for command in ("fetch", "format-patch"):
+        assert envs[command]
+        for env in envs[command]:
+            assert env is not None
+            assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+            assert env["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {credentials}"

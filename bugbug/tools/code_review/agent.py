@@ -16,6 +16,7 @@ from langchain.agents.middleware import TodoListMiddleware
 from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
 from langchain.chat_models import BaseChatModel, init_chat_model
 from langchain.messages import HumanMessage
+from langchain_core.exceptions import ContextOverflowError
 from langgraph.errors import GraphRecursionError
 from unidiff import PatchSet
 
@@ -23,7 +24,6 @@ from bugbug.tools.base import GenerativeModelTool
 from bugbug.tools.code_review.data_types import (
     AgentResponse,
     CodeReviewToolResponse,
-    GeneratedReviewComment,
     PatchScopeResponse,
     Skill,
 )
@@ -42,21 +42,23 @@ from bugbug.tools.code_review.prompts import (
     SYSTEM_PROMPT_TEMPLATE,
     TEMPLATE_COMMENT_EXAMPLE,
     TEMPLATE_PATCH_FROM_HUNK,
+    TEMPLATE_PATCH_STACK,
 )
 from bugbug.tools.code_review.protocols import (
     PatchSummarizer,
     SuggestionFilterer,
 )
+from bugbug.tools.code_review.stack import (
+    PatchStack,
+    format_stack_context,
+    load_patch_stack,
+)
 from bugbug.tools.code_review.utils import (
     convert_generated_comments_to_inline,
     format_patch_set,
 )
-from bugbug.tools.core.data_types import CommentCategory, CommentSeverity
-from bugbug.tools.core.exceptions import (
-    LargeDiffError,
-    RecursionLimitError,
-)
-from bugbug.tools.core.llms import DEFAULT_ANTHROPIC_MODEL, get_tokenizer
+from bugbug.tools.core.exceptions import RecursionLimitError
+from bugbug.tools.core.llms import DEFAULT_ANTHROPIC_MODEL
 from bugbug.tools.core.platforms.base import Patch
 
 logger = getLogger(__name__)
@@ -89,9 +91,6 @@ class CodeReviewTool(GenerativeModelTool):
 
         self.target_software = target_software
 
-        self._tokenizer = get_tokenizer(
-            llm.model_name if hasattr(llm, "model_name") else ""
-        )
         self.is_experiment_env = os.getenv("EXPERIMENT_ENV", "no").lower() in (
             "1",
             "yes",
@@ -206,50 +205,54 @@ class CodeReviewTool(GenerativeModelTool):
 
         return cls(**kwargs)
 
-    def count_tokens(self, text):
-        return len(self._tokenizer.encode(text))
-
-    def generate_initial_prompt(
-        self, patch: Patch, patch_summary: str, external_context: str = ""
+    async def generate_initial_prompt(
+        self,
+        patch: Patch,
+        patch_summary: str,
+        external_context: str = "",
+        stack: Optional[PatchStack] = None,
     ) -> str:
         created_before = patch.date_created if self.is_experiment_env else None
+        if stack is None:
+            stack = await load_patch_stack(patch)
+        stack_context = format_stack_context(stack)
 
         return FIRST_MESSAGE_TEMPLATE.format(
             current_date=current_date_for_prompt(),
             patch=format_patch_set(patch.patch_set),
             patch_summarization=patch_summary,
             external_context=external_context,
+            patch_stack=(
+                TEMPLATE_PATCH_STACK.format(stack_context=stack_context)
+                if stack_context
+                else ""
+            ),
             comment_examples=self._get_comment_examples(patch, created_before),
             approved_examples=self._get_generated_examples(patch, created_before),
         )
 
     async def generate_review_comments(
-        self, patch: Patch, patch_summary: str
+        self, patch: Patch, patch_summary: str, stack: Optional[PatchStack] = None
     ) -> tuple[AgentResponse, list[dict]]:
-        external_context = ""
-        manifest: list[dict] = []
-        review_context_repo = self._review_context_repo
-        review_context_branch = self._review_context_branch
-        if review_context_repo is None:
-            repo_ref = await patch.github_repo_ref()
-            if repo_ref:
-                review_context_repo, review_context_branch = repo_ref
-        if review_context_repo:
-            from bugbug.tools.code_review.review_context import (
-                load_external_context_for_review,
-            )
+        from bugbug.tools.code_review.review_context import (
+            resolve_external_context_for_review,
+        )
 
-            external_context, manifest = await load_external_context_for_review(
-                patch,
-                review_context_repo,
-                review_context_branch=review_context_branch,
-                extra_context_toml=self._extra_context_toml,
-                content_overrides=self._content_overrides,
-            )
+        external_context, manifest = await resolve_external_context_for_review(
+            patch,
+            self._review_context_repo,
+            review_context_branch=(
+                self._review_context_branch if self._review_context_repo else None
+            ),
+            extra_context_toml=self._extra_context_toml,
+            content_overrides=self._content_overrides,
+        )
 
         messages = [
             HumanMessage(
-                self.generate_initial_prompt(patch, patch_summary, external_context)
+                await self.generate_initial_prompt(
+                    patch, patch_summary, external_context, stack
+                )
             )
         ]
         for attempt in range(2):
@@ -285,12 +288,10 @@ class CodeReviewTool(GenerativeModelTool):
             raise RecursionLimitError("The model could not complete the review") from e
         return result
 
-    async def assess_patch_scope(
-        self, patch: Patch, patch_summary: str
-    ) -> list[GeneratedReviewComment]:
+    async def assess_patch_scope(self, patch: Patch, patch_summary: str) -> str:
         """Run a separate pass that suggests splitting an overly large/unfocused patch.
 
-        Returns at most one comment. Empty when no split is warranted.
+        Returns an empty string when no split is warranted.
         """
         prompt = PATCH_SCOPE_PROMPT.format(
             target_software=self.target_software,
@@ -300,16 +301,23 @@ class CodeReviewTool(GenerativeModelTool):
         result = await self.scope_agent.ainvoke(
             {"messages": [HumanMessage(prompt)]}, config={"recursion_limit": 100}
         )
-        return result["structured_response"].comments[:1]
+        return result["structured_response"].split_suggestion.strip()
 
     async def run(self, patch: Patch) -> CodeReviewToolResponse:
-        if self.count_tokens(patch.raw_diff) > 21000:
-            raise LargeDiffError("The diff is too large")
+        try:
+            return await self._run(patch)
+        except ContextOverflowError as e:
+            raise ContextOverflowError(
+                "The review exceeded the model's context window."
+            ) from e
 
+    async def _run(self, patch: Patch) -> CodeReviewToolResponse:
+        await patch.load()
         patch_summary = self.patch_summarizer.run(patch)
+        stack = await load_patch_stack(patch)
 
         agent_response, external_content_manifest = await self.generate_review_comments(
-            patch, patch_summary
+            patch, patch_summary, stack
         )
         unfiltered_suggestions = agent_response.comments
         if not unfiltered_suggestions:
@@ -317,29 +325,27 @@ class CodeReviewTool(GenerativeModelTool):
 
         filtered_suggestions = self.suggestion_filterer.run(unfiltered_suggestions)
 
-        # The patch-scope suggestion is a deliberate, meta-level comment, so it
-        # bypasses the suggestion filterer, is always sorted last, and always
-        # has a fixed `minor` severity regardless of what the model chose.
-        scope_suggestions = await self.assess_patch_scope(patch, patch_summary)
-        for offset, suggestion in enumerate(scope_suggestions):
-            suggestion.order = len(filtered_suggestions) + offset + 1
-            suggestion.severity = CommentSeverity.MINOR
-            suggestion.category = CommentCategory.SCOPE
-
         inline_comments = list(
-            convert_generated_comments_to_inline(
-                filtered_suggestions + scope_suggestions, patch.patch_set
-            )
+            convert_generated_comments_to_inline(filtered_suggestions, patch.patch_set)
+        )
+
+        # The patch-scope suggestion is about the patch as a whole rather than a
+        # specific line, so it is part of the general comment.
+        split_suggestion = await self.assess_patch_scope(patch, patch_summary)
+        general_comment = "\n\n".join(
+            part
+            for part in (agent_response.general_comment.strip(), split_suggestion)
+            if part
         )
 
         return CodeReviewToolResponse(
             review_comments=inline_comments,
             patch_summary=patch_summary,
-            general_comment=agent_response.general_comment,
+            general_comment=general_comment,
             details={
                 "model": self._agent_model_name,
                 "num_unfiltered_suggestions": len(unfiltered_suggestions),
-                "num_scope_suggestions": len(scope_suggestions),
+                "split_suggested": bool(split_suggestion),
                 "external_content": external_content_manifest,
             },
         )

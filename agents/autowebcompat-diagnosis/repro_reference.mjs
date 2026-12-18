@@ -18,7 +18,7 @@
 //   1 = the reported functionality did not work (breakage reproduced in this browser)
 //   2 = no verdict because the browser or script failed
 
-import puppeteer from "puppeteer";
+import puppeteer from "puppeteer-core";
 
 const { BROWSER, BROWSER_BIN } = process.env;
 if (BROWSER !== "firefox" && BROWSER !== "chrome") {
@@ -33,20 +33,40 @@ if (!BROWSER_BIN) {
 const TARGET = "https://example.com/";
 
 async function probe() {
-  const browser = await puppeteer.launch({
-    browser: BROWSER,
-    executablePath: BROWSER_BIN,
-    headless: process.env.HEADLESS ? true : false,
-    ...(BROWSER === "chrome" ? { args: ["--no-sandbox"] } : {}),
-  });
+  const android = /^(ws|http):/.test(BROWSER_BIN);
+  let browser;
+  if (android) {
+    const browserOpts =
+      BROWSER === "firefox"
+        ? { browserWSEndpoint: BROWSER_BIN, protocol: "webDriverBiDi" }
+        : { browserURL: BROWSER_BIN };
+    browser = await puppeteer.connect({
+      defaultViewport: null,
+      protocolTimeout: 30_000,
+      ...browserOpts,
+    });
+  } else {
+    browser = await puppeteer.launch({
+      browser: BROWSER,
+      executablePath: BROWSER_BIN,
+      headless: process.env.HEADLESS ? true : false,
+      ...(BROWSER === "chrome" ? { args: ["--no-sandbox"] } : {}),
+    });
+  }
+  let page;
   try {
-    const page = await browser.newPage();
+    page = await browser.newPage();
     await page.goto(TARGET, { waitUntil: "networkidle0" });
     return await page.evaluate(() => ({}));
   } catch (error) {
     return { error: String(error?.message ?? error) };
   } finally {
-    await browser.close();
+    if (android) {
+      await page?.close().catch(() => {});
+      await browser.disconnect();
+    } else {
+      await browser.close();
+    }
   }
 }
 

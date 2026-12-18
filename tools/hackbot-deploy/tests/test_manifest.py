@@ -10,16 +10,31 @@ from hackbot_deploy.manifest import (
     classify,
     config_hash,
 )
-from hackbot_deploy.schema import DeployConfig
+from hackbot_deploy.schema import DeployConfig, resource_stem
+from pydantic import ValidationError
 
-# The hand-written agents.json that webservices-infra started from.
-FIXTURE = Path(__file__).parent / "fixtures" / "agents.json"
+# What regenerating webservices-infra's original agents.json in version 2 gives.
+FIXTURE = Path(__file__).parent / "fixtures" / "agents-v2.json"
 
-JOB = {"runtime": "cloud_run_job", "cpu": "6", "memory": "24Gi"}
+JOB = {"name": "default", "runtime": "cloud_run_job", "cpu": "6", "memory": "24Gi"}
+BATCH = {"name": "android", "runtime": "cloud_batch", "machine_type": "n2-standard-8"}
+
+# Secrets a shape may hand the agent and the broker (schema.py's limits).
+AGENT_SECRET = "wandb-api-key"  # pragma: allowlist secret
+BROKER_SECRET = "bugzilla-unprivileged-api-key"  # pragma: allowlist secret
+OTHER_BROKER_SECRET = "phabricator-unprivileged-api-key"  # pragma: allowlist secret
+
+TOML = '[[deploy.runner]]\nname = "default"\nruntime = "cloud_run_job"\ncpu = "1"\n'
 
 
-def config(**fields: object) -> DeployConfig:
-    return DeployConfig.model_validate({**JOB, **fields})
+def config(
+    *, secret_env: dict | None = None, runners: tuple = (), **fields: object
+) -> DeployConfig:
+    """A [deploy] table: ``fields`` go on the default runner, ``runners`` follow it."""
+    table: dict = {"runner": [{**JOB, **fields}, *runners]}
+    if secret_env is not None:
+        table["secret_env"] = secret_env
+    return DeployConfig.model_validate(table)
 
 
 def fixture_configs() -> dict[str, DeployConfig]:
@@ -43,18 +58,19 @@ def test_reproduces_the_infra_manifest_byte_for_byte() -> None:
     previous = json.loads(FIXTURE.read_text())
     generated, changes = build_manifest(fixture_configs(), previous)
 
-    expected = FIXTURE.read_text().replace(
-        '"generator": "manual"', f'"generator": "{manifest.GENERATOR}"'
-    )
-    assert manifest.dumps(generated) == expected
+    assert manifest.dumps(generated) == FIXTURE.read_text()
     assert set(changes.values()) == {Change.UNCHANGED}
+
+
+def test_a_version_1_manifest_is_refused() -> None:
+    previous = {"schema_version": 1, "agents": {}}
+    with pytest.raises(manifest.ManifestError, match="schema_version 1; expected 2"):
+        build_manifest(fixture_configs(), previous)
 
 
 def test_agents_without_a_deploy_table_are_left_out(tmp_path: Path) -> None:
     (tmp_path / "deployed").mkdir()
-    (tmp_path / "deployed" / "hackbot.toml").write_text(
-        '[deploy]\nruntime = "cloud_run_job"\ncpu = "1"\nmemory = "2Gi"\n'
-    )
+    (tmp_path / "deployed" / "hackbot.toml").write_text(TOML + 'memory = "2Gi"\n')
     (tmp_path / "in-progress").mkdir()
     (tmp_path / "in-progress" / "hackbot.toml").write_text(
         '[source]\nrepo_url = "https://example.com/x.git"\n'
@@ -63,15 +79,55 @@ def test_agents_without_a_deploy_table_are_left_out(tmp_path: Path) -> None:
     assert list(manifest.load_configs(tmp_path)) == ["deployed"]
 
 
+def test_no_agent_can_be_called_all(tmp_path: Path) -> None:
+    (tmp_path / "all").mkdir()
+    (tmp_path / "all" / "hackbot.toml").write_text(TOML + 'memory = "2Gi"\n')
+    with pytest.raises(manifest.ManifestError, match="'all'"):
+        manifest.load_configs(tmp_path)
+
+
 def test_an_invalid_table_names_the_file(tmp_path: Path) -> None:
     (tmp_path / "typo").mkdir()
     path = tmp_path / "typo" / "hackbot.toml"
-    path.write_text(
-        '[deploy]\nruntime = "cloud_run_job"\ncpu = "1"\nmemory_gb = "2Gi"\n'
-    )
+    path.write_text(TOML + 'memory_gb = "2Gi"\n')
 
     with pytest.raises(manifest.ManifestError, match=str(path)):
         manifest.load_configs(tmp_path)
+
+
+def test_an_agent_and_another_agents_runner_never_share_a_name() -> None:
+    # bug-fix's android runner and an agent called bug-fix-android coexist.
+    configs = {
+        "bug-fix": config(runners=(BATCH,)),
+        "bug-fix-android": config(),
+    }
+    manifest.check_names(configs)
+    stems = {
+        resource_stem(agent, runner.name)
+        for agent, cfg in configs.items()
+        for runner in cfg.runner
+    }
+    assert stems == {"bug-fix", "bug-fix--android", "bug-fix-android"}
+
+
+@pytest.mark.parametrize("agent", ["bug--fix", "Bug-fix", "bug-fix-", "1-fix"])
+def test_agent_names_follow_the_runner_name_rule(agent: str) -> None:
+    with pytest.raises(manifest.ManifestError, match="single hyphens"):
+        manifest.check_names({agent: config()})
+
+
+@pytest.mark.parametrize("runner", ["a--b", "a-", "-a"])
+def test_runner_names_cannot_hold_the_separator(runner: str) -> None:
+    with pytest.raises(ValidationError):
+        config(runners=({**BATCH, "name": runner},))
+
+
+def test_job_names_must_fit() -> None:
+    agent = "autowebcompat-intervention"  # the longest agent name so far
+    # hackbot-agent-autowebcompat-intervention--<runner>-stage: 48 plus the runner.
+    manifest.check_names({agent: config(runners=({**BATCH, "name": "a" * 15},))})
+    with pytest.raises(manifest.ManifestError, match="64-character"):
+        manifest.check_names({agent: config(runners=({**BATCH, "name": "a" * 16},))})
 
 
 def test_the_hash_includes_the_agent_name() -> None:
@@ -86,7 +142,7 @@ def test_an_empty_table_hashes_like_a_missing_one() -> None:
 
 
 def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
-    entry = config(secret_env={"B": "b-secret", "A": "a-secret"}).manifest_entry()
+    entry = config(secret_env={"B": AGENT_SECRET, "A": AGENT_SECRET}).manifest_entry()
     reordered = {
         **dict(reversed(list(entry.items()))),
         "config_hash": "x",
@@ -100,18 +156,18 @@ def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
     [
         ({}, {"cpu": "8", "memory": "32Gi"}, Change.EXPAND),
         ({}, {"timeout_seconds": 3600}, Change.EXPAND),
-        ({}, {"secret_env": {"NEW": "new-secret"}}, Change.EXPAND),
+        ({}, {"secret_env": {"NEW": AGENT_SECRET}}, Change.EXPAND),
         (
-            {"secret_env": {"A": "a-secret"}},
-            {"secret_env": {"A": "a-secret", "B": "b-secret"}},
+            {"secret_env": {"A": AGENT_SECRET}},
+            {"secret_env": {"A": AGENT_SECRET, "B": AGENT_SECRET}},
             Change.EXPAND,
         ),
         ({}, {"workspace": {"size": "40Gi"}}, Change.EXPAND),
-        ({"secret_env": {"KEY": "some-secret"}}, {}, Change.CONTRACT),
-        # The same variable pointed at another secret.
+        ({"secret_env": {"KEY": AGENT_SECRET}}, {}, Change.CONTRACT),
+        # The secret moved to another variable.
         (
-            {"secret_env": {"KEY": "some-secret"}},
-            {"secret_env": {"KEY": "other-secret"}},
+            {"secret_env": {"KEY": AGENT_SECRET}},
+            {"secret_env": {"OTHER": AGENT_SECRET}},
             Change.CONTRACT,
         ),
         ({"workspace": {"size": "40Gi"}}, {}, Change.CONTRACT),
@@ -119,18 +175,19 @@ def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
         ({}, {"broker": {}}, Change.CONTRACT),
         ({"broker": {}}, {}, Change.CONTRACT),
         (
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
             {"broker": {}},
             Change.CONTRACT,
         ),
+        # The same variable pointed at another secret.
         (
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
-            {"broker": {"secret_env": {"KEY": "other-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
+            {"broker": {"secret_env": {"KEY": OTHER_BROKER_SECRET}}},
             Change.CONTRACT,
         ),
         (
             {"broker": {}},
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
             Change.EXPAND,
         ),
         ({"broker": {}}, {"broker": {"cpu": "2", "memory": "4Gi"}}, Change.EXPAND),
@@ -145,7 +202,54 @@ def test_classify(before: dict, after: dict, expected: Change) -> None:
 
 def test_classify_treats_a_runtime_change_as_a_contract() -> None:
     entry = config().manifest_entry()
-    assert classify({**entry, "runtime": "batch"}, entry) is Change.CONTRACT
+    batch = {**entry, "runner": [{**entry["runner"][0], "runtime": "cloud_batch"}]}
+    assert classify(batch, entry) is Change.CONTRACT
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        # Adding a runner leaves the old ones as they were.
+        ((), (BATCH,), Change.EXPAND),
+        ((BATCH,), (), Change.CONTRACT),
+        ((BATCH,), ({**BATCH, "machine_type": "n2-standard-16"},), Change.EXPAND),
+        ((BATCH,), ({**BATCH, "timeout_seconds": 10800},), Change.EXPAND),
+        ((BATCH,), ({**BATCH, "nested_virtualization": True},), Change.EXPAND),
+        (({**BATCH, "nested_virtualization": True},), (BATCH,), Change.CONTRACT),
+        ((BATCH,), ({**BATCH, "broker": {}},), Change.CONTRACT),
+        (
+            ({**BATCH, "broker": {}},),
+            ({**BATCH, "broker": {"secret_env": {"KEY": BROKER_SECRET}}},),
+            Change.EXPAND,
+        ),
+        ((BATCH,), ({**BATCH, "name": "kvm"},), Change.CONTRACT),  # a rename
+        # The agent's first broker, even on a new runner: older builds have
+        # no broker image to roll back to.
+        ((), ({**BATCH, "broker": {}},), Change.CONTRACT),
+        # Its last broker going away, with the runner that had it.
+        (({**BATCH, "broker": {}},), (), Change.CONTRACT),
+    ],
+)
+def test_classify_runners(before: tuple, after: tuple, expected: Change) -> None:
+    assert (
+        classify(
+            config(runners=before).manifest_entry(),
+            config(runners=after).manifest_entry(),
+        )
+        is expected
+    )
+
+
+def test_classify_a_new_runner_with_a_broker_the_agent_already_has() -> None:
+    before = config(broker={}).manifest_entry()
+    after = config(broker={}, runners=({**BATCH, "broker": {}},)).manifest_entry()
+    assert classify(before, after) is Change.EXPAND
+
+
+def test_any_runners_broker_needs_a_broker_image() -> None:
+    entry = config(runners=({**BATCH, "broker": {}},)).manifest_entry()
+    assert manifest.required_containers(entry) == {"agent", "broker"}
+    assert manifest.required_containers(config().manifest_entry()) == {"agent"}
 
 
 def _regenerate(previous: dict, cfg: DeployConfig) -> tuple[dict, Change]:
@@ -191,87 +295,24 @@ def test_removed_agents_are_reported() -> None:
 
 def test_a_previous_manifest_of_another_schema_version_is_refused() -> None:
     with pytest.raises(manifest.ManifestError, match="schema_version"):
-        build_manifest({"a": config()}, {"schema_version": 2, "agents": {}})
+        build_manifest({"a": config()}, {"schema_version": 3, "agents": {}})
 
 
 def test_dumps_escapes_non_ascii_like_the_infra_hook() -> None:
     assert "h\\u00e9llo" in manifest.dumps({"greeting": "héllo"})
 
 
-REPO = "us-docker.pkg.dev/moz-fx-hackbot-prod/hackbot-prod"
+def test_package_versions(tmp_path: Path) -> None:
+    for name, content in (("agents/a", "0.3.1\n"), ("services/ui", "1.2.0")):
+        (tmp_path / name).mkdir(parents=True)
+        (tmp_path / name / "VERSION").write_text(content)
+    (tmp_path / "services" / "none").mkdir(parents=True)
+    (tmp_path / "services" / "two").mkdir(parents=True)
+    (tmp_path / "services" / "two" / "VERSION").write_text("1.0\n2.0\n")
 
-
-def built(n: int, broker: bool = False) -> dict[str, str]:
-    images = {"agent": f"{REPO}/a-agent@sha256:{n:064x}"}
-    if broker:
-        images["broker"] = f"{REPO}/a-broker@sha256:{n:064x}"
-    return images
-
-
-def test_images_are_pinned_when_the_shape_changes() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    assert first["agents"]["a"]["images"] == built(1)
-
-    entry, change = _regenerate_with(first, config(cpu="8"), images={"a": built(2)})
-    assert change is Change.EXPAND
-    assert entry["images"] == built(2)
-
-
-def test_images_for_an_unchanged_shape_are_ignored() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    entry, change = _regenerate_with(first, config(), images={"a": built(2)})
-    assert change is Change.UNCHANGED
-    assert entry["images"] == built(1)
-
-
-def test_a_changed_shape_without_images_has_none() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    entry, _ = _regenerate_with(first, config(cpu="8"))
-    assert "images" not in entry
-
-
-def test_pending_images_are_kept_for_the_same_shape_only() -> None:
-    main, _ = build_manifest({"a": config(), "b": config()})
-    # A run for b, after a run for a pinned a's images in the bot PR.
-    pending, _ = build_manifest(
-        {"a": config(cpu="8"), "b": config()}, main, images={"a": built(1)}
-    )
-    generated, _ = build_manifest(
-        {"a": config(cpu="8"), "b": config(cpu="8")},
-        main,
-        pending=pending,
-        images={"b": built(2)},
-    )
-    assert generated["agents"]["a"]["images"] == built(1)
-    assert generated["agents"]["b"]["images"] == built(2)
-
-    # a's shape moved on again: what the PR pinned was built for the old one.
-    generated, _ = build_manifest(
-        {"a": config(cpu="10"), "b": config()}, main, pending=pending
-    )
-    assert "images" not in generated["agents"]["a"]
-
-
-def test_images_must_match_the_containers() -> None:
-    with pytest.raises(manifest.ManifestError, match="broker"):
-        build_manifest({"a": config(broker={})}, images={"a": built(1)})
-    with pytest.raises(manifest.ManifestError, match="no \\[deploy\\] table"):
-        build_manifest({"a": config()}, images={"z": built(1)})
-
-
-def test_images_must_be_digests() -> None:
-    with pytest.raises(Exception, match="digest"):
-        build_manifest({"a": config()}, images={"a": {"agent": f"{REPO}/a:latest"}})
-
-
-def test_images_do_not_change_the_hash() -> None:
-    plain, _ = build_manifest({"a": config()})
-    pinned, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    assert plain["agents"]["a"]["config_hash"] == pinned["agents"]["a"]["config_hash"]
-
-
-def _regenerate_with(
-    previous: dict, cfg: DeployConfig, **kw: object
-) -> tuple[dict, Change]:
-    generated, changes = build_manifest({"a": cfg}, previous, **kw)  # type: ignore[arg-type]
-    return generated["agents"]["a"], changes["a"]
+    assert manifest.package_version(tmp_path, "agents/a") == "0.3.1"
+    assert manifest.package_version(tmp_path, "services/ui") == "1.2.0"
+    with pytest.raises(manifest.ManifestError, match="no VERSION file"):
+        manifest.package_version(tmp_path, "services/none")
+    with pytest.raises(manifest.ManifestError, match="one version"):
+        manifest.package_version(tmp_path, "services/two")

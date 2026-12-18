@@ -33,59 +33,59 @@ def failing_together_config_group() -> Iterator[LMDBDict]:
 
 
 def test_reduce1(failing_together: LMDBDict) -> None:
-    failing_together[b"test-linux1804-64/debug"] = pickle.dumps(
+    failing_together[b"test-linux2404-64/debug"] = pickle.dumps(
         {
             "test-windows10/debug": (0.1, 1.0),
             "test-windows10/opt": (0.1, 1.0),
-            "test-linux1804-64/opt": (0.1, 1.0),
+            "test-linux2404-64/opt": (0.1, 1.0),
         }
     )
-    failing_together[b"test-linux1804-64/opt"] = pickle.dumps(
+    failing_together[b"test-linux2404-64/opt"] = pickle.dumps(
         {
             "test-windows10/opt": (0.1, 0.91),
         }
     )
-    failing_together[b"test-linux1804-64-asan/debug"] = pickle.dumps(
+    failing_together[b"test-linux2404-64-asan/debug"] = pickle.dumps(
         {
-            "test-linux1804-64/debug": (0.1, 1.0),
+            "test-linux2404-64/debug": (0.1, 1.0),
         }
     )
 
-    assert testselect.reduce_configs({"test-linux1804-64/debug"}, 1.0) == {
-        "test-linux1804-64/debug"
+    assert testselect.reduce_configs({"test-linux2404-64/debug"}, 1.0) == {
+        "test-linux2404-64/debug"
     }
     assert testselect.reduce_configs(
-        {"test-linux1804-64/debug", "test-windows10/debug"}, 1.0
-    ) == {"test-linux1804-64/debug"}
+        {"test-linux2404-64/debug", "test-windows10/debug"}, 1.0
+    ) == {"test-linux2404-64/debug"}
     assert testselect.reduce_configs(
-        {"test-linux1804-64/debug", "test-windows10/opt"}, 1.0
-    ) == {"test-linux1804-64/debug"}
+        {"test-linux2404-64/debug", "test-windows10/opt"}, 1.0
+    ) == {"test-linux2404-64/debug"}
     assert testselect.reduce_configs(
-        {"test-linux1804-64/opt", "test-windows10/opt"}, 1.0
+        {"test-linux2404-64/opt", "test-windows10/opt"}, 1.0
     ) == {
-        "test-linux1804-64/opt",
+        "test-linux2404-64/opt",
         "test-windows10/opt",
     }
     assert testselect.reduce_configs(
-        {"test-linux1804-64/opt", "test-windows10/opt"}, 0.9
-    ) == {"test-linux1804-64/opt"}
+        {"test-linux2404-64/opt", "test-windows10/opt"}, 0.9
+    ) == {"test-linux2404-64/opt"}
     assert testselect.reduce_configs(
-        {"test-linux1804-64/opt", "test-linux1804-64/debug"}, 1.0
-    ) == {"test-linux1804-64/opt"}
+        {"test-linux2404-64/opt", "test-linux2404-64/debug"}, 1.0
+    ) == {"test-linux2404-64/opt"}
     assert testselect.reduce_configs(
-        {"test-linux1804-64-asan/debug", "test-linux1804-64/debug"}, 1.0
-    ) == {"test-linux1804-64/debug"}
+        {"test-linux2404-64-asan/debug", "test-linux2404-64/debug"}, 1.0
+    ) == {"test-linux2404-64/debug"}
 
     # Test case where the second task is not present in the failing together stats of the first.
     assert testselect.reduce_configs(
-        {"test-linux1804-64-asan/debug", "test-windows10/opt"}, 1.0
-    ) == {"test-linux1804-64-asan/debug", "test-windows10/opt"}
+        {"test-linux2404-64-asan/debug", "test-windows10/opt"}, 1.0
+    ) == {"test-linux2404-64-asan/debug", "test-windows10/opt"}
 
     # Test case where a task is not present at all in the failing together DB.
     assert testselect.reduce_configs(
-        {"test-linux1804-64-qr/debug", "test-windows10/opt"}, 1.0
+        {"test-linux2404-64-qr/debug", "test-windows10/opt"}, 1.0
     ) == {
-        "test-linux1804-64-qr/debug",
+        "test-linux2404-64-qr/debug",
         "test-windows10/opt",
     }
 
@@ -196,7 +196,7 @@ def test_reduce4(failing_together: LMDBDict) -> None:
 
 
 def test_reduce5(failing_together: LMDBDict) -> None:
-    failing_together[b"linux1804-64/opt-a"] = pickle.dumps(
+    failing_together[b"linux2404-64/opt-a"] = pickle.dumps(
         {
             "windows10/opt-d": (0.1, 1.0),
         }
@@ -208,7 +208,7 @@ def test_reduce5(failing_together: LMDBDict) -> None:
     )
 
     result = testselect.reduce_configs(
-        {"linux1804-64/opt-a", "windows10/opt-c", "windows10/opt-d"}, 1.0
+        {"linux2404-64/opt-a", "windows10/opt-c", "windows10/opt-d"}, 1.0
     )
     assert result == {
         "windows10/opt-d",
@@ -617,7 +617,19 @@ def test_all(g: Graph) -> None:
     assert len(result) == len(g.components())
 
 
-def test_select_configs(failing_together_config_group: LMDBDict) -> None:
+def test_select_configs(
+    failing_together_config_group: LMDBDict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Fix the costs, so the test doesn't depend on the real cost table.
+    costs = {
+        "linux2404-64/opt": 2,
+        "linux2404-64/debug": 3,
+        "windows10/debug": 9,
+        "mac/debug": 13,
+        "linux2404-64-asan/debug": 15,
+    }
+    monkeypatch.setattr(testselect, "_get_cost", costs.__getitem__)
+
     past_failures_data = test_scheduling.PastFailures("group", False)
     past_failures_data.all_runnables = ["group1", "group2", "group3"]
     past_failures_data.close()
@@ -755,8 +767,17 @@ def test_select_configs(failing_together_config_group: LMDBDict) -> None:
         1.0,
     )
     assert len(result) == 2
-    assert set(result["group1"]) == {"linux2404-64/opt", "linux2404-64-asan/debug"}
-    assert set(result["group3"]) == {"windows10/debug", "linux2404-64/opt"}
+    # Both solutions have the same cost.
+    assert {group: set(configs) for group, configs in result.items()} in (
+        {
+            "group1": {"linux2404-64/opt", "linux2404-64-asan/debug"},
+            "group3": {"windows10/debug", "linux2404-64/opt"},
+        },
+        {
+            "group1": {"windows10/debug", "linux2404-64-asan/debug"},
+            "group3": {"windows10/debug", "linux2404-64-asan/debug"},
+        },
+    )
 
     result = testselect.select_configs(
         {"group2": 0.0, "group3": 0.0},
@@ -841,7 +862,7 @@ def test_group_model_balances_with_weights() -> None:
     assert "sampler" not in model.clf.named_steps
     config_group_model = testselect.TestConfigGroupSelectModel()
     assert "sampler" in config_group_model.clf.named_steps
-    assert config_group_model.get_sample_weights(np.array([1, 0])) is None
+    assert config_group_model.get_sample_weights(None, np.array([1, 0])) is None
 
     rng = np.random.default_rng(0)
     y = (rng.random(200) < 0.2).astype(int)
@@ -928,7 +949,7 @@ def test_group_model_sample_weights() -> None:
     model.row_push_failures = [10, 10, 1, 1, 1, 1]
     model.row_non_run = [False] * 6
     model.row_push_index = [0] * 6
-    assert list(model.get_sample_weights(y)) == [0.5, 0.5, 1.0, 0.5, 0.5, 0.5]
+    assert list(model.get_sample_weights(None, y)) == [0.5, 0.5, 1.0, 0.5, 0.5, 0.5]
 
     # Non-run negatives (when enabled) get a lower weight, and don't count when balancing the
     # classes.
@@ -938,7 +959,7 @@ def test_group_model_sample_weights() -> None:
     model.row_push_failures = [1, 1, 1, 1]
     model.row_non_run = [False, False, True, True]
     model.row_push_index = [0] * 4
-    assert list(model.get_sample_weights(y)) == [1.0, 1.0, 0.3, 0.3]
+    assert list(model.get_sample_weights(None, y)) == [1.0, 1.0, 0.3, 0.3]
 
 
 def test_group_model_uses_manifest_suite() -> None:
@@ -976,6 +997,12 @@ def test_compute_confidence_thresholds() -> None:
     assert testselect.compute_confidence_thresholds([[0.456]], {"high": 1}) == {
         "high": 0.45
     }
+    # Confidences which are already rounded down are kept (0.29, 0.57 and 0.58 times 100 are
+    # slightly lower than their number of hundredths).
+    for confidence in (0.29, 0.57, 0.58):
+        assert testselect.compute_confidence_thresholds(
+            [[confidence]], {"high": 1}
+        ) == {"high": confidence}
     # Targets larger than the number of runnables use the lowest confidence.
     assert testselect.compute_confidence_thresholds([[0.7, 0.3]], {"low": 5}) == {
         "low": 0.3
@@ -1095,6 +1122,8 @@ def test_train_end_to_end(monkeypatch, tmp_path, model_class, runnables) -> None
     )
 
     model = model_class()
+    # A gtest folder close to the modified file, so that the gtest task is always selected.
+    model.gtest_folders = ("dom/base/gtest",)
     # Keep more passing runnables than by default, so that the training and test sets aren't empty.
     model.negative_sample_rate = 0.5
 
@@ -1123,7 +1152,13 @@ def test_train_end_to_end(monkeypatch, tmp_path, model_class, runnables) -> None
     monkeypatch.setattr(
         testselect.test_scheduling,
         "get_push_data",
-        lambda granularity: (lambda: iter(push_data), len(push_data), ()),
+        lambda granularity: (
+            lambda revs=None: (
+                push for push in push_data if revs is None or push[0][0] in revs
+            ),
+            len(push_data),
+            (),
+        ),
     )
 
     # The past failures DB, whose push number is used to find the past failures of each test push.
@@ -1152,12 +1187,48 @@ def test_train_end_to_end(monkeypatch, tmp_path, model_class, runnables) -> None
     weights = []
     orig_weights = model_class.get_sample_weights
 
-    def get_sample_weights(self, y):
-        w = orig_weights(self, y)
+    def get_sample_weights(self, X, y):
+        w = orig_weights(self, X, y)
         weights.append((len(y), w))
         return w
 
     monkeypatch.setattr(model_class, "get_sample_weights", get_sample_weights)
+
+    # The autoland pushes after the history, on which the trained model's thresholds are computed: a
+    # backout and a push whose commit isn't in the commits DB yet aren't scored.
+    recent_pushes = [[f"new{i}"] for i in range(8)] + [["backout"], ["missing"]]
+    monkeypatch.setattr(
+        testselect,
+        "get_recent_pushes",
+        lambda after_rev: recent_pushes if after_rev == "rev59" else [],
+    )
+    recent_commits = [
+        {
+            "node": node,
+            "ignored": False,
+            "backsout": ["new0"] if node == "backout" else [],
+            "files": ["dom/base/Document.cpp"],
+            "types": [".cpp"],
+            "directories": ["dom/base"],
+            "components": ["Core::DOM: Core & HTML"],
+        }
+        for node in [f"new{i}" for i in range(8)] + ["backout"]
+    ]
+    monkeypatch.setattr(
+        testselect.repository, "get_commits", lambda **kwargs: iter(recent_commits)
+    )
+    monkeypatch.setattr(testselect, "MIN_RECENT_PUSHES", 5)
+    recent_confidences = []
+    orig_get_confidences = model_class.get_confidences
+
+    def get_confidences(self, commits, push_num=None):
+        confidences = orig_get_confidences(self, commits, push_num)
+        # Scored as the HTTP service does (without a push number).
+        if push_num is None:
+            recent_confidences.append(confidences)
+        return confidences
+
+    monkeypatch.setattr(model_class, "get_confidences", get_confidences)
 
     model.train()
 
@@ -1172,10 +1243,55 @@ def test_train_end_to_end(monkeypatch, tmp_path, model_class, runnables) -> None
     # then all the rows.
     assert [n for n, _ in weights] == [len(y_train), len(y_train) + len(y_test)]
     assert all(w is None or len(w) == n for n, w in weights)
-    # The evaluation ran on the test pushes and computed the confidence thresholds.
-    assert set(model.confidence_thresholds) == set(
-        testselect.CONFIDENCE_LEVEL_TARGETS[model.granularity]
+    # The confidence thresholds (and the calibration bands) were computed on the trained model's
+    # confidences on the recent pushes, except the groups which the HTTP service always selects.
+    assert len(recent_confidences) == 8
+    fit_confidences = [
+        testselect.top_fit_confidences(
+            confidences,
+            model.forced_runnables(recent_commits[:1], list(confidences)),
+        )
+        for confidences in recent_confidences
+    ]
+    targets = testselect.CONFIDENCE_LEVEL_TARGETS[model.granularity]
+    assert model.confidence_thresholds == testselect.compute_confidence_thresholds(
+        fit_confidences, targets
     )
+    assert model.calibration is not None
+    # (Bands with the same threshold are merged.)
+    band_thresholds = testselect.compute_confidence_thresholds(
+        fit_confidences, {str(c): c for c in testselect.CALIBRATION_COUNTS}
+    ).values()
+    assert model.calibration[0] == sorted(set(band_thresholds), reverse=True)
+    assert len(model.calibration[1]) == len(model.calibration[0]) + 1
+    # The manifest and the gtest task close to the modified file are always selected.
+    assert model.forced_runnables(recent_commits[:1], runnables) == (
+        {"dom/base/test/mochitest.toml"}
+        if model.granularity == "group"
+        else {"test-linux2404-64/opt-gtest-1proc"}
+    )
+
+
+def test_post_training_without_recent_pushes(monkeypatch) -> None:
+    model = testselect.TestGroupSelectModel()
+    thresholds = {"low": 0.5, "high": 0.8}
+    calibration = ([0.9, 0.5], [0.2, 0.02, 0.001])
+    model.confidence_thresholds = dict(thresholds)
+    model.calibration = calibration
+
+    monkeypatch.setattr(
+        testselect.test_scheduling,
+        "get_test_scheduling_history",
+        lambda granularity: iter([(["rev0"], [])]),
+    )
+    # The only recent push isn't in the commits DB yet.
+    monkeypatch.setattr(testselect, "get_recent_pushes", lambda after_rev: [["rev1"]])
+    monkeypatch.setattr(testselect.repository, "get_commits", lambda **kwargs: iter([]))
+
+    # The thresholds of the evaluation are kept.
+    model.post_training()
+    assert model.confidence_thresholds == thresholds
+    assert model.calibration == calibration
 
 
 def test_label_model_configuration() -> None:
@@ -1220,33 +1336,56 @@ def test_label_model_suite_test_dirs(tmp_path) -> None:
         "testing/gtest/",
         "xpcom/tests/gtest/",
     )
+    # The gtest folders, to find the tasks which the HTTP service always selects.
+    assert model.gtest_folders == ("xpcom/tests/gtest",)
 
 
-def test_fit_calibration() -> None:
+def test_fit_band_rates() -> None:
     totals = [0] * 101
     failures = [0] * 101
-    # 1% of the runnables with confidence 0.5 fail, 2% at 0.6 and 1.5% at 0.7 (pooled with 0.6), 30% at 0.95.
     for confidence, n, f in (
+        (30, 1000, 1),
         (50, 1000, 10),
         (60, 1000, 20),
-        (70, 1000, 15),
+        (70, 1000, 10),
         (95, 100, 30),
     ):
         totals[confidence], failures[confidence] = n, f
-    calibration = testselect.fit_calibration(totals, failures)
-    assert calibration is not None
+
+    # Bands: >= 0.9, [0.6, 0.9), [0.5, 0.6), [0.5, 0.5) (empty), < 0.5.
+    assert testselect.fit_band_rates([0.9, 0.6, 0.5, 0.5], totals, failures) == [
+        pytest.approx(0.3),
+        pytest.approx(0.015),
+        pytest.approx(0.01),
+        pytest.approx(0.01),
+        pytest.approx(0.001),
+    ]
+    # An empty first band.
+    assert testselect.fit_band_rates([0.99], totals, failures)[0] == 0.0
+
+
+def test_merge_tied_bands(monkeypatch) -> None:
+    monkeypatch.setattr(testselect, "CALIBRATION_COUNTS", (1.0, 2.0, 5.0, 11.0))
+    # The bands of the counts 2 and 5 (1 and 3 runnables per push) get the same threshold, and so
+    # do the ones of the counts 1 and 2 when the first two thresholds are equal.
+    assert testselect.merge_tied_bands(
+        [0.9, 0.7, 0.7, 0.5], [0.4, 0.1, 0.02, 0.01, 0.001]
+    ) == ([0.9, 0.7, 0.5], [0.4, pytest.approx(0.04), 0.01, 0.001])
+    assert testselect.merge_tied_bands(
+        [0.9, 0.9, 0.7, 0.5], [0.4, 0.1, 0.02, 0.01, 0.001]
+    ) == ([0.9, 0.7, 0.5], [pytest.approx(0.25), 0.02, 0.01, 0.001])
+    # Without ties, the bands are unchanged.
+    assert testselect.merge_tied_bands(
+        [0.9, 0.8, 0.7, 0.5], [0.4, 0.1, 0.02, 0.01, 0.001]
+    ) == ([0.9, 0.8, 0.7, 0.5], [0.4, 0.1, 0.02, 0.01, 0.001])
+
+
+def test_calibrated_probabilities() -> None:
     model = testselect.TestGroupSelectModel()
-    model.calibration = calibration
-    probabilities = model.calibrated_probabilities(
-        {"a": 0.5, "b": 0.6, "c": 0.7, "d": 0.95, "e": 0.3, "f": 1.0, "g": 0.825}
-    )
-    assert probabilities["a"] == pytest.approx(0.01)
-    assert probabilities["b"] == probabilities["c"] == pytest.approx(0.0175)
-    assert probabilities["d"] == probabilities["f"] == pytest.approx(0.3)
-    assert probabilities["e"] == pytest.approx(0.01)
-    assert probabilities["c"] < probabilities["g"] < probabilities["d"]
-    # Without failures, or without calibration, the confidences are unchanged.
-    assert testselect.fit_calibration([10] * 101, [0] * 101) is None
-    assert testselect.TestGroupSelectModel().calibrated_probabilities({"a": 0.5}) == {
-        "a": 0.5
-    }
+    # Without calibration, the confidences are unchanged.
+    assert model.calibrated_probabilities({"a": 0.5}) == {"a": 0.5}
+
+    model.calibration = ([0.9, 0.6], [0.3, 0.02, 0.001])
+    assert model.calibrated_probabilities(
+        {"a": 0.95, "b": 0.9, "c": 0.7, "d": 0.6, "e": 0.3}
+    ) == {"a": 0.3, "b": 0.3, "c": 0.02, "d": 0.02, "e": 0.001}

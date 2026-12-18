@@ -18,6 +18,41 @@ class RunStatus(str, Enum):
     timed_out = "timed_out"
 
 
+class Source(str, Enum):
+    """Where a run was triggered from."""
+
+    ui = "ui"
+    bugzilla = "bugzilla"
+    phabricator = "phabricator"
+    github = "github"
+    slack = "slack"
+    bugbot = "bugbot"
+
+
+class IdentityProvider(str, Enum):
+    """The service an account's identity belongs to."""
+
+    google = "google"
+    bugzilla = "bugzilla"
+    phabricator = "phabricator"
+    github = "github"
+    slack = "slack"
+
+
+class Identity(BaseModel):
+    """A person on an identity provider, such as a Bugzilla or GitHub user.
+
+    `id` is their stable ID there. The others are what the provider reports
+    about them, when the caller has it.
+    """
+
+    provider: IdentityProvider
+    id: str
+    nick: str | None = None
+    name: str | None = None
+    email: str | None = None
+
+
 class RunRef(BaseModel):
     run_id: UUID
     agent: str

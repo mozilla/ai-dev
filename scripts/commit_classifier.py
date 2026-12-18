@@ -9,7 +9,6 @@ import os
 import pickle
 import re
 import subprocess
-from collections import deque
 from datetime import datetime
 from logging import INFO, basicConfig, getLogger
 from typing import cast
@@ -34,6 +33,7 @@ from bugbug.utils import (
     download_check_etag,
     download_model,
     get_secret,
+    index_url,
     to_array,
     zstd_decompress,
 )
@@ -41,8 +41,10 @@ from bugbug.utils import (
 basicConfig(level=INFO)
 logger = getLogger(__name__)
 
-URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.train_{model_name}.latest/artifacts/public/{file_name}"
-PAST_BUGS_BY_FUNCTION_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_function.json.zst"
+MODEL_DATA_INDEX_PATH = (
+    "project.bugbug.train_{model_name}.latest/artifacts/public/{file_name}"
+)
+PAST_BUGS_BY_FUNCTION_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_function.json.zst"
 PHAB_PROD = "prod"
 PHAB_DEV = "dev"
 
@@ -171,7 +173,11 @@ class CommitClassifier(object):
 
             model_data_X_path = f"{model_name}model_data_X"
             updated = download_check_etag(
-                URL.format(model_name=model_name, file_name=f"{model_data_X_path}.zst")
+                index_url(
+                    MODEL_DATA_INDEX_PATH.format(
+                        model_name=model_name, file_name=f"{model_data_X_path}.zst"
+                    )
+                )
             )
             if updated:
                 zstd_decompress(model_data_X_path)
@@ -179,7 +185,11 @@ class CommitClassifier(object):
 
             model_data_y_path = f"{model_name}model_data_y"
             updated = download_check_etag(
-                URL.format(model_name=model_name, file_name=f"{model_data_y_path}.zst")
+                index_url(
+                    MODEL_DATA_INDEX_PATH.format(
+                        model_name=model_name, file_name=f"{model_data_y_path}.zst"
+                    )
+                )
             )
             if updated:
                 zstd_decompress(model_data_y_path)
@@ -193,7 +203,8 @@ class CommitClassifier(object):
 
             past_bugs_by_function_path = "data/past_fixed_bugs_by_function.json"
             download_check_etag(
-                PAST_BUGS_BY_FUNCTION_URL, path=f"{past_bugs_by_function_path}.zst"
+                index_url(PAST_BUGS_BY_FUNCTION_INDEX_PATH),
+                path=f"{past_bugs_by_function_path}.zst",
             )
             zstd_decompress(past_bugs_by_function_path)
             assert os.path.exists(past_bugs_by_function_path)
@@ -250,7 +261,12 @@ class CommitClassifier(object):
 
         assert db.download(repository.COMMITS_DB, support_files_too=True)
 
-        latest_commit = deque(repository.get_commits(), maxlen=1).pop()
+        # Start after the last commit of the DB, not the last filtered one, or the commits after it
+        # that are filtered out (e.g. backouts) would be mined (and added to the DB) again.
+        latest_commit = repository.get_last_commit(
+            include_no_bug=True, include_backouts=True, include_ignored=True
+        )
+        assert latest_commit is not None
 
         repository.download_commits(
             self.repo_dir,
@@ -633,7 +649,8 @@ class CommitClassifier(object):
             "probs": probs[0].tolist(),
         }
         if self.model_name == "regressor":
-            results["risk_band"] = RegressorModel.find_risk_band(probs[0][1])
+            assert isinstance(self.model, RegressorModel)
+            results["risk_band"] = self.model.find_risk_band(probs[0][1])
 
         with open("results.json", "w") as f:
             json.dump(results, f)

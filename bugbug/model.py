@@ -6,16 +6,13 @@
 import logging
 import pickle
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime
+from multiprocessing import Pool
 from os import makedirs, path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
-from imblearn.metrics import (
-    classification_report_imbalanced,
-    geometric_mean_score,
-    make_index_balanced_accuracy,
-    specificity_score,
-)
 from sklearn import metrics
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import precision_recall_fscore_support
@@ -25,7 +22,7 @@ from sklearn.preprocessing import LabelEncoder
 from tabulate import tabulate
 from xgboost import XGBModel
 
-from bugbug import bugzilla, db, repository
+from bugbug import bug_snapshot, bugzilla, db, issue_snapshot, profiling, repository
 from bugbug.github import Github
 from bugbug.nlp import lemmatizing_tfidf_vectorizer
 from bugbug.utils import split_tuple_generator, to_array
@@ -55,42 +52,56 @@ def get_transformer_pipeline(pipeline: Pipeline) -> Pipeline:
     )
 
 
+# Where to roll back a training item to, before extracting its features (see
+# Model.get_rollback_point).
+RollbackPoint = Literal["creation"] | datetime | Callable[[dict], bool] | None
+
+
+def drop_vectorizers_stop_words(estimator) -> None:
+    """Drop the terms ignored by the fitted text vectorizers.
+
+    The vectorizers store the terms they ignored (e.g. because of `min_df` or
+    `max_features`) in `stop_words_`, which is only useful for introspection and
+    can make up most of the size of a pickled model.
+    """
+    if hasattr(estimator, "stop_words_"):
+        estimator.stop_words_ = None
+
+    if isinstance(estimator, Pipeline):
+        children = [step for _, step in estimator.steps]
+    else:
+        children = [
+            transformer for _, transformer, _ in getattr(estimator, "transformers_", [])
+        ]
+
+    for child in children:
+        drop_vectorizers_stop_words(child)
+
+
 def classification_report_imbalanced_values(
     y_true, y_pred, labels, target_names=None, sample_weight=None, digits=2, alpha=0.1
 ):
     """Build a classification report based on metrics used with imbalanced dataset.
 
-    Copy of imblearn.metrics.classification_report_imbalanced to have
-    access to the raw values. The code is mostly the same except the
-    formatting code and generation of the report which haven removed. Copied
-    from version 0.4.3. The original code is living here:
-    https://github.com/scikit-learn-contrib/imbalanced-learn/blob/b861b3a8e3414c52f40a953f2e0feca5b32e7460/imblearn/metrics/_classification.py#L790
+    It has the same metrics as imblearn.metrics.classification_report_imbalanced,
+    but returns the raw values and computes the specificity from the confusion
+    matrix, as imblearn ignores the sample weights in the true negatives.
     """
     labels = np.asarray(labels)
 
     if target_names is None:
         target_names = [str(label) for label in labels]
 
-    # Compute the different metrics
-    # Precision/recall/f1
     precision, recall, f1, support = precision_recall_fscore_support(
         y_true, y_pred, labels=labels, average=None, sample_weight=sample_weight
     )
-    # Specificity
-    specificity = specificity_score(
-        y_true, y_pred, labels=labels, average=None, sample_weight=sample_weight
-    )
-    # Geometric mean
-    geo_mean = geometric_mean_score(
-        y_true, y_pred, labels=labels, average=None, sample_weight=sample_weight
-    )
-    # Index balanced accuracy
-    iba_gmean = make_index_balanced_accuracy(alpha=alpha, squared=True)(
-        geometric_mean_score
-    )
-    iba = iba_gmean(
-        y_true, y_pred, labels=labels, average=None, sample_weight=sample_weight
-    )
+    (tn, fp), _ = metrics.multilabel_confusion_matrix(
+        y_true, y_pred, labels=labels, sample_weight=sample_weight
+    ).transpose(1, 2, 0)
+    specificity = np.divide(tn, tn + fp, out=np.zeros(len(labels)), where=tn + fp > 0)
+    geo_mean = np.sqrt(recall * specificity)
+    # Index balanced accuracy of the squared geometric mean.
+    iba = (1 + alpha * (recall - specificity)) * geo_mean**2
 
     result = {"targets": {}}
 
@@ -116,6 +127,22 @@ def classification_report_imbalanced_values(
     }
 
     return result
+
+
+def print_classification_report(report) -> None:
+    columns = ["precision", "recall", "specificity", "f1", "geo_mean", "iba"]
+    rows = [
+        [
+            name,
+            *(f"{values[column]:.2f}" for column in columns),
+            f"{values['support']:.0f}",
+        ]
+        for name, values in [
+            *report["targets"].items(),
+            ("avg / total", report["average"]),
+        ]
+    ]
+    print(tabulate(rows, headers=["", *columns, "support"], disable_numparse=True))
 
 
 def print_labeled_confusion_matrix(confusion_matrix, labels, is_multilabel=False):
@@ -370,16 +397,55 @@ class Model:
         """Subclasses can return boolean masks over the test set, to also report metrics on those subsets."""
         return {}
 
-    def get_sample_weights(self, y) -> np.ndarray | None:
+    def get_sample_weights(self, X, y) -> np.ndarray | None:
         """Subclasses can return a weight for each training sample, passed to the estimator."""
         return None
 
+    def get_evaluation_weights(self, X, y) -> np.ndarray | None:
+        """Subclasses can return a weight for each evaluated sample (e.g. when the labels are a sample).
+
+        The weights must only depend on the labels, as they are also computed on the
+        cross validation folds.
+        """
+        return None
+
+    def post_training(self) -> None:
+        """Subclasses can update the final model once it's trained (e.g. on the entire dataset), before it's saved."""
+
     def fit_classifier(self, X, y):
-        sample_weight = self.get_sample_weights(y)
+        sample_weight = self.get_sample_weights(X, y)
         if sample_weight is None:
             self.clf.fit(X, y)
         else:
             self.clf.fit(X, y, estimator__sample_weight=sample_weight)
+
+    def _weighted_scorer(self, score_func):
+        def scorer(estimator, X, y):
+            return score_func(
+                y, estimator.predict(X), sample_weight=self.get_evaluation_weights(X, y)
+            )
+
+        return scorer
+
+    def get_rollback_point(self, item: Any, label: Any) -> RollbackPoint:
+        """Return the point a training item should be rolled back to.
+
+        Subclasses can override this to train on the items as they were at some
+        point in the past (e.g. when the models are applied to them), instead of
+        their current state. Items are only rolled back for training, not when
+        they are classified.
+
+        The point is either "creation", a datetime (the item is rolled back to its
+        state right before that moment), or a function returning True for the
+        change to roll back to. None means no rollback.
+        """
+        return None
+
+    def rollback_training_items(
+        self, items: Iterable[tuple[Any, Any]]
+    ) -> Iterable[tuple[Any, Any]]:
+        """Roll back the training items (see get_rollback_point)."""
+        return items
 
     def get_labels(self) -> tuple[dict[Any, Any], list[Any]]:
         """Subclasses implement their own function to gather labels."""
@@ -390,7 +456,9 @@ class Model:
         self.class_names = sort_class_names(self.class_names)
 
         # Get items and labels, filtering out those for which we have no labels.
-        X_gen, y = split_tuple_generator(lambda: self.items_gen(classes))
+        X_gen, y = split_tuple_generator(
+            lambda: self.rollback_training_items(self.items_gen(classes))
+        )
 
         # Extract features from the items.
         X = self.extraction_pipeline.transform(X_gen)
@@ -419,8 +487,32 @@ class Model:
             if len(self.class_names) == 2:
                 scorings += ["precision", "recall"]
 
+            # The folds are weighted like the final model (see fit_classifier); the
+            # weights are computed once on the whole training set and split with it.
+            cv_y = self.le.transform(y_train)
+            sample_weight = self.get_sample_weights(X_train, cv_y)
+            scoring: Any = scorings
+            if self.get_evaluation_weights(X_train, cv_y) is not None:
+                scoring = {
+                    name: self._weighted_scorer(score_func)
+                    for name, score_func in (
+                        ("accuracy", metrics.accuracy_score),
+                        ("precision", metrics.precision_score),
+                        ("recall", metrics.recall_score),
+                    )
+                    if name in scorings
+                }
             scores = cross_validate(
-                self.clf, X_train, self.le.transform(y_train), scoring=scorings, cv=5
+                self.clf,
+                X_train,
+                cv_y,
+                scoring=scoring,
+                cv=5,
+                params=(
+                    {"estimator__sample_weight": sample_weight}
+                    if sample_weight is not None
+                    else None
+                ),
             )
 
             logger.info("Cross Validation scores:")
@@ -494,9 +586,14 @@ class Model:
         y_pred = self.clf.predict(X_train)
         y_pred = self.le.inverse_transform(y_pred)
         if not is_multilabel:
-            print(
-                classification_report_imbalanced(
-                    y_train, y_pred, labels=self.class_names
+            print_classification_report(
+                classification_report_imbalanced_values(
+                    y_train,
+                    y_pred,
+                    labels=self.class_names,
+                    sample_weight=self.get_evaluation_weights(
+                        X_train, self.le.transform(y_train)
+                    ),
                 )
             )
 
@@ -510,22 +607,25 @@ class Model:
                 "The predictions should be multilabel"
             )
 
+        test_weight = None
         logger.info("No confidence threshold - %d classified", len(y_test))
         if is_multilabel:
             confusion_matrix = metrics.multilabel_confusion_matrix(y_test, y_pred)
         else:
+            test_weight = self.get_evaluation_weights(X_test, self.le.transform(y_test))
+            if test_weight is not None:
+                logger.info(
+                    "The metrics are weighted, the counts are estimates of the actual ones"
+                )
+
             confusion_matrix = metrics.confusion_matrix(
-                y_test, y_pred, labels=self.class_names
+                y_test, y_pred, labels=self.class_names, sample_weight=test_weight
             )
 
-            print(
-                classification_report_imbalanced(
-                    y_test, y_pred, labels=self.class_names
-                )
-            )
             report = classification_report_imbalanced_values(
-                y_test, y_pred, labels=self.class_names
+                y_test, y_pred, labels=self.class_names, sample_weight=test_weight
             )
+            print_classification_report(report)
 
             tracking_metrics["report"] = report
 
@@ -533,7 +633,10 @@ class Model:
                 logger.info(
                     "%s: accuracy %.4f (%d items)",
                     name,
-                    np.mean(y_pred[mask] == y_test[mask]),
+                    np.average(
+                        y_pred[mask] == y_test[mask],
+                        weights=None if test_weight is None else test_weight[mask],
+                    ),
                     mask.sum(),
                 )
 
@@ -599,12 +702,14 @@ class Model:
                     y_test.astype(str),
                     y_pred_filter.astype(str),
                     labels=confidence_class_names,
+                    sample_weight=test_weight,
                 )
-                print(
-                    classification_report_imbalanced(
+                print_classification_report(
+                    classification_report_imbalanced_values(
                         y_test.astype(str),
                         y_pred_filter.astype(str),
                         labels=confidence_class_names,
+                        sample_weight=test_weight,
                     )
                 )
 
@@ -612,8 +717,11 @@ class Model:
                 # prediction above the threshold as having precision 0, which
                 # makes precision look lower as the threshold increases. Those
                 # classes only affect recall, so compute the actual values.
-                classified = y_pred_filter.astype(str) != "__NOT_CLASSIFIED__"
-                correct = (y_pred_filter.astype(str) == y_test.astype(str)) & classified
+                weight = np.ones(len(y_test)) if test_weight is None else test_weight
+                classified = (
+                    y_pred_filter.astype(str) != "__NOT_CLASSIFIED__"
+                ) * weight
+                correct = (y_pred_filter.astype(str) == y_test.astype(str)) * classified
                 subsets = {
                     "All items": np.ones(len(y_test), dtype=bool),
                     **self.get_test_subsets(),
@@ -623,7 +731,7 @@ class Model:
                         "%s: precision of classified items: %.4f, recall: %.4f",
                         name,
                         correct[mask].sum() / max(classified[mask].sum(), 1),
-                        correct[mask].sum() / max(mask.sum(), 1),
+                        correct[mask].sum() / max(weight[mask].sum(), 1),
                     )
             print_labeled_confusion_matrix(
                 confusion_matrix, confidence_class_names, is_multilabel=is_multilabel
@@ -641,6 +749,8 @@ class Model:
 
             self.fit_classifier(X_train, self.le.transform(y_train))
 
+        self.post_training()
+
         model_directory = self.__class__.__name__.lower()
         makedirs(model_directory, exist_ok=True)
 
@@ -654,6 +764,8 @@ class Model:
             hyperparameters = estimator.get_params()
             estimator = estimator.__class__(**hyperparameters)
         self.clf.steps.append((step_name, estimator))
+
+        drop_vectorizers_stop_words(self.clf)
 
         model_path = path.join(model_directory, "model.pkl")
         with open(model_path, "wb") as f:
@@ -680,12 +792,16 @@ class Model:
             if model_class is not None and model_class.load is not Model.load:
                 return model_class.load(model_directory)
 
-        with open(model_path, "rb") as f:
+        with (
+            open(model_path, "rb") as f,
+            profiling.marker("Model", f"unpickle {model_path}"),
+        ):
             model = pickle.load(f)
 
         xgboost_model_path = path.join(model_directory, "xgboost.ubj")
         if path.exists(xgboost_model_path):
-            model.clf.named_steps["estimator"].load_model(xgboost_model_path)
+            with profiling.marker("Model", f"load {xgboost_model_path}"):
+                model.clf.named_steps["estimator"].load_model(xgboost_model_path)
 
         return model
 
@@ -725,8 +841,12 @@ class Model:
 
         assert isinstance(items[0], (dict, tuple))
 
-        X = self.extraction_pipeline.transform(lambda: items)
-        classes = self.clf.predict_proba(X) if probabilities else self.clf.predict(X)
+        with profiling.marker("Model", f"extract the features of {len(items)} items"):
+            X = self.extraction_pipeline.transform(lambda: items)
+        with profiling.marker("Model", f"predict {len(items)} items"):
+            classes = (
+                self.clf.predict_proba(X) if probabilities else self.clf.predict(X)
+            )
 
         classes = self.overwrite_classes(items, classes, probabilities)
 
@@ -794,6 +914,17 @@ class Model:
         return {}
 
 
+def _rollback_bug(bug_label_point):
+    bug, label, point = bug_label_point
+    if point == "creation":
+        bug = bug_snapshot.rollback(bug)
+    elif isinstance(point, datetime):
+        bug = bug_snapshot.rollback(bug, before=point)
+    elif point is not None:
+        bug = bug_snapshot.rollback(bug, when=point)
+    return bug, label
+
+
 class BugModel(Model):
     def __init__(self, lemmatization=False, commit_data=False):
         Model.__init__(self, lemmatization)
@@ -829,6 +960,23 @@ class BugModel(Model):
                     bug["commits"] = []
 
             yield bug, classes[bug_id]
+
+    def rollback_training_items(self, items):
+        if type(self).get_rollback_point is Model.get_rollback_point:
+            return items
+
+        return self._rollback_bugs(items)
+
+    def _rollback_bugs(self, items) -> Iterator[tuple[Any, Any]]:
+        with Pool() as p:
+            yield from p.imap(
+                _rollback_bug,
+                (
+                    (bug, label, self.get_rollback_point(bug, label))
+                    for bug, label in items
+                ),
+                chunksize=256,
+            )
 
 
 class CommitModel(Model):
@@ -884,6 +1032,14 @@ class IssueModel(Model):
                 continue
 
             yield issue, classes[issue_number]
+
+    def rollback_training_items(self, items):
+        for issue, label in items:
+            point = self.get_rollback_point(issue, label)
+            if point is not None:
+                assert point == "creation", "Issues can only be rolled back to creation"
+                issue = issue_snapshot.rollback(issue)
+            yield issue, label
 
 
 class CommentModel(Model):

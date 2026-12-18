@@ -4,6 +4,7 @@
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import argparse
+import base64
 import collections
 import concurrent.futures
 import copy
@@ -13,25 +14,29 @@ import json
 import logging
 import math
 import multiprocessing as mp
+import multiprocessing.util
 import os
 import pickle
 import re
 import shelve
+import shutil
 import subprocess
 import sys
 import threading
 from datetime import datetime
 from functools import lru_cache
-from typing import Collection, Iterable, Iterator, NamedTuple, NewType, Set, Union
+from typing import Collection, Iterable, Iterator, NamedTuple, NewType, Set
 
 import hglib
 import lmdb
+import orjson
 import requests
 import rs_parsepatch
 import tenacity
+from dateutil.relativedelta import relativedelta
 from tqdm import tqdm
 
-from bugbug import db, rust_code_analysis_server, utils
+from bugbug import db, profiling, rust_code_analysis_server, utils
 from bugbug.utils import LMDBDict, zstd_decompress
 
 logger = logging.getLogger(__name__)
@@ -48,8 +53,10 @@ COMMITS_DB = "data/commits.json"
 COMMIT_EXPERIENCES_DB = "commit_experiences.lmdb.tar.zst"
 db.register(
     COMMITS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_commits.latest/artifacts/public/commits.json.zst",
-    24,
+    utils.lazy_index_url(
+        "project.bugbug.data_commits.latest/artifacts/public/commits.json.zst"
+    ),
+    26,
     [COMMIT_EXPERIENCES_DB],
 )
 
@@ -61,6 +68,11 @@ REPO_DIR = None
 
 EXPERIENCE_TIMESPAN = 90
 EXPERIENCE_TIMESPAN_TEXT = f"{EXPERIENCE_TIMESPAN}_days"
+
+# How far back to recompute the backout and ignore information of already mined
+# commits. Backouts and .hg-annotate-ignore-revs entries usually land within days
+# or weeks of the commit they refer to.
+REFRESH_MONTHS = 6
 
 SOURCE_CODE_TYPES_TO_EXT = {
     "Assembly": [".asm", ".S"],
@@ -315,6 +327,185 @@ def get_commits(
     )
 
 
+# How many commits get_last_commit reads from the end of the commits DB before falling back to
+# reading all of them.
+LAST_COMMIT_RECENT_COMMITS = 256
+
+
+def get_last_commit(
+    include_no_bug: bool = False,
+    include_backouts: bool = False,
+    include_ignored: bool = False,
+) -> CommitDict | None:
+    """Return the last commit that get_commits would return, or None if it would return none.
+
+    Only the end of the commits DB is read, unless none of the last commits passes the filters.
+    """
+    filters = {
+        "include_no_bug": include_no_bug,
+        "include_backouts": include_backouts,
+        "include_ignored": include_ignored,
+    }
+
+    recent_commits = db.read_last(COMMITS_DB, LAST_COMMIT_RECENT_COMMITS)
+    last_commit = collections.deque(filter_commits(recent_commits, **filters), maxlen=1)
+    # If fewer commits than requested were read, the whole DB was read.
+    if not last_commit and len(recent_commits) == LAST_COMMIT_RECENT_COMMITS:
+        logger.info("None of the last commits passes the filters, reading all commits")
+        last_commit = collections.deque(get_commits(**filters), maxlen=1)
+
+    return last_commit[0] if last_commit else None
+
+
+# The offset of each commit in the commits DB, by node, and the nodes of the commits of each bug (by
+# "bug:<id>" keys, see _get_bug_key), to find them without reading the whole DB.
+COMMITS_INDEX_DB = "data/commits_index.lmdb"
+# The size of the part of the commits DB which is indexed.
+COMMITS_INDEX_SIZE_KEY = b"$indexed_size$"
+# The serialized commits start with their node, followed by their author and bug ID (see
+# Commit.to_dict). The key can't be found inside the author, as its quotes are escaped.
+COMMIT_LINE_PREFIX = b'{"node":"'
+COMMIT_BUG_ID_KEY = b',"bug_id":'
+COMMITS_INDEX_BLOCK_SIZE = 16 * 1024 * 1024
+
+
+def _get_bug_key(bug_id: int) -> bytes:
+    return b"bug:%d" % bug_id
+
+
+def _split_nodes(nodes: bytes) -> list[bytes]:
+    return [nodes[i : i + 40] for i in range(0, len(nodes), 40)]
+
+
+def _parse_commit_line(line: bytes) -> tuple[bytes, int | None]:
+    """Get the node and the bug ID of a serialized commit, without parsing it whole if possible."""
+    if line.startswith(COMMIT_LINE_PREFIX):
+        bug_id_start = line.find(COMMIT_BUG_ID_KEY)
+        if bug_id_start != -1:
+            value_start = bug_id_start + len(COMMIT_BUG_ID_KEY)
+            value_end = line.find(b",", value_start)
+            value = line[value_start : value_end if value_end != -1 else -1]
+            node_start = len(COMMIT_LINE_PREFIX)
+            return (
+                line[node_start : node_start + 40],
+                None if value == b"null" else int(value),
+            )
+
+    commit = orjson.loads(line)
+    return commit["node"].encode("ascii"), commit.get("bug_id")
+
+
+@profiling.marker("Commits DB", "update the index")
+def _update_commits_index(index: LMDBDict) -> None:
+    # The offset in the DB of the start of `pending`, the part of the DB read but not indexed yet.
+    pos = int(bytes(index.get(COMMITS_INDEX_SIZE_KEY, b"0")))
+    pending = b""
+
+    with open(COMMITS_DB, "rb") as f:
+        f.seek(pos)
+        # The DB is read in blocks, as mapping it in memory would make it count as used memory.
+        while block := f.read(COMMITS_INDEX_BLOCK_SIZE):
+            pending += block
+            start = 0
+            # Only the complete lines are indexed, in case the DB is being written to.
+            while (end := pending.find(b"\n", start)) != -1:
+                node, bug_id = _parse_commit_line(pending[start:end])
+                index[node] = str(pos + start).encode("ascii")
+                if bug_id is not None:
+                    bug_key = _get_bug_key(bug_id)
+                    index[bug_key] = bytes(index.get(bug_key, b"")) + node
+                start = end + 1
+            pending = pending[start:]
+            pos += start
+
+    index[COMMITS_INDEX_SIZE_KEY] = str(pos).encode("ascii")
+
+
+def delete_commits_index() -> None:
+    """Delete the index of the commits DB, which is wrong once the DB is rewritten."""
+    shutil.rmtree(COMMITS_INDEX_DB, ignore_errors=True)
+
+
+def update_commits_index() -> None:
+    """Index the commits added to the commits DB since the last update."""
+    index = LMDBDict(COMMITS_INDEX_DB)
+    try:
+        _update_commits_index(index)
+    finally:
+        index.close()
+
+
+@profiling.marker("Commits DB", "find the offsets")
+def _get_commits_offsets(nodes: Iterable[str]) -> dict[str, int]:
+    """Return the offsets in the commits DB of the commits among `nodes` which are in it.
+
+    The index of the DB is updated first with the commits added to the DB since the last update.
+    """
+    if not os.path.exists(COMMITS_DB):
+        return {}
+
+    index = LMDBDict(COMMITS_INDEX_DB)
+    try:
+        _update_commits_index(index)
+        return {
+            node: int(bytes(offset))
+            for node in nodes
+            if (offset := index.get(node.encode("ascii"))) is not None
+        }
+    finally:
+        index.close()
+
+
+def get_bug_nodes_in_db(bug_ids: Iterable[int]) -> dict[int, list[str]]:
+    """Return the nodes of the commits of each of `bug_ids` which are in the commits DB.
+
+    The nodes are in the order of the DB. The index of the DB is updated first with the commits
+    added to the DB since the last update.
+    """
+    if not os.path.exists(COMMITS_DB):
+        return {bug_id: [] for bug_id in bug_ids}
+
+    index = LMDBDict(COMMITS_INDEX_DB)
+    try:
+        _update_commits_index(index)
+        return {
+            bug_id: [
+                node.decode("ascii")
+                for node in _split_nodes(bytes(index.get(_get_bug_key(bug_id), b"")))
+            ]
+            for bug_id in bug_ids
+        }
+    finally:
+        index.close()
+
+
+def get_nodes_in_db(nodes: Iterable[str]) -> set[str]:
+    """Return the commits among `nodes` which are in the commits DB."""
+    return set(_get_commits_offsets(nodes))
+
+
+def get_commits_from_db(nodes: Iterable[str]) -> dict[str, CommitDict]:
+    """Return the commits among `nodes` which are already in the commits DB, by node.
+
+    These commits can't be mined again (with save=False), as their experience features would be
+    calculated after the ones of the commits pushed after them, which are in the experiences DB.
+    The commits are found through an index of the DB.
+    """
+    offsets = _get_commits_offsets(nodes)
+    if not offsets:
+        return {}
+
+    commits: dict[str, CommitDict] = {}
+    with open(COMMITS_DB, "rb") as f:
+        for node, offset in offsets.items():
+            f.seek(offset)
+            commit = orjson.loads(f.readline())
+            assert commit["node"] == node, f"The commits index is wrong for {node}"
+            commits[node] = commit
+
+    return commits
+
+
 def get_revision_id(commit: CommitDict) -> int | None:
     match = PHABRICATOR_REVISION_REGEX.search(commit["desc"])
     if not match:
@@ -323,10 +514,14 @@ def get_revision_id(commit: CommitDict) -> int | None:
 
 
 def _init_process(repo_dir: str) -> None:
-    global HG, REPO_DIR
+    global HG, REPO_DIR, code_analysis_server
     REPO_DIR = repo_dir
     HG = hglib.open(REPO_DIR)
     get_component_mapping()
+    # Each process has its own server, so that its requests don't wait for the analyses
+    # of other processes, and it can restart the server when it crashes.
+    code_analysis_server = rust_code_analysis_server.RustCodeAnalysisServer(1)
+    multiprocessing.util.Finalize(None, code_analysis_server.terminate, exitpriority=0)
 
 
 def _init_thread(repo_dir: str) -> None:
@@ -668,6 +863,9 @@ def set_commit_metrics(
     before_metrics: dict,
     after_metrics: dict,
 ) -> None:
+    previous_totals = {
+        metric: commit.metrics[f"{metric}_total"] for metric in METRIC_NAMES
+    }
     try:
         get_space_metrics(commit.metrics, after_metrics["spaces"])
     except AnalysisException:
@@ -686,11 +884,12 @@ def set_commit_metrics(
             "rust-code-analysis error on commit %s, path %s", commit.node, path
         )
 
-    commit.metrics_diff = {
-        f"{metric}_total": commit.metrics[f"{metric}_total"]
-        - before_metrics_dict[f"{metric}_total"]
-        for metric in METRIC_NAMES
-    }
+    # The metrics of the commit are the sum of the metrics of its files, so the
+    # difference is accumulated over the files too.
+    for metric in METRIC_NAMES:
+        commit.metrics_diff[f"{metric}_total"] += (
+            commit.metrics[f"{metric}_total"] - previous_totals[metric]
+        ) - before_metrics_dict[f"{metric}_total"]
 
     touched_functions = get_touched_functions(
         after_metrics["spaces"],
@@ -849,7 +1048,7 @@ def transform(hg: hglib.client, repo_dir: str, commit: Commit) -> Commit:
                             try:
                                 before = hg.cat(
                                     [os.path.join(repo_dir, path).encode("utf-8")],
-                                    rev=commit.node.encode("ascii"),
+                                    rev=f"{commit.node}^".encode("ascii"),
                                 )
 
                                 before_metrics = code_analysis_server.metrics(
@@ -935,7 +1134,7 @@ def hg_log(
     if len(revs) == 0:
         return tuple()
 
-    template = "{node}\\0{author}\\0{desc}\\0{bug}\\0{backedoutby}\\0{author|email}\\0{pushdate|hgdate}\\0{reviewers}\\0{backsoutnodes}\\0"
+    template = "{node}\\0{author}\\0{desc}\\0{bug}\\0{backedoutby}\\0{author|email}\\0{firstpushdate|hgdate}\\0{reviewers}\\0{backsoutnodes}\\0"
 
     args = hglib.util.cmdbuilder(
         b"log",
@@ -944,7 +1143,8 @@ def hg_log(
         rev=revs,
         branch=branch,
     )
-    x = hg.rawcommand(args)
+    with profiling.marker("hg", f"log {len(revs)} revisions"):
+        x = hg.rawcommand(args)
     out = x.split(b"\x00")[:-1]
 
     commits = []
@@ -1035,13 +1235,33 @@ def get_revs(hg, rev_start=0, rev_end="default"):
     return x.splitlines()
 
 
+def get_new_revs(hg: hglib.client, base: str, head: str) -> list[bytes]:
+    """Get the non-merge commits on the default branch which are ancestors of `head`, but not of `base`.
+
+    Unlike the commits after `base` by revision number, these don't include the commits from other
+    repositories pulled in the same clone (e.g. try).
+    """
+    args = hglib.util.cmdbuilder(
+        b"log",
+        template="{node}\n",
+        no_merges=True,
+        branch="default",
+        rev=f"::{head} - ::{base}",
+    )
+    return hg.rawcommand(args).splitlines()
+
+
 class Experiences:
     def __init__(self, save):
         self.save = save
 
+        self.lmdb_experiences: LMDBDict | None = None
         try:
+            self.lmdb_experiences = LMDBDict(
+                "data/commit_experiences.lmdb", readonly=not save
+            )
             self.db_experiences = shelve.Shelf(
-                LMDBDict("data/commit_experiences.lmdb", readonly=not save),
+                self.lmdb_experiences,
                 protocol=pickle.DEFAULT_PROTOCOL,
                 writeback=save,
             )
@@ -1053,6 +1273,16 @@ class Experiences:
 
         if not save:
             self.mem_experiences = {}
+
+    def close(self, commit: bool = True) -> None:
+        """Close the DB, saving the experiences, or discarding them when `commit` is False."""
+        if self.lmdb_experiences is None:
+            return
+        if not commit:
+            # The shelf would otherwise write back the experiences it cached.
+            self.db_experiences.cache.clear()
+            self.lmdb_experiences.close(commit=False)
+        self.db_experiences.close()
 
     def __contains__(self, key):
         if self.save:
@@ -1077,12 +1307,34 @@ class Experiences:
             self.mem_experiences[key] = value
 
 
+@profiling.marker("Mining", "calculate experiences")
 def calculate_experiences(
     commits: Collection[Commit], first_pushdate: datetime, save: bool = True
 ) -> None:
-    logger.info("Analyzing seniorities from %d commits...", len(commits))
+    # The experiences can only be updated in the order of the push dates, while the commits can be
+    # in a different order: e.g. in a clone of autoland, which starts from a bundle of
+    # mozilla-central, the commits landed directly on mozilla-central can come before the autoland
+    # commits merged after them into mozilla-central, while they were pushed later to autoland.
+    # The sort is stable, so the commits pushed together keep their order.
+    commits = sorted(commits, key=lambda commit: commit.pushdate)
 
     experiences = Experiences(save)
+    try:
+        _calculate_experiences(experiences, commits, first_pushdate)
+    except Exception:
+        # Close the DB right away, as the exception can be kept (e.g. by Sentry) with the frames
+        # referencing it, and LMDB can't open it again in the process (or its forks) until then.
+        # Without saving the experiences of the commits before the failure, as they aren't added
+        # to the commits DB, so they'll be counted again when they are mined again.
+        experiences.close(commit=False)
+        raise
+    experiences.close()
+
+
+def _calculate_experiences(
+    experiences: Experiences, commits: Collection[Commit], first_pushdate: datetime
+) -> None:
+    logger.info("Analyzing seniorities from %d commits...", len(commits))
 
     for commit in tqdm(commits):
         key = f"first_commit_time${commit.author}"
@@ -1104,28 +1356,39 @@ def calculate_experiences(
         return f"{exp_type}${commit_type}${item}"
 
     def get_experience(
-        exp_type: str, commit_type: str, item: str, day: int, default: Union[int, tuple]
+        exp_type: str, commit_type: str, item: str, day: int
     ) -> utils.ExpQueue:
         key = get_key(exp_type, commit_type, item)
         try:
             return experiences[key]
         except KeyError:
-            queue = utils.ExpQueue(day, EXPERIENCE_TIMESPAN + 1, default)
+            queue = utils.ExpQueue(day, EXPERIENCE_TIMESPAN + 1, 0)
             experiences[key] = queue
             return queue
+
+    def get_complex_experience(
+        exp_type: str, commit_type: str, item: str, day: int
+    ) -> utils.ExpCommits:
+        key = get_key(exp_type, commit_type, item)
+        try:
+            return experiences[key]
+        except KeyError:
+            exp_commits = utils.ExpCommits(day, EXPERIENCE_TIMESPAN + 1)
+            experiences[key] = exp_commits
+            return exp_commits
 
     def update_experiences(
         experience_type: str, day: int, items: Collection[str]
     ) -> None:
         for commit_type in ("", "backout"):
             exp_queues = tuple(
-                get_experience(experience_type, commit_type, item, day, 0)
+                get_experience(experience_type, commit_type, item, day)
                 for item in items
             )
             total_exps = tuple(exp_queues[i][day] for i in range(len(items)))
             timespan_exps = tuple(
                 exp - exp_queues[i][day - EXPERIENCE_TIMESPAN]
-                for exp, i in zip(total_exps, range(len(items)))
+                for exp, i in zip(total_exps, range(len(items)), strict=True)
             )
 
             total_exps_sum = sum(total_exps)
@@ -1162,57 +1425,50 @@ def calculate_experiences(
         experience_type: str, day: int, items: Collection[str]
     ) -> None:
         for commit_type in ("", "backout"):
-            exp_queues = tuple(
-                get_experience(experience_type, commit_type, item, day, tuple())
+            exp_commits = tuple(
+                get_complex_experience(experience_type, commit_type, item, day)
                 for item in items
             )
-            all_commit_lists = tuple(exp_queues[i][day] for i in range(len(items)))
-            before_commit_lists = tuple(
-                exp_queues[i][day - EXPERIENCE_TIMESPAN] for i in range(len(items))
-            )
-            timespan_commit_lists = tuple(
-                commit_list[len(before_commit_list) :]
-                for commit_list, before_commit_list in zip(
-                    all_commit_lists, before_commit_lists
-                )
+            all_counts = tuple(c.counts[day] for c in exp_commits)
+            before_counts = tuple(
+                c.counts[day - EXPERIENCE_TIMESPAN] for c in exp_commits
             )
 
-            all_commits = set(sum(all_commit_lists, tuple()))
-            timespan_commits = set(sum(timespan_commit_lists, tuple()))
+            timespan_counts = tuple(
+                count - before_count
+                for count, before_count in zip(all_counts, before_counts, strict=True)
+            )
+
+            all_commits = set().union(
+                *(
+                    c.commits[:count]
+                    for c, count in zip(exp_commits, all_counts, strict=True)
+                )
+            )
+            timespan_commits = set().union(
+                *(
+                    c.commits[before_count:count]
+                    for c, before_count, count in zip(
+                        exp_commits, before_counts, all_counts, strict=True
+                    )
+                )
+            )
 
             commit.set_experience(
                 experience_type,
                 commit_type,
                 "total",
                 len(all_commits),
-                max(
-                    (len(all_commit_list) for all_commit_list in all_commit_lists),
-                    default=0,
-                ),
-                min(
-                    (len(all_commit_list) for all_commit_list in all_commit_lists),
-                    default=0,
-                ),
+                max(all_counts, default=0),
+                min(all_counts, default=0),
             )
             commit.set_experience(
                 experience_type,
                 commit_type,
                 EXPERIENCE_TIMESPAN_TEXT,
                 len(timespan_commits),
-                max(
-                    (
-                        len(timespan_commit_list)
-                        for timespan_commit_list in timespan_commit_lists
-                    ),
-                    default=0,
-                ),
-                min(
-                    (
-                        len(timespan_commit_list)
-                        for timespan_commit_list in timespan_commit_lists
-                    ),
-                    default=0,
-                ),
+                max(timespan_counts, default=0),
+                min(timespan_counts, default=0),
             )
 
             # We don't want to consider backed out commits when calculating normal experiences.
@@ -1222,8 +1478,8 @@ def calculate_experiences(
                 or commit_type == "backout"
                 and commit.backedoutby
             ):
-                for i in range(len(items)):
-                    exp_queues[i][day] = all_commit_lists[i] + (commit.node,)
+                for c in exp_commits:
+                    c.append(day, commit.node)
 
     for commit in tqdm(commits):
         # The push date is unreliable, e.g. 4d0e3037210dd03bdb21964a6a8c2e201c45794b was pushed after
@@ -1261,41 +1517,78 @@ def calculate_experiences(
             update_complex_experiences("component", day, commit.components)
 
 
-def set_commits_to_ignore(
-    hg: hglib.client, repo_dir: str, commits: Iterable[Commit]
-) -> None:
+def get_ignore_revs(hg: hglib.client, repo_dir: str) -> set[str]:
+    """Get the revisions in .hg-annotate-ignore-revs on the default branch.
+
+    Reading the file reads the manifest of the revision, which takes seconds on mozilla-central
+    (its delta chains are very long), while finding the last revision modifying it is fast: the
+    file is only read again when it changed.
+    """
+    path = os.path.join(repo_dir, ".hg-annotate-ignore-revs")
+    with profiling.marker("hg", "find the last change of .hg-annotate-ignore-revs"):
+        last_rev = hg.rawcommand(
+            hglib.util.cmdbuilder(
+                b"log", rev=f'last(filelog("{path}") and ::default)', template="{node}"
+            )
+        )
+    return _read_ignore_revs(repo_dir, last_rev)
+
+
+@lru_cache(maxsize=1)
+def _read_ignore_revs(repo_dir: str, last_rev: bytes) -> set[str]:
+    # `last_rev` (the last revision modifying the file) is only used as the cache key.
+    with (
+        hglib.open(repo_dir) as hg,
+        profiling.marker("hg", "cat .hg-annotate-ignore-revs"),
+    ):
+        ignore_revs_content = hg.cat(
+            [os.path.join(repo_dir, ".hg-annotate-ignore-revs").encode("ascii")],
+            rev=b"default",
+        ).decode("utf-8")
+    return set(line[:40] for line in ignore_revs_content.splitlines())
+
+
+def is_ignored(node: str, desc: str, ignore_revs: set[str]) -> bool:
     # Skip commits which are in .hg-annotate-ignore-revs or which have
     # 'ignore-this-changeset' in their description (mostly consisting of very
     # large and not meaningful formatting changes).
-    ignore_revs_content = hg.cat(
-        [os.path.join(repo_dir, ".hg-annotate-ignore-revs").encode("ascii")],
-        rev=b"default",
-    ).decode("utf-8")
-    ignore_revs = set(line[:40] for line in ignore_revs_content.splitlines())
+    return node in ignore_revs or "ignore-this-changeset" in desc
+
+
+def set_commits_to_ignore(
+    hg: hglib.client, repo_dir: str, commits: Iterable[Commit]
+) -> None:
+    ignore_revs = get_ignore_revs(hg, repo_dir)
 
     for commit in commits:
-        commit.ignored = (
-            commit.node in ignore_revs or "ignore-this-changeset" in commit.desc
-        )
+        commit.ignored = is_ignored(commit.node, commit.desc, ignore_revs)
 
 
 def download_coverage_mapping() -> None:
+    # The DB is built from the whole file, which is large, so only when it changes.
+    is_built = os.path.exists("data/coverage_mapping.lmdb")
     commit_to_coverage = get_coverage_mapping(False)
 
     try:
-        utils.download_check_etag(
-            "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
-            "data/coverage_mapping.json.zst",
-        )
+        if (
+            utils.download_check_etag(
+                "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
+                "data/coverage_mapping.json.zst",
+            )
+            or not is_built
+        ):
+            zstd_decompress("data/coverage_mapping.json")
+            assert os.path.exists("data/coverage_mapping.json")
 
-        zstd_decompress("data/coverage_mapping.json")
-        assert os.path.exists("data/coverage_mapping.json")
+            with open("data/coverage_mapping.json", "r") as f:
+                data = json.load(f)
 
-        with open("data/coverage_mapping.json", "r") as f:
-            data = json.load(f)
-
-        for commit_hash, commit_stats in data.items():
-            commit_to_coverage[commit_hash.encode("utf-8")] = pickle.dumps(commit_stats)
+            for commit_hash, commit_stats in data.items():
+                commit_to_coverage[commit_hash.encode("utf-8")] = pickle.dumps(
+                    commit_stats
+                )
+        else:
+            logger.info("The commit->coverage mapping didn't change")
     except requests.exceptions.HTTPError as e:
         logger.error("Failure downloading commit->coverage mapping %s", e)
 
@@ -1317,6 +1610,7 @@ def close_coverage_mapping() -> None:
     commit_to_coverage = None
 
 
+@profiling.marker("Mining", "set the coverage")
 def set_commit_coverage(commits: Iterable[CommitDict]) -> None:
     commit_to_coverage = get_coverage_mapping(True)
 
@@ -1342,18 +1636,26 @@ def set_commit_coverage(commits: Iterable[CommitDict]) -> None:
 
 
 def download_component_mapping():
+    # The DB is built from the whole file, which is large, so only when it changes.
+    is_built = os.path.exists("data/component_mapping.lmdb")
     path_to_component = get_component_mapping(False)
 
-    utils.download_check_etag(
-        "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-central.latest.source.source-bugzilla-info/artifacts/public/components.json",
-        "data/component_mapping.json",
-    )
+    if (
+        utils.download_check_etag(
+            "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/gecko.v2.mozilla-central.latest.source.source-bugzilla-info/artifacts/public/components.json",
+            "data/component_mapping.json",
+        )
+        or not is_built
+    ):
+        with open("data/component_mapping.json", "r") as f:
+            data = json.load(f)
 
-    with open("data/component_mapping.json", "r") as f:
-        data = json.load(f)
-
-    for path, component in data.items():
-        path_to_component[path.encode("utf-8")] = "::".join(component).encode("utf-8")
+        for path, component in data.items():
+            path_to_component[path.encode("utf-8")] = "::".join(component).encode(
+                "utf-8"
+            )
+    else:
+        logger.info("The file->component mapping didn't change")
 
     close_component_mapping()
 
@@ -1415,6 +1717,7 @@ def hg_log_multi(
 
 
 @lru_cache(maxsize=None)
+@profiling.marker("Mining", "first pushdate")
 def get_first_pushdate(repo_dir):
     with hglib.open(repo_dir) as hg:
         commits = hg_log(hg, [b"0"])
@@ -1462,11 +1765,12 @@ def download_commits(
         # we'll pay the cost of starting multiple threads for nothing.
         use_single_process = len(revs) < threads_num
 
-        if not use_single_process:
-            logger.info("Using %d processes...", os.cpu_count())
-            commits = hg_log_multi(repo_dir, revs, branch)
-        else:
-            commits = hg_log(hg, revs, branch)
+        with profiling.marker("Mining", f"log {len(revs)} revisions"):
+            if not use_single_process:
+                logger.info("Using %d processes...", os.cpu_count())
+                commits = hg_log_multi(repo_dir, revs, branch)
+            else:
+                commits = hg_log(hg, revs, branch)
 
         set_commits_to_ignore(hg, repo_dir, commits)
 
@@ -1477,28 +1781,44 @@ def download_commits(
         global code_analysis_server
 
         if not use_single_process:
-            code_analysis_server = rust_code_analysis_server.RustCodeAnalysisServer()
-
             with concurrent.futures.ProcessPoolExecutor(
                 initializer=_init_process,
                 initargs=(repo_dir,),
-                # Fixing https://github.com/mozilla/bugbug/issues/3131
+                # Fixing https://github.com/mozilla/ai-dev/issues/3131
                 mp_context=mp.get_context("fork"),
             ) as executor:
-                commits_iter = executor.map(_transform, commits, chunksize=64)
-                commits_iter = tqdm(commits_iter, total=commits_num)
-                commits = tuple(commits_iter)
+                # The chunk size balances two things:
+                # - exporting a patch is much faster when its parent's manifest is the one hg
+                #   has cached, i.e. when the previous commit mined by the process is its
+                #   parent, so chunks of contiguous commits should not be too small (only the
+                #   first commit of each chunk pays for rebuilding the manifest);
+                # - with several chunks per process, idle processes can pick up the remaining
+                #   chunks when some ranges contain slower commits.
+                # The commits are split evenly in up to 4 rounds of chunks (of at least 8
+                # commits when possible): e.g. 17 chunks for 16 processes would take two
+                # rounds, but the second one would only use one process.
+                processes = cpu_count or 1
+                rounds = max(1, min(4, commits_num // (processes * 8)))
+                chunksize = min(64, math.ceil(commits_num / (processes * rounds)))
+                with profiling.marker("Mining", f"transform {commits_num} commits"):
+                    commits_iter = executor.map(
+                        _transform, commits, chunksize=chunksize
+                    )
+                    commits_iter = tqdm(commits_iter, total=commits_num)
+                    commits = tuple(commits_iter)
         else:
             code_analysis_server = rust_code_analysis_server.RustCodeAnalysisServer(1)
 
             get_component_mapping()
 
-            commits = tuple(transform(hg, repo_dir, c) for c in tqdm(commits))
+            with profiling.marker("Mining", f"transform {commits_num} commits"):
+                commits = tuple(transform(hg, repo_dir, c) for c in tqdm(commits))
 
             close_component_mapping()
 
-    code_analysis_server.terminate()
+            code_analysis_server.terminate()
 
+    logger.info("Calculating experiences...")
     calculate_experiences(commits, first_pushdate, save)
 
     logger.info("Applying final commits filtering...")
@@ -1506,10 +1826,12 @@ def download_commits(
     commit_dicts = tuple(commit.to_dict() for commit in commits)
 
     set_commit_coverage(commit_dicts)
-    set_git_hash(commit_dicts)
-
     if save:
+        # The git hash is only stored in the DB, it isn't used by the callers.
+        set_git_hash(commit_dicts)
         db.append(COMMITS_DB, commit_dicts)
+
+    logger.info("Mined %d commits.", len(commit_dicts))
 
     return tuple(
         filter_commits(
@@ -1521,7 +1843,129 @@ def download_commits(
     )
 
 
-def update_commits() -> None:
+def get_backsout(hg: hglib.client, revs: list[bytes]) -> dict[str, list[str]]:
+    """Get the (short) nodes of the commits backed out by each of the given commits."""
+    if len(revs) == 0:
+        return {}
+
+    args = hglib.util.cmdbuilder(
+        b"log",
+        template="{node}\\0{backsoutnodes}\\0",
+        no_merges=True,
+        rev=revs,
+    )
+    with profiling.marker("hg", f"log backsoutnodes of {len(revs)} revisions"):
+        out = hg.rawcommand(args).split(b"\x00")[:-1]
+
+    return {
+        node.decode("ascii"): list(set(backsout.decode("ascii").split(" ")))
+        if backsout != b""
+        else []
+        for node, backsout in hglib.util.grouper(2, out)
+    }
+
+
+def get_backedoutby(hg: hglib.client, revs: list[bytes]) -> dict[str, str]:
+    """Get the node of the commit backing out each of the given commits ("" if none).
+
+    Only the backouts which are in the local repository are known.
+    """
+    if len(revs) == 0:
+        return {}
+
+    args = hglib.util.cmdbuilder(
+        b"log",
+        template="{node}\\0{backedoutby}\\0",
+        rev=revs,
+    )
+    with profiling.marker("hg", f"log backedoutby of {len(revs)} revisions"):
+        out = hg.rawcommand(args).split(b"\x00")[:-1]
+
+    return {
+        node.decode("ascii"): backedoutby.decode("ascii")
+        for node, backedoutby in hglib.util.grouper(2, out)
+    }
+
+
+BACKOUT_DESC_RE = re.compile(
+    r"^(Backed out|Back out|Backout|Revert\b)|This reverts commit", re.I | re.M
+)
+
+
+def refresh_backouts_and_ignored(
+    repo_dir: str, commits: list[CommitDict], months: int = REFRESH_MONTHS
+) -> None:
+    """Recompute the backout and ignore information of already mined commits.
+
+    This information is computed when a commit is mined, but it can change
+    afterwards: a commit can be backed out after it was mined, it can be added
+    to .hg-annotate-ignore-revs in a follow-up patch, and the hg extensions that
+    detect backouts can be improved (e.g. to detect git reverts). Everything is
+    repaired in place, so no full re-mining of the commits DB is needed:
+    - `ignored` is recomputed for all commits (a lookup in the current
+      .hg-annotate-ignore-revs);
+    - `backsout` is recomputed for recent commits and for older commits that look
+      like backouts or reverts but were not detected as such when mined;
+    - `backedoutby` is derived from the `backsout` of all commits.
+
+    The experiences (e.g. the number of backouts in the touched files) are not
+    updated, as they are computed incrementally in push order when commits are
+    mined.
+    """
+    cutoff = str(datetime.utcnow() - relativedelta(months=months))
+    to_refresh = [
+        commit
+        for commit in commits
+        if commit["pushdate"] >= cutoff
+        or (not commit["backsout"] and BACKOUT_DESC_RE.search(commit["desc"]))
+    ]
+
+    with hglib.open(repo_dir) as hg:
+        backsout = get_backsout(
+            hg, [commit["node"].encode("ascii") for commit in to_refresh]
+        )
+        ignore_revs = get_ignore_revs(hg, repo_dir)
+
+    updated_backsout = 0
+    for commit in to_refresh:
+        new_backsout = backsout.get(commit["node"], commit["backsout"])
+        if set(new_backsout) != set(commit["backsout"]):
+            updated_backsout += 1
+        commit["backsout"] = new_backsout
+
+    updated_ignored = 0
+    for commit in commits:
+        new_ignored = is_ignored(commit["node"], commit["desc"], ignore_revs)
+        if new_ignored != commit["ignored"]:
+            updated_ignored += 1
+        commit["ignored"] = new_ignored
+
+    # Commits can be backed out by commits mined in a later run, so we derive
+    # {backedoutby} from the backouts instead of relying on its value at mining
+    # time (this is also much faster than the {backedoutby} template keyword,
+    # which searches the descendants of each commit). Commits are in push order,
+    # so the first backout of a commit wins.
+    backedoutby: dict[str, str] = {}
+    for commit in commits:
+        for backedout in commit["backsout"]:
+            backedoutby.setdefault(backedout[:12], commit["node"])
+
+    updated_backedoutby = 0
+    for commit in commits:
+        if not commit["backedoutby"] and commit["node"][:12] in backedoutby:
+            commit["backedoutby"] = backedoutby[commit["node"][:12]]
+            updated_backedoutby += 1
+
+    logger.info(
+        "Refreshed %d commits: updated backsout of %d, ignored of %d, backedoutby of %d",
+        len(to_refresh),
+        updated_backsout,
+        updated_ignored,
+        updated_backedoutby,
+    )
+
+
+def update_commits(repo_dir: str | None = None) -> None:
     if not os.path.exists("data/coverage_mapping.lmdb"):
         logger.info("Downloading commit->coverage mapping...")
         download_coverage_mapping()
@@ -1534,7 +1978,11 @@ def update_commits() -> None:
     # We need to do this because coverage information is sometimes slow to come in.
     set_commit_coverage(commits)
 
+    if repo_dir is not None:
+        refresh_backouts_and_ignored(repo_dir, commits)
+
     db.write(COMMITS_DB, commits)
+    delete_commits_index()
 
 
 def clean(hg, repo_dir):
@@ -1573,16 +2021,11 @@ def clone(
         with hglib.open(repo_dir) as hg:
             clean(hg, repo_dir)
 
-        # Remove pushlog DB to make sure it's regenerated.
-        try:
-            os.remove(os.path.join(repo_dir, ".hg", "pushlog2.db"))
-        except FileNotFoundError:
-            logger.info("pushlog database doesn't exist")
-
-        # Pull, to make sure the pushlog is generated.
+        # Pull, to retrieve the new changesets and their pushes.
         with hglib.open(repo_dir) as hg:
             logger.info("Pulling %s", repo_dir)
-            hg.pull(update=update)
+            with profiling.marker("hg", f"pull {repo_dir}"):
+                hg.pull(update=update)
             logger.info("%s pulled", repo_dir)
 
         return
@@ -1590,6 +2033,10 @@ def clone(
         if "abort: repository" not in str(e) and "not found" not in str(e):
             raise
 
+    # robustcheckout pulls twice: into the pooled store, and then into the share. mozext records
+    # the pushes in the `changetracker.db` of each repository (not in the shared store), so it would
+    # download the whole pushlog for both pulls, and the copy of the pooled store is never used. Its
+    # database is disabled for the clone, and the pushes are retrieved once by pulling in the share.
     cmd = _build_hg_cmd(
         "robustcheckout",
         url,
@@ -1599,10 +2046,25 @@ def clone(
         networkattempts=7,
         branch=b"default",
         noupdate=not update,
+        config=b"mozext.disable_local_database=true",
     )
-    subprocess.run(cmd, check=True)
+    with profiling.marker("hg", f"robustcheckout {url}"):
+        subprocess.run(cmd, check=True)
+
+    with hglib.open(repo_dir) as hg, profiling.marker("hg", f"pull {repo_dir}"):
+        hg.pull(update=update)
 
     logger.info("%s cloned", repo_dir)
+
+
+def has_revision(repo_dir: str, revision: str) -> bool:
+    """Whether a revision is in a local repository."""
+    with hglib.open(repo_dir) as hg, profiling.marker("hg", f"log -r {revision}"):
+        try:
+            hg.log(revrange=revision.encode("ascii"))
+        except hglib.error.CommandError:
+            return False
+    return True
 
 
 def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> None:
@@ -1625,14 +2087,15 @@ def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> Non
             debug=True,
         )
 
-        p = subprocess.Popen(cmd, cwd=repo_dir)
+        with profiling.marker("hg", f"pull -r {revision} {branch}"):
+            p = subprocess.Popen(cmd, cwd=repo_dir)
 
-        try:
-            p.wait(timeout=180)
-        except subprocess.TimeoutExpired:
-            p.terminate()
-            p.wait()
-            raise
+            try:
+                p.wait(timeout=180)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                p.wait()
+                raise
 
         if p.returncode != 0:
             raise RuntimeError(
@@ -1646,6 +2109,42 @@ def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> Non
     trigger_pull()
 
 
+def get_stack(repo_dir: str, branch: str, rev: str) -> list[bytes]:
+    """The nodes of the patches in the stack of a revision, like utils.get_hgmo_stack.
+
+    On try, they are computed from the local repository with the automationrelevant
+    revset of the hgmo extension, which hg.mozilla.org uses for automationrelevance:
+    the draft ancestors of the revision (from the phases pulled from try). On other
+    repositories, the stack is made of the changesets of the push of the revision,
+    which are only known by hg.mozilla.org, so it is retrieved from there.
+    """
+    if branch != "try" or not re.fullmatch(r"[0-9a-f]{40}", rev):
+        return utils.get_hgmo_stack(branch, rev)
+
+    with (
+        hglib.open(repo_dir) as hg,
+        profiling.marker("hg", f"log -r automationrelevant({rev})"),
+    ):
+        changesets = json.loads(
+            hg.rawcommand(
+                hglib.util.cmdbuilder(
+                    b"log",
+                    rev=f"sort(automationrelevant({rev}))".encode("ascii"),
+                    template=b"json(node, files)",
+                    config=["hgmo.automationrelevantdraftancestors=true"],
+                )
+            )
+        )
+
+    return [
+        changeset["node"].encode("ascii")
+        for changeset in changesets
+        # Like get_hgmo_stack, don't analyze empty changesets or changesets which
+        # simply specify try parameters.
+        if changeset["files"] not in ([], ["try_task_config.json"])
+    ]
+
+
 def get_commit_patches(repo_dir: str, revs: list[bytes]) -> Iterator[bytes]:
     """Export each revision as its own git-formatted patch (see get_commit_patch).
 
@@ -1657,17 +2156,206 @@ def get_commit_patches(repo_dir: str, revs: list[bytes]) -> Iterator[bytes]:
             yield get_commit_patch(hg, rev)
 
 
-def import_commits(repo_dir: str, base_rev: str, patch: bytes) -> list[bytes]:
-    """Import commits from a git format-patch style patches into a Mercurial repository."""
-    with hglib.open(repo_dir) as hg:
-        logger.info("Applying the patch ...")
-        hg.import_(patches=io.BytesIO(patch))
+# Git commands normally take seconds: a hung one gives up quickly instead of blocking
+# the worker.
+def _run_git(
+    repo_dir: str, *args: str, env: dict[str, str] | None = None, timeout: int = 120
+) -> bytes:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+        timeout=timeout,
+        env=None if env is None else {**os.environ, **env},
+    ).stdout
 
-        revs = get_revs(hg, rev_start=f"children({base_rev})::.")
-        if not revs:
+
+def _git_auth_env(token: str | None) -> dict[str, str] | None:
+    """The environment authenticating git's requests to GitHub with a token, if any.
+
+    The token is sent as an HTTP header configured through the environment, so that it
+    doesn't appear on command lines, in error messages or in the repository configuration.
+    """
+    if not token:
+        return None
+    credentials = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {credentials}",
+    }
+
+
+@tenacity.retry(
+    stop=tenacity.stop_after_attempt(3),
+    wait=tenacity.wait_exponential(multiplier=1, min=4, max=60),
+    reraise=True,
+    after=tenacity.after_log(logger, logging.DEBUG),
+    retry=tenacity.retry_if_exception_type(subprocess.CalledProcessError),
+)
+def _fetch_git_commit(
+    repo_dir: str, url: str, rev: str, depth: int | None, env: dict[str, str] | None
+) -> None:
+    # Only the commits and trees are fetched: the contents of the files are fetched
+    # when needed. FETCH_HEAD is not written, so that the repository can be shared.
+    args = ["fetch", "--quiet", "--no-write-fetch-head", "--filter=blob:none"]
+    if depth is not None:
+        args.append(f"--depth={depth}")
+    _run_git(repo_dir, *args, url, rev, env=env)
+
+
+# The number of objects passed to a git command at once.
+GIT_OBJECTS_CHUNK_SIZE = 500
+
+
+def _prefetch_git_blobs(
+    repo_dir: str, url: str, base_rev: str, head_rev: str, env: dict[str, str] | None
+) -> None:
+    """Fetch the contents of the files changed from `base_rev` to `head_rev` at once.
+
+    Otherwise, git fetches the contents one by one when they are read, with a request for
+    each of them. It is best effort, as git still fetches the missing contents when needed.
+    """
+    try:
+        raw = _run_git(
+            repo_dir,
+            "log",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--format=",
+            f"{base_rev}..{head_rev}",
+        )
+    except subprocess.SubprocessError:
+        logger.warning("Failed to list the changed files", exc_info=True)
+        return
+
+    oids = set()
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        # ":<old mode> <new mode> <old oid> <new oid> <status>\t<path>"
+        if not line.startswith(":"):
+            continue
+        old_mode, new_mode, old_oid, new_oid, _ = line[1:].split(None, 4)
+        for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
+            # Submodules are commits of other repositories, and a null oid stands for a
+            # missing file.
+            if mode != "160000" and oid.strip("0"):
+                oids.add(oid)
+
+    # The contents are not checked to be missing before fetching them, as checking them
+    # would fetch them, and they are rarely there already.
+    sorted_oids = sorted(oids)
+    logger.info("Fetching %d file contents...", len(sorted_oids))
+    try:
+        for i in range(0, len(sorted_oids), GIT_OBJECTS_CHUNK_SIZE):
+            # Like the fetches git makes to get missing objects, without negotiating the
+            # commits in common, as the objects are requested by hash.
+            _run_git(
+                repo_dir,
+                "-c",
+                "fetch.negotiationAlgorithm=noop",
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                "--filter=blob:none",
+                url,
+                *sorted_oids[i : i + GIT_OBJECTS_CHUNK_SIZE],
+                env=env,
+            )
+    except subprocess.SubprocessError:
+        logger.warning("Failed to prefetch the file contents", exc_info=True)
+
+
+# The ref to the last base fetched by get_git_patch.
+GIT_BASE_REF = "refs/bugbug/base"
+
+
+def get_git_patch(
+    repo_dir: str, url: str, base_rev: str, head_rev: str, token: str | None = None
+) -> bytes:
+    """Get the commits from `base_rev` (excluded) to `head_rev` of a remote git repository.
+
+    The commits are fetched in a local repository, which is created if needed and can be
+    reused for other commits. The requests to GitHub are authenticated with `token`, if
+    any, e.g. for private repositories. The patch is in git format-patch style, with a
+    patch for each commit.
+    """
+    env = _git_auth_env(token)
+    if not os.path.exists(repo_dir):
+        _run_git(os.path.dirname(repo_dir) or ".", "init", "--quiet", repo_dir)
+
+    # The base is fetched even when it is already there, as checking whether it is would
+    # fetch it with its history if it isn't, with the other missing objects.
+    _fetch_git_commit(repo_dir, url, base_rev, depth=1, env=env)
+    # A ref to the last base lets GitHub know which trees the repository has, so that only
+    # the ones which changed are fetched with the next base, rather than the whole tree.
+    # The objects which are not reachable from it anymore are pruned when the repository is
+    # garbage collected.
+    _run_git(repo_dir, "update-ref", GIT_BASE_REF, base_rev)
+
+    # The local repository is shallow at the base, so only the commits after it are
+    # fetched.
+    _fetch_git_commit(repo_dir, url, head_rev, depth=None, env=env)
+
+    if (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", base_rev, head_rev], cwd=repo_dir
+        ).returncode
+        != 0
+    ):
+        raise ValueError(f"{base_rev} is not an ancestor of {head_rev}")
+
+    _prefetch_git_blobs(repo_dir, url, base_rev, head_rev, env)
+
+    # The missing contents are fetched lazily when the patch is generated, so the requests
+    # are authenticated too.
+    return _run_git(
+        repo_dir,
+        "format-patch",
+        "--binary",
+        "--no-signature",
+        "--stdout",
+        f"{base_rev}..{head_rev}",
+        env=env,
+    )
+
+
+def import_commits(repo_dir: str, base_rev: str, patch: bytes) -> list[bytes]:
+    """Import commits from git format-patch style patches on top of `base_rev`.
+
+    The working directory is not updated to `base_rev`, as it is slow: the patches are
+    applied and committed directly in the repository. Returns the nodes of the imported
+    commits, from the oldest to the newest.
+    """
+    with hglib.open(repo_dir) as hg:
+        # Import applies the patches on top of the parent of the working directory, so it is
+        # set to the base, without updating the files, and set back afterwards.
+        working_dir_parent = hg.log(revrange=b".")[0].node
+        hg.rawcommand(
+            hglib.util.cmdbuilder(b"debugsetparents", base_rev.encode("ascii"))
+        )
+        patch_io = io.BytesIO(patch)
+        try:
+            logger.info("Applying the patch ...")
+            # Like hg.import_, with the debug output to get the created commits.
+            out = hg.rawcommand(
+                hglib.util.cmdbuilder(b"import", bypass=True, debug=True, _=True),
+                prompt=lambda size, output: patch_io.readline(size),
+                input=patch_io.read,
+            )
+        finally:
+            hg.rawcommand(hglib.util.cmdbuilder(b"debugsetparents", working_dir_parent))
+
+        # The commits are not found from the tip, as other commits can be pulled at the
+        # same time.
+        created = re.findall(rb"^created ([0-9a-f]+)$", out, re.MULTILINE)
+        if not created:
             raise Exception("Failed to retrieve commits after applying patch")
 
-        return revs
+        # The created nodes are short hashes: an ambiguous prefix makes hg fail rather than
+        # return a wrong commit, and a collision is very unlikely.
+        return [commit.node for commit in hg.log(revrange=b"+".join(created))]
 
 
 if __name__ == "__main__":

@@ -37,6 +37,8 @@ from bugbug.utils import (
     download_model,
     escape_markdown,
     get_secret,
+    index_url,
+    lazy_index_url,
     setup_libmozdata,
     zstd_compress,
     zstd_decompress,
@@ -50,14 +52,16 @@ setup_libmozdata()
 TEST_INFOS_DB = "data/test_info.json"
 db.register(
     TEST_INFOS_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.landings_risk_report.latest/artifacts/public/test_info.json.zst",
+    lazy_index_url(
+        "project.bugbug.landings_risk_report.latest/artifacts/public/test_info.json.zst"
+    ),
     2,
 )
 
-PAST_REGRESSIONS_BY_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regressions_by_{dimension}.json.zst"
-PAST_FIXED_BUGS_BY_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_{dimension}.json.zst"
-PAST_REGRESSION_BLOCKED_BUGS_BY_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regression_blocked_bugs_by_{dimension}.json.zst"
-PAST_FIXED_BUG_BLOCKED_BUGS_BY_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bug_blocked_bugs_by_{dimension}.json.zst"
+PAST_REGRESSIONS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regressions_by_{dimension}.json.zst"
+PAST_FIXED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bugs_by_{dimension}.json.zst"
+PAST_REGRESSION_BLOCKED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_regression_blocked_bugs_by_{dimension}.json.zst"
+PAST_FIXED_BUG_BLOCKED_BUGS_BY_INDEX_PATH = "project.bugbug.past_bugs_by_unit.latest/artifacts/public/past_fixed_bug_blocked_bugs_by_{dimension}.json.zst"
 
 
 FUZZING_METABUG_ID = 316898
@@ -143,7 +147,12 @@ class LandingsRiskReportGenerator(object):
 
         logger.info("Updating commits DB...")
 
-        latest_commit = collections.deque(repository.get_commits(), maxlen=1).pop()
+        # Start after the last commit of the DB, not the last filtered one, or the commits after it
+        # that are filtered out (e.g. backouts) would be mined (and added to the DB) again.
+        latest_commit = repository.get_last_commit(
+            include_no_bug=True, include_backouts=True, include_ignored=True
+        )
+        assert latest_commit is not None
 
         repository.download_commits(
             repo_dir,
@@ -151,8 +160,8 @@ class LandingsRiskReportGenerator(object):
         )
 
         # Some commits that were already in the DB from the previous run might need
-        # to be updated (e.g. coverage information).
-        repository.update_commits()
+        # to be updated (e.g. coverage information, backouts).
+        repository.update_commits(repo_dir)
 
         logger.info("Downloading revisions database...")
         assert db.download(phabricator.REVISIONS_DB)
@@ -181,16 +190,24 @@ class LandingsRiskReportGenerator(object):
 
         for dimension in ["component", "directory", "file", "function"]:
             self.past_regressions_by[dimension] = _download_past_bugs(
-                PAST_REGRESSIONS_BY_URL.format(dimension=dimension)
+                index_url(PAST_REGRESSIONS_BY_INDEX_PATH.format(dimension=dimension))
             )
             self.past_fixed_bugs_by[dimension] = _download_past_bugs(
-                PAST_FIXED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(PAST_FIXED_BUGS_BY_INDEX_PATH.format(dimension=dimension))
             )
             self.past_regression_blocked_bugs_by[dimension] = _download_past_bugs(
-                PAST_REGRESSION_BLOCKED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(
+                    PAST_REGRESSION_BLOCKED_BUGS_BY_INDEX_PATH.format(
+                        dimension=dimension
+                    )
+                )
             )
             self.past_fixed_bug_blocked_bugs_by[dimension] = _download_past_bugs(
-                PAST_FIXED_BUG_BLOCKED_BUGS_BY_URL.format(dimension=dimension)
+                index_url(
+                    PAST_FIXED_BUG_BLOCKED_BUGS_BY_INDEX_PATH.format(
+                        dimension=dimension
+                    )
+                )
             )
 
     def get_prev_bugs(
@@ -230,14 +247,14 @@ class LandingsRiskReportGenerator(object):
             if found:
                 paths.remove(path)
 
-        for path in paths:
+        for path in list(paths):
             if path in past_bugs_by["file"]:
                 past_bugs += past_bugs_by["file"][path]
                 paths.remove(path)
 
-        for path, directories in zip(paths, repository.get_directories(paths)):
+        for path in list(paths):
             found = False
-            for directory in directories:
+            for directory in repository.get_directories(path):
                 if directory in past_bugs_by["directory"]:
                     found = True
                     past_bugs += past_bugs_by["directory"][directory]
@@ -686,7 +703,7 @@ class LandingsRiskReportGenerator(object):
                 "commits": commit_data,
                 "meta_ids": list(blocker_to_meta[bug_id]),
                 "risk": max_risk,
-                "risk_band": RegressorModel.find_risk_band(max_risk)
+                "risk_band": self.regressor_model.find_risk_band(max_risk)
                 if max_risk is not None
                 else None,
                 "fuzz": "b"
@@ -995,6 +1012,7 @@ def notification(days: int) -> None:
     for team in all_teams:
         cur_team_data = team_data[team] = {}
         cur_team_data["month_changes"] = 0
+        cur_team_data["very_high_risk_changes"] = 0
         cur_team_data["high_risk_changes"] = 0
         cur_team_data["medium_risk_changes"] = 0
         cur_team_data["low_risk_changes"] = 0
@@ -1055,9 +1073,14 @@ def notification(days: int) -> None:
                     (fix_date - creation_date).total_seconds() / 86400
                 )
 
-                if bug["risk_band"] == "h":
+                # "high_risk_changes" counts all higher than average risk changes, including
+                # the very high risk ones.
+                if bug["risk_band"] == "v":
+                    cur_team_data["very_high_risk_changes"] += 1
                     cur_team_data["high_risk_changes"] += 1
-                elif bug["risk_band"] == "m":
+                elif bug["risk_band"] == "h":
+                    cur_team_data["high_risk_changes"] += 1
+                elif bug["risk_band"] == "a":
                     cur_team_data["medium_risk_changes"] += 1
                 elif bug["risk_band"] == "l":
                     cur_team_data["low_risk_changes"] += 1
@@ -1106,7 +1129,7 @@ def notification(days: int) -> None:
                     (fix_date - creation_date).total_seconds() / 86400
                 )
 
-                if bug["risk_band"] == "h":
+                if bug["risk_band"] in ("h", "v"):
                     cur_team_data["prev_high_risk_changes"] += 1
 
                 cur_team_data["prev_review_times"] += [
@@ -1460,10 +1483,16 @@ table {
         try:
             month_changes = cur_team_data["month_changes"]
             high_risk_changes = cur_team_data["high_risk_changes"]
+            # Regression rates observed in each risk band.
             predicted_regressions = round(
-                0.33 * cur_team_data["high_risk_changes"]
-                + 0.16 * cur_team_data["medium_risk_changes"]
-                + 0.06 * cur_team_data["low_risk_changes"],
+                0.40 * cur_team_data["very_high_risk_changes"]
+                + 0.24
+                * (
+                    cur_team_data["high_risk_changes"]
+                    - cur_team_data["very_high_risk_changes"]
+                )
+                + 0.12 * cur_team_data["medium_risk_changes"]
+                + 0.045 * cur_team_data["low_risk_changes"],
                 1,
             )
             prev_high_risk_changes = cur_team_data["prev_high_risk_changes"]
@@ -1847,7 +1876,7 @@ Last 3 months: {format_maintenance_effectiveness(relativedelta(months=3))}
 
 Find the full report with fancy charts at [https://changes.moz.tools/team.html?{report_url_querystring}](https://changes.moz.tools/team.html?{report_url_querystring}).
 
-Report bugs or enhancement requests on [https://github.com/mozilla/bugbug](https://github.com/mozilla/bugbug) or to [mcastelluccio@mozilla.com](mailto:mcastelluccio@mozilla.com).
+Report bugs or enhancement requests on [https://github.com/mozilla/ai-dev](https://github.com/mozilla/ai-dev) or to [mcastelluccio@mozilla.com](mailto:mcastelluccio@mozilla.com).
 """
             )
 

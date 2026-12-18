@@ -4,12 +4,16 @@ version: "3.8"
 
 include:
   - path: agents/autowebcompat-repro/compose.yml
+  - path: agents/autowebcompat-etp/compose.yml
+  - path: agents/perf-triage/compose.yml
   - path: agents/autowebcompat-diagnosis/compose.yml
   - path: agents/bug-fix/compose.yml
   - path: agents/build-repair/compose.yml
   - path: agents/test-repair/compose.yml
   - path: agents/test-repair-fix/compose.yml
   - path: agents/frontend-triage/compose.yml
+  - path: agents/gecko-triage/compose.yml
+  - path: agents/perf-fix-scout/compose.yml
   - path: agents/test-plan-generator/compose.yml
   - path: agents/uplift-resolve/compose.yml
   - path: agents/autowebcompat-intervention/compose.yml
@@ -19,13 +23,13 @@ services:
   bugbug-base:
     build:
       context: .
-      dockerfile: infra/dockerfile.base
+      dockerfile: infra/bugbug/dockerfile.base
     image: mozilla/bugbug-base
 
   bugbug-commit-retrieval:
     build:
       context: .
-      dockerfile: infra/dockerfile.commit_retrieval
+      dockerfile: infra/bugbug/dockerfile.commit_retrieval
     image: mozilla/bugbug-commit-retrieval
     volumes:
       - type: bind
@@ -34,10 +38,12 @@ services:
         volume:
           nocopy: true
 
-  bugbug-perf-commit-risk:
+  bugbug-nn:
     build:
       context: .
-      dockerfile: infra/dockerfile.perf_commit_risk
+      dockerfile: infra/bugbug/dockerfile.nn
+    # Still published under its old name, until the Docker Hub repository is
+    # renamed.
     image: mozilla/bugbug-perf-commit-risk
     volumes:
       - type: bind
@@ -49,11 +55,12 @@ services:
   bugbug-http-service:
     build:
       context: .
-      dockerfile: http_service/Dockerfile
+      dockerfile: services/bugbug-api/Dockerfile
     image: mozilla/bugbug-http-service
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - PORT=8000
     ports:
       - target: 8000
@@ -64,14 +71,17 @@ services:
   bugbug-http-service-bg-worker:
     build:
       context: .
-      dockerfile: http_service/Dockerfile.bg_worker
+      dockerfile: services/bugbug-api/Dockerfile.bg_worker
+      args:
+        - TASKCLUSTER_ROOT_URL
     image: mozilla/bugbug-http-service-bg-worker
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
 
   bugbug-spawn-pipeline:
     build:
       context: .
-      dockerfile: infra/dockerfile.spawn_pipeline
+      dockerfile: infra/bugbug/dockerfile.spawn_pipeline
     image: mozilla/bugbug-spawn-pipeline

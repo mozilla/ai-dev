@@ -1,15 +1,55 @@
-"""Small shared TestRail API client."""
+"""Small shared TestRail API client.
 
-from typing import Any
+The client reuses one connection pool across requests. Close it when done,
+either with ``async with`` or by calling :meth:`TestRailClient.close`.
+"""
+
+from types import TracebackType
+from typing import Any, Self
 
 import httpx
 
 from testrail_client.config import TestRailSettings
+from testrail_client.models import (
+    Case,
+    CaseResult,
+    CaseStep,
+    CaseType,
+    Result,
+    Run,
+    Section,
+    Status,
+    Suite,
+    Template,
+    _CaseTypesResponse,
+    _ResultsResponse,
+    _StatusesResponse,
+    _TemplatesResponse,
+)
 
 
 class TestRailClient:
     def __init__(self, settings: TestRailSettings | None = None) -> None:
         self.settings = settings or TestRailSettings.from_env()
+        self._http = httpx.AsyncClient(
+            auth=(self.settings.username, self.settings.api_key),
+            headers={"Content-Type": "application/json"},
+            timeout=self.settings.timeout_seconds,
+        )
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
 
     @property
     def base_url(self) -> str:
@@ -24,14 +64,7 @@ class TestRailClient:
     async def request(
         self, method: str, endpoint: str, data: dict[str, Any] | None = None
     ) -> dict[str, Any] | list[Any]:
-        async with httpx.AsyncClient(timeout=self.settings.timeout_seconds) as client:
-            response = await client.request(
-                method,
-                self._api_url(endpoint),
-                auth=(self.settings.username, self.settings.api_key),
-                json=data,
-                headers={"Content-Type": "application/json"},
-            )
+        response = await self._http.request(method, self._api_url(endpoint), json=data)
         response.raise_for_status()
         if not response.content:
             return {}
@@ -40,46 +73,89 @@ class TestRailClient:
             raise RuntimeError("TestRail returned an unexpected response")
         return result
 
-    async def get_case_types(self) -> dict[str, Any] | list[Any]:
-        return await self.request("GET", "get_case_types")
+    async def get_case_types(self) -> list[CaseType]:
+        response = await self.request("GET", "get_case_types")
+        return _CaseTypesResponse.model_validate(response).root
 
-    async def get_templates(self) -> dict[str, Any] | list[Any]:
-        return await self.request("GET", f"get_templates/{self.settings.project_id}")
+    async def get_templates(self) -> list[Template]:
+        response = await self.request(
+            "GET", f"get_templates/{self.settings.project_id}"
+        )
+        return _TemplatesResponse.model_validate(response).root
 
-    async def get_statuses(self) -> dict[str, Any] | list[Any]:
-        return await self.request("GET", "get_statuses")
+    async def get_statuses(self) -> list[Status]:
+        response = await self.request("GET", "get_statuses")
+        return _StatusesResponse.model_validate(response).root
 
-    async def add_suite(self, name: str) -> dict[str, Any] | list[Any]:
-        return await self.request(
+    async def add_suite(self, name: str) -> Suite:
+        response = await self.request(
             "POST",
             f"add_suite/{self.settings.project_id}",
             {"name": name},
         )
+        return Suite.model_validate(response)
 
-    async def add_section(self, suite_id: int, name: str) -> dict[str, Any] | list[Any]:
-        return await self.request(
+    async def add_section(self, suite_id: int, name: str) -> Section:
+        response = await self.request(
             "POST",
             f"add_section/{self.settings.project_id}",
             {"suite_id": suite_id, "name": name},
         )
+        return Section.model_validate(response)
 
     async def add_case(
-        self, section_id: int, payload: dict[str, Any]
-    ) -> dict[str, Any] | list[Any]:
-        return await self.request("POST", f"add_case/{section_id}", payload)
+        self,
+        section_id: int,
+        *,
+        title: str,
+        type_id: int,
+        template_id: int,
+        steps: list[CaseStep],
+        preconditions: str | None = None,
+        labels: list[str] | None = None,
+    ) -> Case:
+        payload: dict[str, Any] = {
+            "title": title,
+            "type_id": type_id,
+            "template_id": template_id,
+            "custom_steps_separated": [step.model_dump() for step in steps],
+        }
+        if preconditions:
+            payload["custom_preconds"] = preconditions
+        if labels:
+            payload["labels"] = labels
+        response = await self.request("POST", f"add_case/{section_id}", payload)
+        return Case.model_validate(response)
 
-    async def add_run(self, payload: dict[str, Any]) -> dict[str, Any] | list[Any]:
-        return await self.request(
+    async def add_run(
+        self,
+        *,
+        suite_id: int,
+        case_ids: list[int],
+        name: str,
+        description: str | None = None,
+    ) -> Run:
+        payload: dict[str, Any] = {
+            "name": name,
+            "suite_id": suite_id,
+            "include_all": False,
+            "case_ids": case_ids,
+        }
+        if description:
+            payload["description"] = description
+        response = await self.request(
             "POST",
             f"add_run/{self.settings.project_id}",
             payload,
         )
+        return Run.model_validate(response)
 
     async def add_results_for_cases(
-        self, run_id: int, results: list[dict[str, Any]]
-    ) -> dict[str, Any] | list[Any]:
-        return await self.request(
+        self, run_id: int, results: list[CaseResult]
+    ) -> list[Result]:
+        response = await self.request(
             "POST",
             f"add_results_for_cases/{run_id}",
-            {"results": results},
+            {"results": [result.model_dump() for result in results]},
         )
+        return _ResultsResponse.model_validate(response).root

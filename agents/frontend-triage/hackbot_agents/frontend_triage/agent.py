@@ -1,11 +1,11 @@
 """Frontend triage tool -- a read-only Bugzilla triage + fix-planning agent.
 
 Orchestrates a Claude agent that triages user-facing Firefox bugs -- the desktop
-frontend, Firefox for Android, and the Windows installer and application updater --
-according to rulesets in the rules/ directory. The agent investigates the
-source repository READ-ONLY (no build, no source edits, no reproduction) and
-produces a root-cause analysis plus a proposed fix plan, which it records as a
-Bugzilla comment for a human (or a downstream execution agent) to act on.
+frontend and Firefox for Android -- according to rulesets in the rules/
+directory. The agent investigates the source repository READ-ONLY (no build, no
+source edits, no reproduction) and produces a root-cause analysis plus a
+proposed fix plan, which it records as a Bugzilla comment for a human (or a
+downstream execution agent) to act on.
 
 It reaches Bugzilla via an out-of-process MCP broker (HTTP transport) that holds
 the Bugzilla token -- the agent process itself never sees it.
@@ -380,8 +380,10 @@ triage agent pulled from it. Work only from what you can read on Bugzilla.
    the limit keeps twenty bugs from years ago and drops the recent one you are looking
    for. Request `dupe_of` explicitly -- it is not in the default field set. Leave
    `description` out here: you need it for one candidate, not twenty.
-2. **Widen at most three times** if nothing plausible comes back: drop the term, try your
-   second-best signal, keep the product and component scope. Then stop.
+2. **Widen at most three times** if nothing plausible comes back. First, search the whole
+   product with the same term: bugs are often filed in the wrong component, so a duplicate
+   can sit in a sibling one. Then drop the term within the component. Then try your
+   second-best signal across the product. Then stop.
 3. **Verify only your single best candidate.** Ask for `description` in `include_fields`
    -- it is the original report, the same text as comment 0, and it comes back from
    `get_bugs` in one call. Never fetch comment threads: the rest of a thread is discussion,
@@ -424,7 +426,7 @@ def make_duplicate_hunter() -> AgentDefinition:
     return AgentDefinition(
         description=(
             "Decides whether a bug duplicates one already filed in the same "
-            "component. Give it the bug id, its product and component, and the "
+            "product. Give it the bug id, its product and component, and the "
             "discriminating signal. Returns a VERDICT line."
         ),
         prompt=_DUPLICATE_HUNTER_PROMPT,

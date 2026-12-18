@@ -53,6 +53,7 @@ tasks:
       default_task_definition:
         created: { $fromNow: "" }
         deadline: { $fromNow: "1 hour" }
+        projectId: bugbug
         provisionerId: proj-bugbug
         workerType: batch
         payload:
@@ -71,8 +72,8 @@ tasks:
                 command:
                   - "/bin/bash"
                   - "-cx"
-                  - "git clone --quiet ${repository} &&
-                    cd bugbug &&
+                  - "git clone --quiet ${repository} ai-dev &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     uv sync --locked --package bugbug --only-group test &&
                     uv run pre-commit run -a --show-diff-on-failure"
@@ -89,10 +90,10 @@ tasks:
                   command:
                     - "/bin/bash"
                     - "-cx"
-                    - "git clone --quiet ${repository} &&
-                      cd bugbug &&
+                    - "git clone --quiet ${repository} ai-dev &&
+                      cd ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
-                      python infra/version_check.py"
+                      python infra/bugbug/version_check.py"
                 metadata:
                   name: bugbug tag version check
                   description: bugbug tag version check
@@ -109,11 +110,11 @@ tasks:
                   - "-cx"
                   - "apt-get -qq update &&
                     apt-get -qq install -y libhdf5-dev zstd &&
-                    git clone --quiet ${repository} &&
+                    git clone --quiet ${repository} ai-dev &&
                     curl -L https://github.com/mozilla/rust-code-analysis/releases/download/v0.0.23/rust-code-analysis-linux-web-x86_64.tar.gz | tar -C /usr/bin -xzv &&
-                    cd bugbug &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
-                    cp infra/hgrc /etc/mercurial/hgrc.d/bugbug.rc &&
+                    cp infra/bugbug/hgrc /etc/mercurial/hgrc.d/bugbug.rc &&
                     uv sync --locked --package bugbug --group test --extra nlp --group spawn-pipeline &&
                     hg clone -r 7e05eb6de61fd8ecfda678c47dee53c51ef69ffe https://hg.mozilla.org/hgcustom/version-control-tools /version-control-tools/ &&
                     uv run pytest --cov=./ tests/test_*.py &&
@@ -134,14 +135,14 @@ tasks:
                   - "-cx"
                   - "apt-get -qq update &&
                     apt-get -qq install -y zstd &&
-                    git clone --quiet ${repository} &&
+                    git clone --quiet ${repository} ai-dev &&
                     curl -L https://github.com/mozilla/rust-code-analysis/releases/download/v0.0.23/rust-code-analysis-linux-web-x86_64.tar.gz | tar -C /usr/bin -xzv &&
-                    cd bugbug &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
-                    cp infra/hgrc /etc/mercurial/hgrc.d/bugbug.rc &&
+                    cp infra/bugbug/hgrc /etc/mercurial/hgrc.d/bugbug.rc &&
                     uv sync --locked --package bugbug --package bugbug-http-service --group test &&
                     hg clone -r 7e05eb6de61fd8ecfda678c47dee53c51ef69ffe https://hg.mozilla.org/hgcustom/version-control-tools /version-control-tools/ &&
-                    uv run pytest --cov=http_service http_service/tests/ -vvv &&
+                    uv run pytest --cov=services/bugbug-api services/bugbug-api/tests/ -vvv &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
                 name: bugbug http service tests
@@ -157,12 +158,12 @@ tasks:
                 command:
                   - "/bin/bash"
                   - "-cx"
-                  - "git clone --quiet ${repository} &&
-                    cd bugbug &&
+                  - "git clone --quiet ${repository} ai-dev &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd libs/agent-tools &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra bugzilla --extra firefox --extra claude-sdk pytest --cov=agent_tools --cov-append tests/ &&
+                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra bugzilla --extra firefox --extra claude-sdk --extra mcp-server pytest --cov=agent_tools --cov-append tests/ &&
                     cd ../hackbot-runtime &&
                     uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra claude-sdk --extra codex-sdk --extra phabricator pytest --cov=hackbot_runtime --cov-append tests/ &&
                     cd ../phabricator-client &&
@@ -191,12 +192,12 @@ tasks:
                 command:
                   - "/bin/bash"
                   - "-cx"
-                  - "git clone --quiet ${repository} &&
-                    cd bugbug &&
+                  - "git clone --quiet ${repository} ai-dev &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd services/hackbot-api &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=app --cov-append tests/ &&
+                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../hackbot-pulse-listener &&
                     uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=app --cov-append tests/ &&
                     cd ../mcp &&
@@ -217,8 +218,8 @@ tasks:
                 command:
                   - "/bin/bash"
                   - "-cx"
-                  - "git clone --quiet ${repository} &&
-                    cd bugbug &&
+                  - "git clone --quiet ${repository} ai-dev &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd agents/bug-fix &&
@@ -226,6 +227,12 @@ tasks:
                     cd ../build-repair &&
                     uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../frontend-triage &&
+                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../gecko-triage &&
+                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../perf-fix-scout &&
+                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../perf-triage &&
                     uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../test-repair &&
                     uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
@@ -250,8 +257,8 @@ tasks:
                   - "-cx"
                   - "apt-get -qq update &&
                     apt-get -qq install -y libhdf5-dev &&
-                    git clone --quiet ${repository} &&
-                    cd bugbug &&
+                    git clone --quiet ${repository} ai-dev &&
+                    cd ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     uv build &&
                     uv venv /tmp/test-venv &&
@@ -309,10 +316,14 @@ tasks:
                   maxRunTime:
                     $switch:
                       '"Train on Taskcluster: regression" in pr_description': 2700
+                      '"Train on Taskcluster: performancebug" in pr_description': 25200
                       $default: 10800
                   image:
                     type: task-image
-                    path: public/bugbug/bugbug-base.tar.zst
+                    path:
+                      $switch:
+                        '"Train on Taskcluster: performancebug" in pr_description': public/bugbug/bugbug-nn.tar.zst
+                        $default: public/bugbug/bugbug-base.tar.zst
                     taskId: { $eval: as_slugid("docker_build") }
                   env:
                     PR_DESCRIPTION: "${pr_description}"
@@ -332,16 +343,16 @@ tasks:
                 command:
                   - "/bin/sh"
                   - "-cxe"
-                  - "git clone --quiet ${repository} /bugbug &&
-                    cd /bugbug &&
+                  - "git clone --quiet ${repository} /ai-dev &&
+                    cd /ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
-                    cd ui/changes &&
+                    cd services/bugbug-ui &&
                     npm install --no-progress &&
                     npm run release"
                 artifacts:
                   public/frontend:
                     expires: { $fromNow: "2 weeks" }
-                    path: /bugbug/ui/changes/dist
+                    path: /ai-dev/services/bugbug-ui/dist
                     type: directory
               metadata:
                 name: bugbug ui build
@@ -355,8 +366,8 @@ tasks:
                 command:
                   - "/bin/sh"
                   - "-cxe"
-                  - "git clone --quiet ${repository} /bugbug &&
-                    cd /bugbug &&
+                  - "git clone --quiet ${repository} /ai-dev &&
+                    cd /ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     cd services/hackbot-ui &&
                     npm ci --no-progress &&
@@ -420,8 +431,8 @@ tasks:
                 command:
                   - "/bin/bash"
                   - "-cx"
-                  - "git clone --quiet ${repository} /tmp/bugbug &&
-                    cd /tmp/bugbug &&
+                  - "git clone --quiet ${repository} /tmp/ai-dev &&
+                    cd /tmp/ai-dev &&
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     /usr/local/bin/python3 -m pip install --quiet --disable-pip-version-check --target /tmp/pydeps pytest==9.1.0 pytest-asyncio==1.4.0 &&
                     cd agents/bug-fix &&
@@ -452,8 +463,8 @@ tasks:
                   command:
                     - "/bin/bash"
                     - "-cx"
-                    - "git clone --quiet ${repository} /tmp/bugbug &&
-                      cd /tmp/bugbug &&
+                    - "git clone --quiet ${repository} /tmp/ai-dev &&
+                      cd /tmp/ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
                       /usr/local/bin/python3 -m pip install --quiet --disable-pip-version-check --target /tmp/pydeps pytest==9.1.0 pytest-asyncio==1.4.0 &&
                       cd agents/bug-fix &&
@@ -489,8 +500,8 @@ tasks:
                   command:
                     - "/bin/bash"
                     - "-cx"
-                    - "git clone --quiet ${repository} /tmp/bugbug &&
-                      cd /tmp/bugbug &&
+                    - "git clone --quiet ${repository} /tmp/ai-dev &&
+                      cd /tmp/ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
                       /usr/local/bin/python3 -m pip install --quiet --disable-pip-version-check --target /tmp/pydeps pytest==9.1.0 pytest-asyncio==1.4.0 &&
                       cd agents/bug-fix &&
@@ -525,8 +536,8 @@ tasks:
                   command:
                     - "/bin/bash"
                     - "-cx"
-                    - "git clone --quiet ${repository} /tmp/bugbug &&
-                      cd /tmp/bugbug &&
+                    - "git clone --quiet ${repository} /tmp/ai-dev &&
+                      cd /tmp/ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
                       /usr/local/bin/python3 -m pip install --quiet --disable-pip-version-check --target /tmp/pydeps pytest==9.1.0 pytest-asyncio==1.4.0 &&
                       cd agents/bug-fix &&
@@ -632,8 +643,8 @@ tasks:
                     - "-cx"
                     - "apt-get -qq update &&
                       apt-get -qq install -y redis-server &&
-                      git clone --quiet ${repository} &&
-                      cd bugbug &&
+                      git clone --quiet ${repository} ai-dev &&
+                      cd ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
                       python -c 'import os; print(os.environ.keys())' &&
                       bash ./scripts/integration_test.sh"
@@ -663,11 +674,11 @@ tasks:
                   command:
                     - "/bin/sh"
                     - "-cxe"
-                    - "git clone --quiet ${repository} &&
-                      cd bugbug &&
+                    - "git clone --quiet ${repository} ai-dev &&
+                      cd ai-dev &&
                       git -c advice.detachedHead=false checkout ${head_rev} &&
-                      python infra/set_hook_version.py ${head_branch[10:]} infra/taskcluster-hook-data-pipeline.json &&
-                      taskboot --target . build-hook infra/taskcluster-hook-data-pipeline.json project-bugbug bugbug"
+                      python infra/bugbug/set_hook_version.py ${head_branch[10:]} infra/bugbug/taskcluster-hook-data-pipeline.json &&
+                      taskboot --target . build-hook infra/bugbug/taskcluster-hook-data-pipeline.json project-bugbug bugbug"
                 routes:
                   - project.bugbug.deploy_ending
                 metadata:

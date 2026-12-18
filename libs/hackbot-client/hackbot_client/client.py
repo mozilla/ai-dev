@@ -2,7 +2,8 @@
 
 import asyncio
 from collections.abc import Mapping
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 from uuid import UUID
 
 import httpx
@@ -11,7 +12,12 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import service_account
 from pydantic import ValidationError
 
-from hackbot_client.models import ApplyActionsResponse, TriggeredRun
+from hackbot_client.models import (
+    ApplyActionsResponse,
+    Identity,
+    Source,
+    TriggeredRun,
+)
 
 
 class HackbotAPIError(Exception):
@@ -54,6 +60,17 @@ class HackbotClient:
     async def close(self) -> None:
         await self._http.aclose()
 
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.close()
+
     def _refresh_credentials(self) -> None:
         request = google_requests.Request()
         if self._credentials is None:
@@ -90,8 +107,13 @@ class HackbotClient:
         *,
         on_behalf_of: str | None = None,
         dedupe_key: str | None = None,
+        source: Source | None = None,
+        identity: Identity | None = None,
     ) -> TriggeredRun:
         """Create an agent run and return the API's typed run reference.
+
+        `source` is where the run was triggered from, and `identity` is the
+        person who triggered it.
 
         `dedupe_key` keys the work the run does, and a key belongs to one run
         for good: repeated triggers carrying it are no-ops, answered with the
@@ -100,6 +122,13 @@ class HackbotClient:
         headers = await self._get_headers()
         if on_behalf_of is not None:
             headers["X-On-Behalf-Of"] = on_behalf_of
+
+        if source is not None:
+            headers["Hackbot-Source"] = source.value
+        if identity is not None:
+            headers["Hackbot-Requester"] = identity.model_dump_json(
+                exclude_none=True, ensure_ascii=True
+            )
 
         params = {} if dedupe_key is None else {"dedupe_key": dedupe_key}
 

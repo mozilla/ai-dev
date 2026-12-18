@@ -1,5 +1,6 @@
 """Tests for the shared Hackbot client."""
 
+import json
 from uuid import UUID
 
 import httpx
@@ -8,7 +9,10 @@ from hackbot_client import (
     HackbotAPIError,
     HackbotClient,
     HackbotInvalidResponseError,
+    Identity,
+    IdentityProvider,
     RunStatus,
+    Source,
 )
 from hackbot_client import client as client_module
 
@@ -22,6 +26,28 @@ def _client(**kwargs) -> HackbotClient:
     }
     defaults.update(kwargs)
     return HackbotClient(**defaults)
+
+
+async def test_context_manager_closes_client():
+    client = _client()
+
+    async with client as entered:
+        assert entered is client
+        assert not client._http.is_closed
+
+    assert client._http.is_closed
+
+
+async def test_context_manager_closes_client_on_error():
+    client = _client()
+    error = ValueError("Something went wrong")
+
+    with pytest.raises(ValueError) as exc_info:
+        async with client:
+            raise error
+
+    assert exc_info.value is error
+    assert client._http.is_closed
 
 
 def _capture_post(monkeypatch, response: httpx.Response) -> dict:
@@ -108,6 +134,32 @@ async def test_trigger_run_omits_attribution_when_not_provided(monkeypatch):
     await _client().trigger_run("bug-fix", {"bug_id": 1234})
 
     assert captured["headers"] == {"X-API-Key": "secret"}
+
+
+async def test_trigger_run_sends_who_triggered_the_run_and_from_where(monkeypatch):
+    captured = _capture_post(
+        monkeypatch,
+        httpx.Response(
+            201,
+            json={"run_id": RUN_ID, "agent": "bug-fix", "status": "pending"},
+        ),
+    )
+
+    await _client().trigger_run(
+        "bug-fix",
+        {"bug_id": 1234},
+        source=Source.bugzilla,
+        identity=Identity(provider=IdentityProvider.bugzilla, id="560562", nick="josé"),
+    )
+
+    requester = captured["headers"].pop("Hackbot-Requester")
+    assert requester.isascii()
+    assert json.loads(requester) == {
+        "provider": "bugzilla",
+        "id": "560562",
+        "nick": "josé",
+    }
+    assert captured["headers"] == {"X-API-Key": "secret", "Hackbot-Source": "bugzilla"}
 
 
 async def test_trigger_run_raises_for_http_errors(monkeypatch):

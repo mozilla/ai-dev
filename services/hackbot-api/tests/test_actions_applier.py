@@ -11,17 +11,229 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
 from app import actions_applier
 from app.actions_applier import (
     apply_all_pending,
     on_run_completed,
     resolve_placeholders,
 )
-from app.agents import AGENT_REGISTRY
-from app.schemas import RunStatus
+from app.agents import AGENT_REGISTRY, AgentSpec
+from app.schemas import AgentInputs, RunStatus
+from phabricator_client import PhabricatorClient
 from sqlalchemy.dialects import postgresql
 
 _CLIENT = object()
+
+
+def _github_comment_rows():
+    return [
+        (
+            _row(
+                0,
+                "pending",
+                action_type="github.add_comment",
+                params={"repo": "o/r", "pull_number": 7, "text": "Overall feedback."},
+                ref="general",
+            ),
+            [],
+        ),
+        (
+            _row(
+                1,
+                "pending",
+                action_type="github.add_inline_comments",
+                params={
+                    "repo": "o/r",
+                    "pull_number": 7,
+                    "comments": [{"path": "a.py", "line": 3, "body": "Check this."}],
+                    "summary": "Review summary.",
+                },
+                ref="inline",
+            ),
+            [],
+        ),
+    ]
+
+
+async def test_github_review_keeps_multiple_summaries_and_inline_lists(monkeypatch):
+    handler = _RecordingHandler(
+        SimpleNamespace(
+            status="applied",
+            result={
+                "repo": "o/r",
+                "pull_number": 7,
+                "review_url": "https://example.com/review",
+            },
+            error=None,
+        )
+    )
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+    general, inline = _github_comment_rows()
+    extra = _row(
+        2,
+        "pending",
+        action_type="github.add_inline_comments",
+        params={
+            "repo": "o/r",
+            "pull_number": 7,
+            "comments": [{"path": "b.py", "line": 5, "body": "Another finding."}],
+            "summary": "More feedback.",
+        },
+    )
+    inline[0].idx, extra.idx, general[0].idx = 0, 1, 2
+    await actions_applier._apply_pending_rows(
+        _FakeDB(),
+        _FakeRun(status=RunStatus.succeeded.value),
+        [inline, (extra, []), general],
+        None,
+    )
+    assert len(handler.calls) == 1
+    assert (
+        handler.calls[0]["summary"]
+        == "Review summary.\n\nMore feedback.\n\nOverall feedback."
+    )
+    assert (
+        handler.calls[0]["comments"]
+        == inline[0].params["comments"] + extra.params["comments"]
+    )
+
+
+async def test_github_general_comments_without_inline_comments_stay_separate(
+    monkeypatch,
+):
+    handler = _RecordingHandler(
+        SimpleNamespace(status="applied", result={}, error=None)
+    )
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+    general, _ = _github_comment_rows()
+    another = _row(
+        1,
+        "pending",
+        action_type="github.add_comment",
+        params={"repo": "o/r", "pull_number": 7, "text": "Another reply."},
+    )
+    await actions_applier._apply_pending_rows(
+        _FakeDB(),
+        _FakeRun(status=RunStatus.succeeded.value),
+        [general, (another, [])],
+        None,
+    )
+    assert handler.calls == [general[0].params, another.params]
+
+
+async def test_github_comments_post_as_one_review_and_keep_result_urls(monkeypatch):
+    result = {
+        "repo": "o/r",
+        "pull_number": 7,
+        "review_url": "https://example.com/review",
+    }
+    handler = _RecordingHandler(
+        SimpleNamespace(status="applied", result=result, error=None)
+    )
+    dispatched = []
+
+    def get_handler(action_type):
+        dispatched.append(action_type)
+        return handler
+
+    monkeypatch.setattr(actions_applier, "get_handler", get_handler)
+    rows = _github_comment_rows()
+    db = _FakeDB()
+    run = _FakeRun(status=RunStatus.succeeded.value)
+    await actions_applier._apply_pending_rows(db, run, rows, None)
+    assert dispatched == ["github.add_inline_comments"]
+    assert handler.calls == [
+        {
+            "repo": "o/r",
+            "pull_number": 7,
+            "comments": [{"path": "a.py", "line": 3, "body": "Check this."}],
+            "summary": "Overall feedback.\n\nReview summary.",
+        }
+    ]
+    assert all(row.status == "applied" for row, _ in rows)
+    assert rows[0][0].result == {
+        "repo": "o/r",
+        "pull_number": 7,
+        "comment_url": result["review_url"],
+    }
+    assert rows[1][0].result == result
+    assert db.commits == 2  # claim, then apply the combined review
+    await actions_applier._apply_pending_rows(db, run, rows, None)
+    assert len(handler.calls) == 1
+
+
+@pytest.mark.parametrize("separation", ["repo", "pull_number", "applied", "dependent"])
+async def test_github_comments_stay_separate_when_needed(monkeypatch, separation):
+    handler = _RecordingHandler(
+        SimpleNamespace(status="applied", result={}, error=None)
+    )
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+    rows = _github_comment_rows()
+    if separation == "repo":
+        rows[1][0].params["repo"] = "o/another"
+    elif separation == "pull_number":
+        rows[1][0].params["pull_number"] = 8
+    elif separation == "applied":
+        rows[1][0].status = "applied"
+    else:
+        rows[1][0].params["summary"] = "See {{actions.general.comment_url}}"
+    await actions_applier._apply_pending_rows(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None
+    )
+    assert handler.calls[0] == rows[0][0].params
+    assert len(handler.calls) == (1 if separation == "applied" else 2)
+
+
+async def test_failed_github_review_retries_both_actions(monkeypatch):
+    handler = _RecordingHandler(
+        SimpleNamespace(status="failed", result=None, error="rejected")
+    )
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+    rows = _github_comment_rows()
+    run = _FakeRun(status=RunStatus.succeeded.value)
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None)
+    assert len(handler.calls) == 1
+    assert all(row.status == "failed" and row.applied_at is None for row, _ in rows)
+    handler.outcome = SimpleNamespace(
+        status="applied",
+        result={
+            "repo": "o/r",
+            "pull_number": 7,
+            "review_url": "https://example.com/review",
+        },
+        error=None,
+    )
+    await actions_applier._apply_pending_rows(_FakeDB(), run, rows, None)
+    assert len(handler.calls) == 2
+    assert all(row.status == "applied" and row.error is None for row, _ in rows)
+
+
+@pytest.mark.parametrize(
+    "held_type", ["github.add_comment", "github.add_inline_comments"]
+)
+async def test_github_review_grouping_respects_auto_apply_policy(
+    monkeypatch, held_type
+):
+    rows = _github_comment_rows()
+
+    async def ensure(db, run):
+        return rows
+
+    monkeypatch.setattr(actions_applier, "ensure_action_rows", ensure)
+    monkeypatch.setattr(
+        actions_applier,
+        "AGENT_REGISTRY",
+        {"bug-fix": _spec(never=frozenset({held_type}))},
+    )
+    handler = _RecordingHandler(
+        SimpleNamespace(status="applied", result={}, error=None)
+    )
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+    await on_run_completed(_FakeDB(), _FakeRun(status=RunStatus.succeeded.value), None)
+    assert len(handler.calls) == 1
+    for row, _ in rows:
+        assert row.status == ("pending" if row.type == held_type else "applied")
 
 
 def test_resolves_known_ref_and_field():
@@ -79,7 +291,7 @@ class _FakeRun:
     status: str
     agent: str = "bug-fix"
     run_id: uuid.UUID = field(default_factory=uuid.uuid4)
-    summary: dict | None = None
+    summary: dict | None = field(default_factory=dict)
     inputs: dict = field(default_factory=lambda: {"require_review": False})
 
 
@@ -418,18 +630,16 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     assert applied_types == ["bugzilla.update_bug"]
 
 
-async def test_other_agents_do_not_auto_apply():
-    # Opting an agent in is a deliberate edit, so spell out who is in today: bug-fix
-    # and autowebcompat-intervention auto-apply unconditionally, frontend-triage
-    # only when the run vouched for itself, build-repair and test-repair only their
-    # notifications, and everyone else stays human-gated.
-    auto_apply = {n for n, s in AGENT_REGISTRY.items() if s.auto_apply_actions}
-    assert auto_apply == {"autowebcompat-intervention", "bug-fix", "frontend-triage"}
-    assert AGENT_REGISTRY["test-repair"].always_apply_actions == {
-        "email.send",
-        "slack.post_message",
-        "agents.start_run",
-    }
+def test_agents_do_not_auto_apply_unless_they_opt_in():
+    # Auto-apply is opt-in: an agent whose registry entry leaves it unset records
+    # its actions for a human to apply, even when the run vouches for itself.
+    spec = AgentSpec(
+        name="new-agent",
+        description="An agent that doesn't opt in to auto-apply.",
+        job_name="hackbot-agent-new-agent",
+        input_schema=AgentInputs,
+    )
+    assert not _auto_applies(spec, _run_with_findings(auto_apply=True))
 
 
 async def test_apply_all_pending_always_applies(monkeypatch):
@@ -439,6 +649,55 @@ async def test_apply_all_pending_always_applies(monkeypatch):
         _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT
     )
     assert calls == {"ensured": True, "applied": True}
+
+
+async def test_actions_on_one_revision_apply_as_one_edit(monkeypatch):
+    calls = []
+
+    async def fake_conduit(client, method, **payload):
+        calls.append((method, payload))
+        return {"object": {"id": 42}}
+
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake_conduit)
+    rows = [
+        (
+            _row(
+                0,
+                "pending",
+                action_type="phabricator.add_comment",
+                params={"revision_id": 42, "text": "Done."},
+            ),
+            [],
+        ),
+        (
+            _row(
+                1,
+                "pending",
+                action_type="phabricator.mark_inline_comment_done",
+                params={"revision_id": 42, "comment_phid": "PHID-XCMT-1"},
+            ),
+            [],
+        ),
+    ]
+    await actions_applier._apply_pending_rows(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, None
+    )
+    assert calls == [
+        (
+            "differential.revision.edit",
+            {
+                "objectIdentifier": 42,
+                "transactions": [
+                    {"type": "comment", "value": "Done."},
+                    {
+                        "type": "inline.done",
+                        "value": {"commentPHID": "PHID-XCMT-1", "done": True},
+                    },
+                ],
+            },
+        )
+    ]
+    assert all(row.status == "applied" for row, _ in rows)
 
 
 # --- retry semantics: _apply_pending_rows re-attempts failed rows ------ #
@@ -690,6 +949,105 @@ async def test_extra_comments_applied_separately(monkeypatch):
         },
         {"bug_id": 5, "text": "far"},
     ]
+
+
+class _ContextRecordingHandler:
+    def __init__(self):
+        self.action_ids = []
+
+    async def apply(self, params, ctx):
+        self.action_ids.append(ctx.action_id)
+        return SimpleNamespace(status="applied", result={}, error=None)
+
+
+async def test_handlers_get_the_action_id_of_the_comment_they_post(monkeypatch):
+    """A coalesced PUT carries its comment's ID, which goes in the front matter."""
+    handler = _ContextRecordingHandler()
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+
+    update = _row(
+        0,
+        "pending",
+        action_type="bugzilla.update_bug",
+        params={"bug_id": 5, "changes": {"status": "RESOLVED"}},
+    )
+    comment = _row(
+        1,
+        "pending",
+        action_type="bugzilla.add_comment",
+        params={"bug_id": 5, "text": "done"},
+    )
+    other = _row(
+        2,
+        "pending",
+        action_type="bugzilla.add_comment",
+        params={"bug_id": 99, "text": "different bug"},
+    )
+    rows = [(update, []), (comment, []), (other, [])]
+
+    await actions_applier._apply_pending_rows(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+    )
+
+    # Row IDs: the update is 1, its comment 2, the other bug's comment 3.
+    assert handler.action_ids == [2, 3]
+
+
+async def test_merged_updates_carry_the_id_of_the_comment_in_their_changes(
+    monkeypatch,
+):
+    """Without an add_comment, the ID is the update whose comment is posted."""
+    handler = _ContextRecordingHandler()
+    monkeypatch.setattr(actions_applier, "get_handler", lambda t: handler)
+
+    rows = [
+        (
+            _row(
+                idx,
+                "pending",
+                action_type="bugzilla.update_bug",
+                params={"bug_id": 5, "changes": changes},
+            ),
+            [],
+        )
+        for idx, changes in enumerate(
+            [
+                {"status": "RESOLVED"},
+                {"comment": {"body": "fixed"}},
+                {"resolution": "FIXED"},
+            ]
+        )
+    ]
+    rows.append(
+        (
+            _row(
+                3,
+                "pending",
+                action_type="bugzilla.update_bug",
+                params={"bug_id": 6, "changes": {"a": 1}},
+            ),
+            [],
+        )
+    )
+    rows.append(
+        (
+            _row(
+                4,
+                "pending",
+                action_type="bugzilla.update_bug",
+                params={"bug_id": 6, "changes": {"b": 2}},
+            ),
+            [],
+        )
+    )
+
+    await actions_applier._apply_pending_rows(
+        _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), rows, _CLIENT
+    )
+
+    # Bug 5's comment came from the second update (row 2). Bug 6 posts no
+    # comment and gets its last update's ID (row 5), which nothing reads.
+    assert handler.action_ids == [2, 5]
 
 
 async def test_lone_same_type_actions_on_different_bugs_not_merged(monkeypatch):

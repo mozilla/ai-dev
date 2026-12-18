@@ -2,6 +2,7 @@
 
 from app.action_handlers import ApplyContext, get_handler, testrail_handler
 from app.action_handlers.testrail_handler import SubmitTestPlanHandler
+from testrail_client import models as testrail_models
 
 
 def _ctx():
@@ -72,6 +73,7 @@ _STATUSES = [
 class _FakeClient:
     def __init__(self, responses=None):
         self.calls = []
+        self.closed = False
         self._responses = list(
             responses
             or [
@@ -83,9 +85,15 @@ class _FakeClient:
                 {"id": 101},
                 {"id": 102},
                 {"id": 301},
-                {"results": [{"id": 401}, {"id": 402}]},
+                [{"id": 401}, {"id": 402}],
             ]
         )
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
 
     def _next(self):
         value = self._responses.pop(0)
@@ -95,35 +103,39 @@ class _FakeClient:
 
     async def get_case_types(self):
         self.calls.append(("get_case_types",))
-        return self._next()
+        return [
+            testrail_models.CaseType.model_validate(value) for value in self._next()
+        ]
 
     async def get_templates(self):
         self.calls.append(("get_templates",))
-        return self._next()
+        return [
+            testrail_models.Template.model_validate(value) for value in self._next()
+        ]
 
     async def get_statuses(self):
         self.calls.append(("get_statuses",))
-        return self._next()
+        return [testrail_models.Status.model_validate(value) for value in self._next()]
 
     async def add_suite(self, name):
         self.calls.append(("add_suite", name))
-        return self._next()
+        return testrail_models.Suite.model_validate(self._next())
 
     async def add_section(self, suite_id, name):
         self.calls.append(("add_section", suite_id, name))
-        return self._next()
+        return testrail_models.Section.model_validate(self._next())
 
-    async def add_case(self, section_id, payload):
-        self.calls.append(("add_case", section_id, payload))
-        return self._next()
+    async def add_case(self, section_id, **fields):
+        self.calls.append(("add_case", section_id, fields))
+        return testrail_models.Case.model_validate(self._next())
 
-    async def add_run(self, payload):
-        self.calls.append(("add_run", payload))
-        return self._next()
+    async def add_run(self, **fields):
+        self.calls.append(("add_run", fields))
+        return testrail_models.Run.model_validate(self._next())
 
     async def add_results_for_cases(self, run_id, results):
         self.calls.append(("add_results_for_cases", run_id, results))
-        return self._next()
+        return [testrail_models.Result.model_validate(value) for value in self._next()]
 
     def suite_url(self, suite_id):
         return f"https://testrail.example/index.php?/suites/view/{suite_id}"
@@ -143,6 +155,7 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
         "case_ids": [101, 102],
         "run_id": 301,
     }
+    assert client.closed
 
     assert client.calls[0] == ("get_case_types",)
     assert client.calls[1] == ("get_templates",)
@@ -157,19 +170,19 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
         "type_id": 6,
         "template_id": 2,
         "labels": ["AI Generated"],
-        "custom_preconds": "A PDF is available.",
-        "custom_steps_separated": [
-            {"content": "Open the PDF", "expected": ""},
-            {
-                "content": "Select some text",
-                "expected": "Text selection is highlighted in the PDF.",
-            },
+        "preconditions": "A PDF is available.",
+        "steps": [
+            testrail_models.CaseStep(content="Open the PDF", expected=""),
+            testrail_models.CaseStep(
+                content="Select some text",
+                expected="Text selection is highlighted in the PDF.",
+            ),
         ],
     }
+    assert client.calls[6][2]["preconditions"] is None
 
     add_run_call = client.calls[7]
     assert add_run_call[0] == "add_run"
-    assert add_run_call[1]["include_all"] is False
     assert add_run_call[1]["case_ids"] == [101, 102]
     assert add_run_call[1]["suite_id"] == 10
     assert add_run_call[1]["name"].startswith("[Hackbot] Run Results - ")
@@ -179,19 +192,19 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
         "add_results_for_cases",
         301,
         [
-            {
-                "case_id": 101,
-                "status_id": 1,
-                "comment": "The PDF behaved as expected.",
-            },
-            {
-                "case_id": 102,
-                "status_id": 2,
-                "comment": (
+            testrail_models.CaseResult(
+                case_id=101,
+                status_id=1,
+                comment="The PDF behaved as expected.",
+            ),
+            testrail_models.CaseResult(
+                case_id=102,
+                status_id=2,
+                comment=(
                     "The toolbar could not be inspected.\n\n"
                     "Failure reason:\nNo available tool can inspect it."
                 ),
-            },
+            ),
         ],
     )
 
@@ -235,9 +248,9 @@ def test_separated_steps_maps_expectations_from_step_objects():
             ],
         }
     ) == [
-        {"content": "Open the PDF", "expected": ""},
-        {"content": "Select text", "expected": ""},
-        {"content": "Copy text", "expected": "Text is copied."},
+        testrail_models.CaseStep(content="Open the PDF", expected=""),
+        testrail_models.CaseStep(content="Select text", expected=""),
+        testrail_models.CaseStep(content="Copy text", expected="Text is copied."),
     ]
 
 
@@ -262,6 +275,7 @@ async def test_submit_test_plan_fails_when_the_run_cannot_be_created(monkeypatch
 
     assert result.status == "failed"
     assert result.error == "TestRail rejected the run"
+    assert client.closed
 
 
 async def test_submit_test_plan_reports_api_failure(monkeypatch):
@@ -272,6 +286,7 @@ async def test_submit_test_plan_reports_api_failure(monkeypatch):
 
     assert result.status == "failed"
     assert result.error == "TestRail is unavailable"
+    assert client.closed
 
 
 async def test_submit_test_plan_requires_feature(monkeypatch):
@@ -346,6 +361,18 @@ async def test_resolve_template_id_requires_steps_template():
         assert str(exc) == 'TestRail has no template named "Test Case (Steps)"'
     else:
         raise AssertionError("missing Test Case (Steps) template did not fail")
+
+
+async def test_submit_test_plan_reports_missing_configuration(monkeypatch):
+    def missing_configuration():
+        raise RuntimeError("TESTRAIL_API_KEY is not set")
+
+    monkeypatch.setattr(testrail_handler, "_client", missing_configuration)
+
+    result = await testrail_handler.SubmitTestPlanHandler().apply(_plan(), _ctx())
+
+    assert result.status == "failed"
+    assert result.error == "TESTRAIL_API_KEY is not set"
 
 
 def test_submit_test_plan_handler_is_registered():

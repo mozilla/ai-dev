@@ -1,0 +1,72 @@
+services:
+  perf-triage-broker:
+    build:
+      context: ../..
+      dockerfile: agents/perf-triage/Dockerfile
+      target: broker
+      args:
+        SOURCE_REF: ${SOURCE_REF:-dev}
+    env_file:
+      - path: ../../.env
+        required: false
+    # The broker is the only container that holds the Bugzilla credential; the
+    # agent reaches Bugzilla through it.
+    environment:
+      BUGZILLA_API_URL: ${BUGZILLA_API_URL}
+      BUGZILLA_API_KEY: ${BUGZILLA_API_KEY}
+      # Evaluation only (hackbot_agents/perf_triage/blind.py). Passed through only when set.
+      BLIND_BUG_ID:
+    expose:
+      - "8765"
+
+  perf-triage-agent:
+    build:
+      context: ../..
+      dockerfile: agents/perf-triage/Dockerfile
+      target: agent
+      args:
+        SOURCE_REF: ${SOURCE_REF:-dev}
+      # Fetches the internal perf plugin at build time; never in a layer.
+      secrets:
+        - github_token
+    env_file:
+      - path: ../../.env
+        required: false
+    # EVERY AgentInputs field must be listed here; Docker silently drops the rest.
+    environment:
+      - RUN_ID
+      - BUG_ID
+      - MODEL
+      - MAX_TURNS
+      - EFFORT
+      # Unset or empty means the installed calculator package.
+      - PERF_TRIAGE_PATH
+      # The perf plugin is baked into the image (Dockerfile, repo-fetch stage).
+      # PERF_TRIAGE_TOP_SITES is deliberately not passed: a host path is wrong in
+      # here, and the plugin supplies the rankings.
+      - BROKER_URL=http://perf-triage-broker:8765
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?error}
+      - ARTIFACTS_DIR=/artifacts
+      # Only whether it is set matters in here: it opts in to the
+      # /plugins-local/perf mount below.
+      - PERF_PLUGIN_LOCAL_DIR
+      # The build's token, never the run's: blanked here in case it is in
+      # ../../.env, which env_file would otherwise pass in for the model to see.
+      - GITHUB_TOKEN=
+    volumes:
+      - ${HOME}/hackbot/artifacts:/artifacts
+      # Set PERF_PLUGIN_LOCAL_DIR to a local internal-aidev-plugins checkout's
+      # plugins/perf to run against it instead of the plugin baked into the
+      # image (plugin.py). Unset, an empty placeholder is mounted, which
+      # plugin.py never reads.
+      - ${PERF_PLUGIN_LOCAL_DIR:-${HOME}/hackbot/no-local-plugin}:/plugins-local/perf:ro
+    depends_on:
+      perf-triage-broker:
+        condition: service_started
+
+secrets:
+  # A token that can read the repositories hackbot.toml's [build] table names
+  # (mozilla/internal-aidev-plugins): a personal access token, or your gh login:
+  #   GITHUB_TOKEN=$(gh auth token) docker compose build
+  github_token:
+    environment: GITHUB_TOKEN

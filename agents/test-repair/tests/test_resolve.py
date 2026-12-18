@@ -71,6 +71,41 @@ def test_resolve_range_keeps_the_head_push_when_widening_fails(monkeypatch):
     assert rng.span == 1
 
 
+def _push_lookups(monkeypatch, changesets):
+    def fake_get_json(url):
+        if "git2hg/firefox/gitB" in url:
+            return {"hg_hash": "hgB"}
+        assert "integration/autoland/json-pushes?changeset=hgB" in url
+        return {"pushes": {"500": {"changesets": [{"node": n} for n in changesets]}}}
+
+    monkeypatch.setattr(resolve, "_get_json", fake_get_json)
+
+
+def test_push_commits_lists_the_whole_push_newest_first(monkeypatch):
+    _push_lookups(monkeypatch, ["hgA", "hgB", "hgC"])
+    monkeypatch.setattr(resolve, "_hg_to_git", _hg2git)
+
+    assert resolve.push_commits("autoland", "gitB") == ["gitC", "gitB", "gitA"]
+
+
+def test_push_commits_is_the_commit_alone_when_a_changeset_has_no_git_hash(monkeypatch):
+    _push_lookups(monkeypatch, ["hgA", "hgB"])
+    monkeypatch.setattr(
+        resolve, "_hg_to_git", lambda rev: None if rev == "hgA" else _hg2git(rev)
+    )
+
+    assert resolve.push_commits("autoland", "gitB") == ["gitB"]
+
+
+def test_push_commits_is_the_commit_alone_when_the_push_is_not_found(monkeypatch):
+    def boom(url):
+        raise resolve.requests.exceptions.RequestException("down")
+
+    monkeypatch.setattr(resolve, "_get_json", boom)
+
+    assert resolve.push_commits("autoland", "gitB") == ["gitB"]
+
+
 def test_resolve_range_none_when_head_unresolvable(monkeypatch):
     monkeypatch.setattr(resolve, "_hg_to_git", lambda rev: None)
     assert resolve._resolve_range("autoland", "hgHEAD", 100) is None
@@ -158,6 +193,34 @@ def test_resolve_investigation_requires_revision(monkeypatch):
     monkeypatch.setattr(resolve, "_get_json", lambda url: {"tags": {}, "payload": {}})
     with pytest.raises(ValueError):
         resolve.resolve_investigation("TASK")
+
+
+def test_resolve_investigation_maps_a_github_checkout_to_hg(monkeypatch):
+    task = {
+        "tags": {"project": "autoland"},
+        "payload": {
+            "env": {
+                "GECKO_HEAD_REV": "githead",
+                "GECKO_HEAD_REPOSITORY": "https://github.com/mozilla-firefox/firefox",
+            }
+        },
+    }
+    monkeypatch.setattr(
+        resolve,
+        "_get_json",
+        lambda url: {"hg_hash": "hghead"} if "git2hg/firefox/githead" in url else task,
+    )
+    monkeypatch.setattr(resolve, "_failing_groups", lambda tid: [])
+    monkeypatch.setattr(resolve, "_known_intermittent_bugs", lambda *a: [])
+    ranges = []
+    monkeypatch.setattr(
+        resolve,
+        "_resolve_range",
+        lambda project, rev, n: ranges.append(rev) or resolve.CommitRange("githead", 1),
+    )
+
+    assert resolve.resolve_investigation("TASK").hg_revision == "hghead"
+    assert ranges == ["hghead"]
 
 
 def _suggestion(line, bugs, resolution="", keywords="intermittent-failure"):

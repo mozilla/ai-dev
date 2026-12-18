@@ -1,0 +1,23 @@
+[extensions]
+purge =
+strip =
+robustcheckout = /version-control-tools/hgext/robustcheckout/__init__.py
+hgmo = /version-control-tools/hgext/hgmo
+mozext = /version-control-tools/hgext/mozext
+
+[mozext]
+# The push dates of the changesets ({firstpushdate}) come from the pushes recorded by
+# mozext in its `changetracker.db` database, instead of the pushlog extension, which
+# stops recording the pushes of autoland at the first one with only obsolete
+# changesets (https://bugzilla.mozilla.org/show_bug.cgi?id=1329788) and can't record
+# the pushes of several repositories (e.g. try) pulled in the same clone: it then
+# downloaded their whole pushlog again on each pull.
+
+# Git-style reverts ("This reverts commit <git hash>.") are resolved to the
+# reverted changesets by searching the most recent `backoutsearchlimit`
+# ancestors of the revert for a matching git_commit. The default limit of 100
+# misses about 13% of the reverts on autoland, while 2000 (about 8 days of
+# autoland commits) misses about 0.5%. The same limit applies to the search of
+# backouts in the descendants of each commit for {backedoutby}, so a higher
+# limit would make retrieving old commits much slower.
+backoutsearchlimit = 2000
