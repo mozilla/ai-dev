@@ -19,7 +19,7 @@ import {
 } from "@/lib/attachments";
 import { parseBugId } from "@/lib/bugzilla";
 import { saveRun } from "@/lib/store";
-import type { AttachmentUpload, RunRef } from "@/lib/types";
+import type { RunRef } from "@/lib/types";
 import { parseUpliftSources } from "@/lib/uplift";
 
 function parseAgent(value: string | null): AgentValue {
@@ -28,42 +28,26 @@ function parseAgent(value: string | null): AgentValue {
     : "bug-fix";
 }
 
-async function uploadAttachments(
+// The API wants the inputs before the files, so they are appended first.
+function runRequest(
   agent: string,
+  inputs: Record<string, unknown>,
   files: File[]
-): Promise<{ key: string }[]> {
-  const res = await fetch(
-    `/api/agents/${encodeURIComponent(agent)}/attachments`,
-    {
+): Promise<Response> {
+  if (!files.length) {
+    return fetch("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        files: files.map((file) => ({
-          name: file.name,
-          size: file.size,
-          content_type: file.type || undefined,
-        })),
-      }),
-    }
-  );
-  const body = await res.json();
-  if (!res.ok) {
-    throw new Error(body?.error ?? `Request failed (${res.status})`);
+      body: JSON.stringify({ agent, inputs }),
+    });
   }
-  const uploads = body.files as AttachmentUpload[];
-  await Promise.all(
-    uploads.map(async (upload, i) => {
-      const put = await fetch(upload.url, {
-        method: "PUT",
-        headers: upload.headers,
-        body: files[i],
-      });
-      if (!put.ok) {
-        throw new Error(`Uploading "${upload.name}" failed (${put.status})`);
-      }
-    })
-  );
-  return uploads.map((upload) => ({ key: upload.key }));
+  const form = new FormData();
+  form.append("inputs", JSON.stringify(inputs));
+  for (const file of files) form.append("files", file, file.name);
+  return fetch(`/api/upload-run/${encodeURIComponent(agent)}`, {
+    method: "POST",
+    body: form,
+  });
 }
 
 export function TriggerForm() {
@@ -298,14 +282,7 @@ export function TriggerForm() {
 
     setSubmitting(true);
     try {
-      if (attachments.length) {
-        inputs.attachments = await uploadAttachments(agent, attachments);
-      }
-      const res = await fetch("/api/runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent, inputs }),
-      });
+      const res = await runRequest(agent, inputs, attachments);
       const body = await res.json();
       if (!res.ok) {
         throw new Error(body?.error ?? `Request failed (${res.status})`);
@@ -705,7 +682,8 @@ export function TriggerForm() {
             />
             <p className="field-hint">
               Upload supporting files for the agent, such as screenshots or
-              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each.
+              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each and 30 MB in
+              total.
             </p>
           </div>
         </>
