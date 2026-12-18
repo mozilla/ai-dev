@@ -154,27 +154,27 @@ def test_comment_only_allows_the_move_and_nothing_else():
     )
 
 
-# --- the [perf-repro] whiteboard tag ------------------------------------- #
+# --- the [perf-reproduce] whiteboard tag ------------------------------------- #
 
 
 def test_the_tag_is_appended_to_the_whiteboard():
-    update(recorder(whiteboard="[qf:p1]"), {"whiteboard": "[qf:p1] [perf-repro]"})
+    update(recorder(whiteboard="[qf:p1]"), {"whiteboard": "[qf:p1] [perf-reproduce]"})
 
 
 def test_a_rated_bug_may_gain_only_the_tag():
     r = recorder("comment_only")
-    update(r, {"whiteboard": "[perf-repro]"})
+    update(r, {"whiteboard": "[perf-reproduce]"})
     refused(
         lambda: update(
             recorder("comment_only"),
-            {"whiteboard": "[perf-repro]", "cf_performance_impact": "low"},
+            {"whiteboard": "[perf-reproduce]", "cf_performance_impact": "low"},
         )
     )
 
 
 @pytest.mark.parametrize(
     "value",
-    ["[perf-repro]", "[something-else]", "[qf:p1]", ""],
+    ["[perf-reproduce]", "[something-else]", "[qf:p1]", ""],
 )
 def test_the_whiteboard_cannot_be_replaced_or_cleared(value):
     refused(lambda: update(recorder(whiteboard="[qf:p1]"), {"whiteboard": value}))
@@ -183,6 +183,6 @@ def test_the_whiteboard_cannot_be_replaced_or_cleared(value):
 def test_an_already_tagged_whiteboard_is_not_rewritten():
     refused(
         lambda: update(
-            recorder(whiteboard="[perf-repro]"), {"whiteboard": "[perf-repro]"}
+            recorder(whiteboard="[perf-reproduce]"), {"whiteboard": "[perf-reproduce]"}
         )
     )

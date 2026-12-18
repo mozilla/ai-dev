@@ -5,7 +5,7 @@ whatever reaches ``summary.json`` on a confident run, dispatching it against a
 handler registry far wider than these two action types. So the hooks refuse
 anything outside the design's write surface as it is recorded -- one public
 comment, plus ``cf_performance_impact``, added keywords, (on a high rating) a
-needinfo to the reviewer, and the ``[perf-repro]`` whiteboard tag on the triaged
+needinfo to the reviewer, and the ``[perf-reproduce]`` whiteboard tag on the triaged
 bug -- and the refused action never lands. Pattern from frontend-triage's hooks.py.
 """
 
@@ -27,9 +27,9 @@ _FIELDS = frozenset(
 )
 
 # Marks a bug with enough evidence for an agent to try reproducing it: a high
-# rating, an analysed profile or a memory report. A placeholder name
-# (Patricia, 2026-12-11).
-REPRO_TAG = "[perf-repro]"
+# rating, an analysed profile, a memory report, or a rating a reproduction would
+# change. The hand-off to the agent that reproduces bugs (Patricia, 2026-12-18).
+REPRO_TAG = "[perf-reproduce]"
 
 
 def with_repro_tag(whiteboard: str | None) -> str:

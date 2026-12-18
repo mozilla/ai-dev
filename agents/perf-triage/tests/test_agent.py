@@ -394,7 +394,7 @@ async def test_agreement_that_moves_posts_nothing():
     assert slack(r) is None
 
 
-# --- the [perf-repro] whiteboard tag ------------------------------------- #
+# --- the [perf-reproduce] whiteboard tag ------------------------------------- #
 
 PROFILE = ProfileFinding(url="https://share.firefox.dev/abc", analysed=True)
 MEMORY = MemoryReportFinding(attachment=9702605)
@@ -408,17 +408,17 @@ def _updates(r):
 
 async def test_an_analysed_profile_tags_the_bug():
     _, r, _ = await run(triage(profile=PROFILE), whiteboard="[qf]")
-    assert _updates(r)[0]["whiteboard"] == "[qf] [perf-repro]"
+    assert _updates(r)[0]["whiteboard"] == "[qf] [perf-reproduce]"
 
 
 async def test_a_memory_report_tags_the_bug():
     _, r, _ = await run(triage(memory_report=MEMORY))
-    assert _updates(r)[0]["whiteboard"] == "[perf-repro]"
+    assert _updates(r)[0]["whiteboard"] == "[perf-reproduce]"
 
 
 async def test_a_high_rating_tags_the_bug():
     _, r, _ = await run(triage(impact="high", score=60, keywords=[]))
-    assert _updates(r)[0]["whiteboard"] == "[perf-repro]"
+    assert _updates(r)[0]["whiteboard"] == "[perf-reproduce]"
 
 
 async def test_a_profile_that_was_not_analysed_does_not_tag():
@@ -428,7 +428,7 @@ async def test_a_profile_that_was_not_analysed_does_not_tag():
 
 
 async def test_an_already_tagged_bug_is_not_tagged_again():
-    _, r, _ = await run(triage(profile=PROFILE), whiteboard="[perf-repro]")
+    _, r, _ = await run(triage(profile=PROFILE), whiteboard="[perf-reproduce]")
     assert "whiteboard" not in _updates(r)[0]
 
 
@@ -438,7 +438,7 @@ async def test_a_rated_bug_gets_the_tag_with_the_comment():
         "bugzilla.add_comment",
         "bugzilla.update_bug",
     ]
-    assert _updates(r) == [{"whiteboard": "[perf-repro]"}]
+    assert _updates(r) == [{"whiteboard": "[perf-reproduce]"}]
 
 
 async def test_agreeing_with_a_rating_still_tags():
@@ -452,7 +452,7 @@ async def test_agreeing_and_unsure_holds_the_tag():
     f, r, _ = await run(
         triage(profile=PROFILE, unestablished=["pages-affected"]), impact="low"
     )
-    assert _updates(r) == [{"whiteboard": "[perf-repro]"}]
+    assert _updates(r) == [{"whiteboard": "[perf-reproduce]"}]
     assert not f.auto_apply
 
 
@@ -470,9 +470,9 @@ async def test_a_rating_a_reproduction_would_change_is_tagged():
         "additional": [],
     }
     _, r, _ = await run(triage(keywords=[], selections=sel))
-    assert _updates(r)[0]["whiteboard"] == "[perf-repro]"
+    assert _updates(r)[0]["whiteboard"] == "[perf-reproduce]"
 
 
 async def test_agreement_that_moves_carries_the_tag_with_the_move():
     _, r, _ = await run(triage(component=LAYOUT, profile=PROFILE), impact="low")
-    assert _updates(r) == [{"component": "Layout", "whiteboard": "[perf-repro]"}]
+    assert _updates(r) == [{"component": "Layout", "whiteboard": "[perf-reproduce]"}]
