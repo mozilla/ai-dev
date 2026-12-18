@@ -180,6 +180,14 @@ def _finish(ctx: HackbotContext, outcome: object) -> int:
         exit_code = 1
     payload["agent_version"] = ctx.config.agent_version
 
+    # Upload when a signed policy is configured, else write into the local
+    # artifacts dir (so local/compose/direct runs leave it on the host).
+    try:
+        ctx.publish_json(_SUMMARY_NAME, payload)
+    except Exception:
+        log.exception("Failed to publish summary.json")
+        return 1 if exit_code == 0 else exit_code
+
     try:
         _publish_log(ctx)
     except Exception:
@@ -189,14 +197,6 @@ def _finish(ctx: HackbotContext, outcome: object) -> int:
         ctx.publish_changes()
     except Exception:
         log.exception("Failed to publish source changes")
-
-    # Upload when a signed policy is configured, else write into the local
-    # artifacts dir (so local/compose/direct runs leave it on the host).
-    try:
-        ctx.publish_json(_SUMMARY_NAME, payload)
-    except Exception:
-        log.exception("Failed to publish summary.json")
-        return 1 if exit_code == 0 else exit_code
 
     if ctx.uploader is None:
         log.info(
