@@ -198,6 +198,6 @@ def reproducing_would_change_rating(selections: dict[str, list[str]]) -> bool:
     on its own.
     """
     args = args_from_selections(selections)
-    return args.reproducible == "not-attempted" and len(
-        _bands(args, ["reproducible"])
-    ) > 1
+    return (
+        args.reproducible == "not-attempted" and len(_bands(args, ["reproducible"])) > 1
+    )

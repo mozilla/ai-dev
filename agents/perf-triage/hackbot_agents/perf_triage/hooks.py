@@ -43,6 +43,7 @@ def with_repro_tag(whiteboard: str | None) -> str:
         return whiteboard
     return f"{whiteboard.rstrip()} {REPRO_TAG}".strip()
 
+
 # Reviews every high rating and takes disagreements (Bas, 2026-10-27).
 REVIEWER = "bas@basschouten.com"
 # `new`: without it Bugzilla updates the bug's existing needinfo when there is
@@ -102,7 +103,9 @@ def update_bug_hook(
     move_to: str | None = None,
     whiteboard: str = "",
 ) -> ActionHook:
-    """Impact and calculator keywords when unrated; the component only to
+    """Limit what the agent may change on the bug.
+
+    Impact and calculator keywords only when unrated; the component only to
     ``move_to``; the repro tag appended to ``whiteboard`` (the bug's current
     value) either way.
 

@@ -34,8 +34,11 @@ TriageFn = Callable[[list[str]], Awaitable[TriageResult]]
 
 
 def repro_ready(result: TriageResult) -> bool:
-    """Worth an attempt to reproduce: a high rating, a profile or a memory report
-    to work from, or a rating that a reproduction attempt would change."""
+    """Whether a reproduction attempt is worth it.
+
+    A high rating, a profile or a memory report to work from, or a rating that
+    a reproduction attempt would change.
+    """
     return (
         result.impact == "high"
         or bool(result.profile and result.profile.analysed)
@@ -98,7 +101,8 @@ async def run_perf_triage(
         history = await fetch_history(bugzilla_mcp_server, bug_id)
         move_to = preflight.component_move(bug, history, result.component)
     recorder.add_hook(
-        "bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode, move_to, whiteboard)
+        "bugzilla.update_bug",
+        update_bug_hook(recorder, bug_id, mode, move_to, whiteboard),
     )
 
     def findings(**kw) -> PerfTriageFindings:

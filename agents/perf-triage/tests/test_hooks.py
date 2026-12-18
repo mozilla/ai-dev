@@ -153,6 +153,7 @@ def test_comment_only_allows_the_move_and_nothing_else():
         )
     )
 
+
 # --- the [perf-repro] whiteboard tag ------------------------------------- #
 
 
@@ -181,5 +182,7 @@ def test_the_whiteboard_cannot_be_replaced_or_cleared(value):
 
 def test_an_already_tagged_whiteboard_is_not_rewritten():
     refused(
-        lambda: update(recorder(whiteboard="[perf-repro]"), {"whiteboard": "[perf-repro]"})
+        lambda: update(
+            recorder(whiteboard="[perf-repro]"), {"whiteboard": "[perf-repro]"}
+        )
     )
