@@ -27,8 +27,9 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   // Protect everything except the auth endpoints, the login page, static
-  // assets, and `/hb-relay` (the Sentry tunnel from next.config.mjs).
+  // assets, `/hb-relay` (the Sentry tunnel from next.config.mjs), and
+  // `/api/upload-run`, which checks the session itself.
   matcher: [
-    "/((?!api/auth|login|hb-relay|_next/static|_next/image|favicon.ico).*)",
+    "/((?!api/auth|api/upload-run|login|hb-relay|_next/static|_next/image|favicon.ico).*)",
   ],
 };

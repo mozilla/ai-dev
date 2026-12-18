@@ -69,6 +69,15 @@ test("files over 10 MB are refused", () => {
   );
 });
 
+test("files over 30 MB together are refused", () => {
+  const files = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"].map((name) => ({
+    name,
+    size: MAX_ATTACHMENT_BYTES,
+  }));
+  assert.equal(checkAttachments(files.slice(0, 3)), null);
+  assert.match(checkAttachments(files) ?? "", /30 MB limit in total/);
+});
+
 test("unsafe names are refused", () => {
   for (const name of [".hidden", "a/b.png", "shot.png ", "café.png"]) {
     assert.match(checkAttachments([{ name, size: 1 }]) ?? "", /Rename/, name);

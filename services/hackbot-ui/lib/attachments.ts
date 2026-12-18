@@ -4,6 +4,7 @@ export const MAX_FIELD_CHARS = 8000;
 export const MAX_OTHER_DETAILS_CHARS = 50000;
 export const MAX_ATTACHMENTS = 10;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 30 * 1024 * 1024;
 export const OTHER_DETAILS_NAME = "other-details.txt";
 
 const NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?$/;
@@ -59,6 +60,10 @@ export function checkAttachments(
     if (file.size > MAX_ATTACHMENT_BYTES) {
       return `"${file.name}" is over the 10 MB limit.`;
     }
+  }
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  if (total > MAX_ATTACHMENTS_TOTAL_BYTES) {
+    return "The attachments are over the 30 MB limit in total.";
   }
   return null;
 }
