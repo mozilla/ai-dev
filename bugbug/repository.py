@@ -7,6 +7,7 @@ import argparse
 import base64
 import collections
 import concurrent.futures
+import contextlib
 import copy
 import io
 import itertools
@@ -20,6 +21,7 @@ import pickle
 import re
 import shelve
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -2109,6 +2111,38 @@ def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> Non
     trigger_pull()
 
 
+@profiling.marker("Pushlog", "push of {rev}")
+def _get_pulled_push(repo_dir: str, branch: str, rev: str) -> list[bytes] | None:
+    """The nodes of the changesets of the push of a revision up to it, as mozext recorded them.
+
+    Like automationrelevance on hg.mozilla.org, the changesets pushed after the revision aren't
+    included. mozext records the pushes of the repositories pulled into `changetracker.db` (see
+    clone), in the order hg.mozilla.org lists their changesets. None is returned if the push wasn't
+    recorded.
+    """
+    path = os.path.join(repo_dir, ".hg", "changetracker.db")
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with contextlib.closing(
+            sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        ) as db:
+            rows = db.execute(
+                "SELECT p.changeset FROM changeset_pushes p "
+                "JOIN changeset_pushes h ON p.tree_id = h.tree_id AND p.push_id = h.push_id "
+                "JOIN trees t ON t.id = h.tree_id "
+                "WHERE t.name = ? AND h.changeset = ? ORDER BY p.rowid",
+                (branch.split("/")[-1].encode("ascii"), bytes.fromhex(rev)),
+            ).fetchall()
+    except sqlite3.Error:
+        logger.warning("Failed to read the push of %s", rev, exc_info=True)
+        return None
+
+    nodes = [row[0].hex().encode("ascii") for row in rows]
+    return nodes[: nodes.index(rev.encode("ascii")) + 1] if nodes else None
+
+
 def get_stack(repo_dir: str, branch: str, rev: str) -> list[bytes]:
     """The nodes of the patches in the stack of a revision, like utils.get_hgmo_stack.
 
@@ -2116,10 +2150,16 @@ def get_stack(repo_dir: str, branch: str, rev: str) -> list[bytes]:
     revset of the hgmo extension, which hg.mozilla.org uses for automationrelevance:
     the draft ancestors of the revision (from the phases pulled from try). On other
     repositories, the stack is made of the changesets of the push of the revision,
-    which are only known by hg.mozilla.org, so it is retrieved from there.
+    which mozext records when the revision is pulled (see _get_pulled_push), or else
+    are retrieved from hg.mozilla.org.
     """
-    if branch != "try" or not re.fullmatch(r"[0-9a-f]{40}", rev):
+    if not re.fullmatch(r"[0-9a-f]{40}", rev):
         return utils.get_hgmo_stack(branch, rev)
+
+    if branch != "try":
+        return _get_pulled_push(repo_dir, branch, rev) or utils.get_hgmo_stack(
+            branch, rev
+        )
 
     with (
         hglib.open(repo_dir) as hg,
