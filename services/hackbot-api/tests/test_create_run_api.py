@@ -609,12 +609,16 @@ def test_a_batch_run_with_no_fitting_images_fails_visibly(
     assert submitted == []
 
 
-KEY = "uploads/" + "a" * 32 + "/shot.png"
+RUN_ID = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e"
+KEY = f"{RUN_ID}/shot.png"
 QA_INPUTS = {
     "feature_name": "Sidebar",
     "feature_description": "A new sidebar",
     "test_scope": "Opening and closing it",
 }
+
+
+# --- attachments sent as keys, as a retrigger does ---
 
 
 def _attach(client, monkeypatch, attachments, *, missing=()):
@@ -649,33 +653,17 @@ def _attach(client, monkeypatch, attachments, *, missing=()):
     return resp, envs, described
 
 
-def test_attachments_reach_the_agent_as_signed_urls(client, db, monkeypatch):
-    resp, envs, _ = _attach(client, monkeypatch, [{"key": KEY}])
-
-    assert resp.status_code == 201, resp.text
-    assert json.loads(envs[0]["INPUT_ATTACHMENTS"]) == {
-        "shot.png": f"https://get.example/{KEY}"
-    }
-    assert "ATTACHMENTS" not in envs[0]
-
-
-def test_a_run_saves_only_its_attachments_metadata(client, db, monkeypatch):
-    resp, _, _ = _attach(client, monkeypatch, [{"key": KEY}])
-
-    assert resp.status_code == 201, resp.text
-    assert db.added.inputs["attachments"] == [
-        {"key": KEY, "name": "shot.png", "content_type": "image/png", "size": 3}
-    ]
-
-
-def test_a_retrigger_can_send_back_the_saved_attachments(client, db, monkeypatch):
+def test_a_retrigger_reuses_the_saved_attachments(client, db, monkeypatch):
     saved = {"key": KEY, "name": "shot.png", "content_type": "image/png", "size": 3}
 
     resp, envs, described = _attach(client, monkeypatch, [saved])
 
     assert resp.status_code == 201, resp.text
     assert described[0][0].key == KEY
-    assert "shot.png" in json.loads(envs[0]["INPUT_ATTACHMENTS"])
+    assert json.loads(envs[0]["INPUT_ATTACHMENTS"]) == {
+        "shot.png": f"https://get.example/{KEY}"
+    }
+    assert db.added.inputs["attachments"] == [saved]
 
 
 def test_the_name_always_comes_from_the_key(client, db, monkeypatch):
@@ -685,7 +673,7 @@ def test_the_name_always_comes_from_the_key(client, db, monkeypatch):
     assert list(json.loads(envs[0]["INPUT_ATTACHMENTS"])) == ["shot.png"]
 
 
-def test_an_attachment_that_was_not_uploaded_is_rejected(client, db, monkeypatch):
+def test_an_attachment_that_is_gone_is_rejected(client, db, monkeypatch):
     resp, envs, _ = _attach(client, monkeypatch, [{"key": KEY}], missing={KEY})
 
     assert resp.status_code == 422
@@ -715,12 +703,13 @@ def test_a_run_whose_attachments_cannot_be_looked_up_is_not_recorded(
     [
         {},
         {"key": "runs/other/summary.json"},
-        {"key": "uploads/" + "a" * 32 + "/../shot.png"},
-        {"key": "uploads/" + "a" * 32 + "/.hidden"},
-        {"key": "uploads/short/shot.png"},
+        {"key": f"{RUN_ID}/../shot.png"},
+        {"key": f"{RUN_ID}/.hidden"},
+        {"key": "uploads/" + "a" * 32 + "/shot.png"},
+        {"key": "not-a-run-id/shot.png"},
     ],
 )
-def test_an_invalid_attachment_is_rejected(client, db, monkeypatch, attachment):
+def test_an_invalid_attachment_key_is_rejected(client, db, monkeypatch, attachment):
     resp, envs, described = _attach(client, monkeypatch, [attachment])
 
     assert resp.status_code == 422
@@ -729,23 +718,13 @@ def test_an_invalid_attachment_is_rejected(client, db, monkeypatch, attachment):
 
 
 def test_attachment_names_must_be_unique(client, db, monkeypatch):
+    other_run = "0193a6f2-0000-7000-8000-000000000000"
     resp, _, described = _attach(
-        client,
-        monkeypatch,
-        [{"key": KEY}, {"key": "uploads/" + "c" * 32 + "/shot.png"}],
+        client, monkeypatch, [{"key": KEY}, {"key": f"{other_run}/shot.png"}]
     )
 
     assert resp.status_code == 422
     assert "duplicate attachment names" in resp.text
-    assert described == []
-
-
-def test_a_run_has_at_most_ten_attachments(client, db, monkeypatch):
-    keys = [{"key": f"uploads/{'a' * 32}/file{i}.txt"} for i in range(11)]
-
-    resp, _, described = _attach(client, monkeypatch, keys)
-
-    assert resp.status_code == 422
     assert described == []
 
 
@@ -757,88 +736,217 @@ def test_a_run_without_attachments_gets_no_attachment_urls(client, db, monkeypat
     assert described == []
 
 
-def _request_uploads(client, monkeypatch, files, agent="test-plan-generator"):
-    requested = []
-
-    async def fake_upload_urls(items):
-        requested.append(items)
-        return [
-            {
-                "name": item.name,
-                "key": f"uploads/{'a' * 32}/{item.name}",
-                "url": f"https://put.example/{item.name}",
-                "headers": {"Content-Type": "image/png"},
-            }
-            for item in items
-        ]
-
-    monkeypatch.setattr(gcs, "generate_input_attachment_upload_urls", fake_upload_urls)
-    resp = client.post(f"/agents/{agent}/attachments", json={"files": files})
-    return resp, requested
+# --- attachments sent as files ---
 
 
-def test_upload_urls_are_returned_for_each_file(client, monkeypatch):
-    resp, _ = _request_uploads(
+class _FakeWriter:
+    def __init__(self, bucket, key, content_type):
+        self.bucket, self.key, self.content_type = bucket, key, content_type
+        self.data = bytearray()
+
+    async def write(self, data):
+        if self.bucket.fail_writes:
+            raise RuntimeError("GCS is down")
+        self.data += data
+
+    async def close(self):
+        self.bucket.objects[self.key] = (bytes(self.data), self.content_type)
+
+    async def cancel(self):
+        self.bucket.cancelled.append(self.key)
+
+
+class _FakeInputsBucket:
+    """Stands in for the gcs helpers that stream files to the inputs bucket."""
+
+    def __init__(self):
+        self.objects: dict[str, tuple[bytes, str]] = {}
+        self.cancelled: list[str] = []
+        self.deleted: list[str] = []
+        self.fail_writes = False
+
+    async def open(self, key, content_type):
+        return _FakeWriter(self, key, content_type)
+
+    async def delete(self, keys):
+        self.deleted.extend(keys)
+        for key in keys:
+            self.objects.pop(key, None)
+
+
+@pytest.fixture
+def inputs_bucket(monkeypatch):
+    bucket = _FakeInputsBucket()
+    monkeypatch.setattr(gcs, "open_input_attachment", bucket.open)
+    monkeypatch.setattr(gcs, "write_input_attachment", lambda w, d: w.write(d))
+    monkeypatch.setattr(gcs, "close_input_attachment", lambda w: w.close())
+    monkeypatch.setattr(gcs, "cancel_input_attachment", lambda w: w.cancel())
+    monkeypatch.setattr(gcs, "delete_input_attachments", bucket.delete)
+
+    async def fake_urls(items, expiration_seconds):
+        return {item.name: f"https://get.example/{item.key}" for item in items}
+
+    monkeypatch.setattr(gcs, "generate_input_attachment_download_urls", fake_urls)
+    return bucket
+
+
+def _send_files(client, files, *, inputs=None, agent="test-plan-generator", **kw):
+    return client.post(
+        f"/agents/{agent}/runs",
+        data={"inputs": json.dumps(QA_INPUTS if inputs is None else inputs)},
+        files=[("files", file) for file in files],
+        **kw,
+    )
+
+
+def test_files_are_stored_under_the_run_id(client, db, inputs_bucket, triggered):
+    resp = _send_files(
         client,
-        monkeypatch,
         [
-            {"name": "shot.png", "size": 3, "content_type": "image/png"},
-            {"name": "notes.txt", "size": 5},
+            ("shot.png", b"png bytes", "image/png"),
+            ("notes.txt", b"notes", "text/plain"),
         ],
     )
 
-    assert resp.status_code == 200, resp.text
-    assert [f["name"] for f in resp.json()["files"]] == ["shot.png", "notes.txt"]
-    assert resp.json()["files"][0]["url"] == "https://put.example/shot.png"
+    assert resp.status_code == 201, resp.text
+    run_id = str(db.added.run_id)
+    assert inputs_bucket.objects == {
+        f"{run_id}/shot.png": (b"png bytes", "image/png"),
+        f"{run_id}/notes.txt": (b"notes", "text/plain"),
+    }
+    assert db.added.inputs["attachments"] == [
+        {
+            "key": f"{run_id}/shot.png",
+            "name": "shot.png",
+            "content_type": "image/png",
+            "size": 9,
+        },
+        {
+            "key": f"{run_id}/notes.txt",
+            "name": "notes.txt",
+            "content_type": "text/plain",
+            "size": 5,
+        },
+    ]
+    [(_, env)] = triggered
+    assert json.loads(env["INPUT_ATTACHMENTS"]) == {
+        "shot.png": f"https://get.example/{run_id}/shot.png",
+        "notes.txt": f"https://get.example/{run_id}/notes.txt",
+    }
+    assert env["FEATURE_NAME"] == "Sidebar"
 
 
-def test_upload_urls_need_an_agent_that_accepts_attachments(client, monkeypatch):
-    resp, requested = _request_uploads(
-        client, monkeypatch, [{"name": "shot.png", "size": 3}], agent="bug-fix"
+def test_an_agent_without_attachments_refuses_files(client, db, inputs_bucket):
+    resp = _send_files(
+        client,
+        [("shot.png", b"png", "image/png")],
+        inputs={"bug_id": 1},
+        agent="bug-fix",
     )
 
     assert resp.status_code == 422
     assert "does not accept attachments" in resp.text
-    assert requested == []
+    assert inputs_bucket.objects == {}
+    assert db.added is None
 
 
-def test_upload_urls_need_a_known_agent(client, monkeypatch):
-    resp, _ = _request_uploads(
-        client, monkeypatch, [{"name": "shot.png", "size": 3}], agent="nope"
+def test_invalid_inputs_are_refused_before_any_upload(client, db, inputs_bucket):
+    resp = _send_files(
+        client, [("shot.png", b"png", "image/png")], inputs={"feature_name": "x"}
     )
 
-    assert resp.status_code == 404
+    assert resp.status_code == 422
+    assert inputs_bucket.objects == {}
+    assert db.added is None
 
 
-def test_a_file_over_the_size_limit_gets_no_upload_url(client, monkeypatch):
+def test_the_inputs_part_must_come_first(client, db, inputs_bucket):
+    resp = client.post(
+        "/agents/test-plan-generator/runs",
+        files=[
+            ("files", ("shot.png", b"png", "image/png")),
+            ("inputs", (None, json.dumps(QA_INPUTS))),
+        ],
+    )
+
+    assert resp.status_code == 422
+    assert "first part must be the run's inputs" in resp.text
+    assert db.added is None
+
+
+def test_keys_cannot_be_mixed_with_files(client, db, inputs_bucket):
+    resp = _send_files(
+        client,
+        [("shot.png", b"png", "image/png")],
+        inputs={**QA_INPUTS, "attachments": [{"key": KEY}]},
+    )
+
+    assert resp.status_code == 422
+    assert inputs_bucket.objects == {}
+
+
+def test_a_file_over_the_limit_leaves_nothing_behind(
+    client, db, inputs_bucket, monkeypatch
+):
     monkeypatch.setattr(gcs.settings, "input_attachment_max_bytes", 4)
 
-    resp, requested = _request_uploads(
+    resp = _send_files(
         client,
-        monkeypatch,
-        [{"name": "shot.png", "size": 3}, {"name": "big.bin", "size": 5}],
+        [("ok.txt", b"1234", "text/plain"), ("big.txt", b"12345", "text/plain")],
     )
 
     assert resp.status_code == 422
-    assert "big.bin" in resp.text
-    assert requested == []
+    assert "'big.txt' is over the" in resp.text
+    assert inputs_bucket.objects == {}
+    assert [key.split("/")[1] for key in inputs_bucket.cancelled] == ["big.txt"]
+    assert [key.split("/")[1] for key in inputs_bucket.deleted] == ["ok.txt"]
+    assert db.added is None
 
 
-@pytest.mark.parametrize(
-    "files",
-    [
-        [],
-        [{"name": "../shot.png", "size": 3}],
-        [{"name": "a/b.png", "size": 3}],
-        [{"name": ".hidden", "size": 3}],
-        [{"name": "shot.png ", "size": 3}],
-        [{"name": "shot.png", "size": -1}],
-        [{"name": "shot.png", "size": 3}, {"name": "shot.png", "size": 4}],
-        [{"name": f"file{i}.txt", "size": 1} for i in range(11)],
-    ],
-)
-def test_invalid_upload_requests_are_rejected(client, monkeypatch, files):
-    resp, requested = _request_uploads(client, monkeypatch, files)
+def test_a_failed_upload_leaves_nothing_behind(client, db, inputs_bucket):
+    inputs_bucket.fail_writes = True
+
+    resp = _send_files(client, [("shot.png", b"png", "image/png")])
+
+    assert resp.status_code == 502
+    assert inputs_bucket.objects == {}
+    assert db.added is None
+
+
+def test_files_are_deleted_when_the_run_cannot_be_saved(
+    client, db, inputs_bucket, monkeypatch
+):
+    async def fail(*args):
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr("app.routers.runs.find_or_create_account", fail, raising=True)
+
+    with pytest.raises(RuntimeError, match="database is down"):
+        _send_files(
+            client,
+            [("shot.png", b"png", "image/png")],
+            headers={"X-On-Behalf-Of": "someone@mozilla.com"},
+        )
+    assert inputs_bucket.objects == {}
+    assert len(inputs_bucket.deleted) == 1
+
+
+def test_a_deduplicated_request_deletes_its_files(client, db, inputs_bucket):
+    _lose_the_key(db, _holding_run())
+
+    resp = _send_files(
+        client,
+        [("shot.png", b"png", "image/png")],
+        params={"dedupe_key": "push:autoland:abc"},
+    )
+
+    assert resp.status_code == 200
+    assert inputs_bucket.objects == {}
+    assert len(inputs_bucket.deleted) == 1
+
+
+def test_a_json_body_must_be_an_object(client, db):
+    resp = client.post("/agents/bug-fix/runs", json=[1, 2])
 
     assert resp.status_code == 422
-    assert requested == []
+    assert "must be a JSON object" in resp.text

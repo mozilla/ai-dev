@@ -3,7 +3,8 @@
 import pytest
 from app import gcs
 from app.action_handlers import ArtifactTooLargeError
-from app.schemas import AttachmentUploadFile, InputAttachment
+from app.schemas import InputAttachment
+from google.api_core.exceptions import NotFound
 
 
 class _FakeBlob:
@@ -61,10 +62,15 @@ class _FakeInputBlob:
         self.size = size
         self.content_type = content_type
         self.signed = []
+        self.opened = []
 
     def generate_signed_url(self, **kwargs):
         self.signed.append(kwargs)
         return f"https://signed.example/{self.name}"
+
+    def open(self, mode, **kwargs):
+        self.opened.append((mode, kwargs))
+        return "writer"
 
 
 class _FakeInputsBucket:
@@ -80,6 +86,11 @@ class _FakeInputsBucket:
     def get_blob(self, name):
         return self.stored.get(name)
 
+    def delete_blob(self, name):
+        if name not in self.stored:
+            raise NotFound(name)
+        del self.stored[name]
+
 
 @pytest.fixture
 def inputs_bucket(monkeypatch):
@@ -92,48 +103,46 @@ def inputs_bucket(monkeypatch):
     return bucket
 
 
-KEY = "uploads/" + "a" * 32 + "/shot.png"
+KEY = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e/shot.png"
 
 
-async def test_upload_urls_share_one_upload_id(inputs_bucket):
-    uploads = await gcs.generate_input_attachment_upload_urls(
-        [
-            AttachmentUploadFile(name="shot.png", size=3, content_type="image/png"),
-            AttachmentUploadFile(name="notes.txt", size=5),
-        ]
-    )
-
-    first, second = (upload.key.split("/") for upload in uploads)
-    assert first[0] == second[0] == "uploads"
-    assert first[1] == second[1]
-    assert [first[2], second[2]] == ["shot.png", "notes.txt"]
-    assert [InputAttachment(key=u.key).name for u in uploads] == [
-        "shot.png",
-        "notes.txt",
-    ]
+def test_keys_group_files_under_their_run():
+    assert gcs.input_attachment_key("run-1", "shot.png") == "run-1/shot.png"
 
 
-async def test_upload_urls_are_signed_puts_capped_at_the_size_limit(inputs_bucket):
-    [upload] = await gcs.generate_input_attachment_upload_urls(
-        [AttachmentUploadFile(name="shot.png", size=3, content_type="image/png")]
-    )
+async def test_files_stream_in_small_chunks(inputs_bucket):
+    writer = await gcs.open_input_attachment(KEY, "image/png")
 
-    [signed] = inputs_bucket.blobs[0].signed
-    assert signed["method"] == "PUT"
-    assert signed["content_type"] == "image/png"
-    assert signed["headers"] == {"x-goog-content-length-range": "0,1048576"}
-    assert upload.headers == {
-        "Content-Type": "image/png",
-        "x-goog-content-length-range": "0,1048576",
-    }
+    assert writer == "writer"
+    [blob] = inputs_bucket.blobs
+    assert blob.name == KEY
+    [(mode, kwargs)] = blob.opened
+    assert mode == "wb"
+    assert kwargs["content_type"] == "image/png"
+    # A file is sent on in pieces of this size, not held in memory whole.
+    assert kwargs["chunk_size"] == 1024 * 1024
 
 
-async def test_an_upload_without_a_type_is_signed_as_binary(inputs_bucket):
-    [upload] = await gcs.generate_input_attachment_upload_urls(
-        [AttachmentUploadFile(name="notes.txt", size=5)]
-    )
+async def test_deleting_skips_files_that_are_already_gone(inputs_bucket):
+    inputs_bucket.stored[KEY] = _FakeInputBlob(KEY)
 
-    assert upload.headers["Content-Type"] == "application/octet-stream"
+    await gcs.delete_input_attachments([KEY, "0193a6f2-0000-7000-8000-000000000000/x"])
+
+    assert inputs_bucket.stored == {}
+
+
+async def test_a_failed_delete_is_logged_not_raised(inputs_bucket, monkeypatch):
+    monkeypatch.setattr(gcs.settings, "inputs_bucket", "")
+
+    await gcs.delete_input_attachments([KEY])
+
+
+async def test_cancelling_never_raises():
+    class Writer:
+        def terminate(self):
+            raise RuntimeError("network")
+
+    await gcs.cancel_input_attachment(Writer())
 
 
 async def test_describing_attachments_fills_in_their_metadata(inputs_bucket):

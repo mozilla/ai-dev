@@ -144,8 +144,9 @@ Two things those files do not tell you:
   varies per run.
 
 **Run attachments need their own bucket.** Set `INPUTS_BUCKET` on `hackbot-api`. The API's
-service account needs to create and read objects in it. Agents need no access, since they
-read their files through signed URLs. Files are kept so retriggers can reuse them.
+service account needs to create, read and delete objects in it. Agents need no access,
+since they read their files through signed URLs. Files are kept so retriggers can reuse
+them.
 
 The listener also honours `DRY_RUN=true`, which logs intended calls without POSTing them.
 

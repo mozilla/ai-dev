@@ -144,7 +144,8 @@ class Settings(BaseSettings):
     batch_queue_allowance_seconds: int = 10 * 60
 
     input_attachment_max_bytes: int = 10 * 1024 * 1024
-    input_attachment_upload_url_seconds: int = 15 * 60
+    # Under Cloud Run's 32 MiB request limit, which the files have to fit in.
+    input_attachments_max_total_bytes: int = 30 * 1024 * 1024
 
     # Largest run artifact an action handler downloads unless it asks for a
     # different limit. Guards against loading something like a multi-GB patch

@@ -10,7 +10,6 @@ component that knows the agent catalog, and the only writer of run state.
 | Method | Path                              | Does                                                                 |
 | ------ | --------------------------------- | -------------------------------------------------------------------- |
 | GET    | `/agents`                         | The catalog, each with its input JSON schema                         |
-| POST   | `/agents/{agent}/attachments`     | Signed upload URLs for files to attach to a run                      |
 | POST   | `/agents/{agent}/runs`            | Validate inputs, create a run, start an execution                    |
 | GET    | `/runs`                           | List runs; filter by `agent`, `status`, `requested_by`, `dedupe_key` |
 | GET    | `/runs/{run_id}`                  | One run: status, inputs, summary, artifacts                          |
@@ -111,24 +110,25 @@ needs the same support as cancelling, or to give the agent a fresh policy when i
 
 ## Attachments
 
-Files never pass through the API. A caller attaches them in three steps:
+A caller sends files with the run request itself, as `multipart/form-data`:
 
-1. **Ask for upload URLs.** `POST /agents/{agent}/attachments` with
-   `{"files": [{"name", "size", "content_type"}]}`. The API checks there are at most 10
-   files, that their names are unique and safe to use as file names, and that each is under
-   `INPUT_ATTACHMENT_MAX_BYTES`. It answers with a signed `PUT` URL, the headers to send,
-   and a `key` per file. Agents that don't accept attachments answer 422.
-2. **Upload.** `PUT` each file to its URL with exactly those headers. The URLs expire after
-   `INPUT_ATTACHMENT_UPLOAD_URL_SECONDS`, and GCS refuses a file over the size limit.
-3. **Start the run** with `"attachments": [{"key": ...}]` in its inputs.
+1. A part named `inputs` first, holding the run's inputs as JSON.
+2. Then one part per file. Its file name is the attachment's name.
 
-The API checks each key was uploaded and is under the limit (422 if not), then saves only
-the `name`, `content_type`, `key` and `size` with the run's inputs. The agent gets a signed
-download URL per file in `INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an
-hour. A retrigger sends the saved inputs back, so it reuses the same files with fresh URLs.
+The API reads the body as it arrives and streams each file to `INPUTS_BUCKET` under
+`<run_id>/<name>`, so a file is never held in memory whole. The run ID is made before the
+upload so the files can be stored under it. The API refuses, with a 422, an agent that
+doesn't accept attachments, more than 10 files, names that are repeated or unsafe to use
+as file names, a file over `INPUT_ATTACHMENT_MAX_BYTES` (10 MiB), and files over
+`INPUT_ATTACHMENTS_MAX_TOTAL_BYTES` (30 MiB) together, which keeps the request under Cloud
+Run's 32 MiB limit. If the request fails or is deduplicated, the files it stored are
+deleted.
 
-Files are stored in `INPUTS_BUCKET` under `uploads/<upload id>/<name>`, one upload id per
-request in step 1.
+The run's inputs save only each file's `name`, `content_type`, `key` and `size`. The agent
+gets a signed download URL per file in `INPUT_ATTACHMENTS`, by name, valid for the run's
+timeout plus an hour. A retrigger sends the saved inputs back as JSON, with
+`"attachments": [{"key": ...}]`. The API checks each key still exists and is under the
+limit (422 if not), so the new run reuses the same files with fresh URLs.
 
 ## Deduplication
 

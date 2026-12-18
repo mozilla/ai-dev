@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from hackbot_client import HackbotClient
 from pydantic import BaseModel, BeforeValidator, StringConstraints
@@ -23,6 +23,7 @@ from app.agents import (
     model_to_env,
     runner_job_name,
 )
+from app.attachment_uploads import InvalidUploadError, MultipartRun, is_multipart
 from app.auth import require_api_key
 from app.config import settings
 from app.database.connection import get_db
@@ -33,12 +34,11 @@ from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
     AttachmentInputs,
-    AttachmentUploadRequest,
-    AttachmentUploads,
     BugRun,
     BugRuns,
     Identity,
     IdentityProvider,
+    InputAttachment,
     RunActionDoc,
     RunDoc,
     RunRef,
@@ -100,38 +100,6 @@ async def list_agents() -> list[AgentDescriptor]:
     ]
 
 
-@router.post("/agents/{agent_name}/attachments")
-async def create_attachment_uploads(
-    agent_name: str, request: AttachmentUploadRequest
-) -> AttachmentUploads:
-    """Return a signed upload URL for each file to attach to a run."""
-    agent = _lookup_agent(agent_name)
-    if not issubclass(agent.input_schema, AttachmentInputs):
-        raise HTTPException(
-            status_code=422,
-            detail=f"Agent '{agent.name}' does not accept attachments",
-        )
-    max_bytes = settings.input_attachment_max_bytes
-    too_big = [file.name for file in request.files if file.size > max_bytes]
-    if too_big:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Attachments over the {max_bytes / 1024 / 1024:.1f} MiB limit: "
-                f"{', '.join(too_big)}"
-            ),
-        )
-    try:
-        uploads = await gcs.generate_input_attachment_upload_urls(request.files)
-    except Exception as exc:
-        log.exception("Failed to create attachment upload URLs")
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to create attachment upload URLs",
-        ) from exc
-    return AttachmentUploads(files=uploads)
-
-
 @router.post(
     "/agents/{agent_name}/runs",
     response_model=RunRef,
@@ -146,10 +114,24 @@ async def create_attachment_uploads(
             ),
         },
     },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "description": (
+                "The agent's inputs as JSON. To attach files, send "
+                "`multipart/form-data` instead: an `inputs` part holding that "
+                "JSON first, then one part per file."
+            ),
+            "content": {
+                "application/json": {"schema": {"type": "object"}},
+                "multipart/form-data": {"schema": {"type": "object"}},
+            },
+        }
+    },
 )
 async def create_run(
     agent_name: str,
-    payload: dict,
+    request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     requested_via: Annotated[str | None, Depends(require_api_key)],
     account_id: Annotated[int | None, Depends(get_account_id)],
@@ -179,6 +161,7 @@ async def create_run(
     ] = None,
 ) -> RunRef | Response:
     agent = _lookup_agent(agent_name)
+    payload, upload = await _read_body(request, agent)
     try:
         inputs = agent.input_schema.model_validate(payload)
     except ValueError as exc:
@@ -233,69 +216,80 @@ async def create_run(
 
     await _describe_attachments(inputs)
 
-    # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
-    # the UI's email to a google account, as the migration did for past runs.
-    if account_id is None and on_behalf_of:
-        account_id = await find_or_create_account(
-            db,
-            Identity(
-                provider=IdentityProvider.google,
-                id=on_behalf_of,
-                nick=on_behalf_of.split("@")[0],
-                email=on_behalf_of,
-            ),
-        )
-        source = Source.ui
-
+    # Created before the run is saved, so the files can be stored under it.
     run_id = uuid.uuid7()
-    results_prefix = gcs.run_prefix(str(run_id))
-    dumped_inputs = inputs.model_dump(mode="json")
+    uploaded: list[str] = []
+    if upload is not None:
+        inputs.attachments = await _upload_attachments(upload, str(run_id))
+        uploaded = [attachment.key for attachment in inputs.attachments]
 
-    claim = (
-        pg_insert(Run)
-        .values(
-            run_id=run_id,
-            agent=agent.name,
-            status=RunStatus.pending.value,
-            inputs=dumped_inputs,
-            bug_id=dumped_inputs.get("bug_id"),
-            requested_by=on_behalf_of,
-            requested_via=requested_via,
-            source=source,
-            account_id=account_id,
-            dedupe_key=dedupe_key,
-            results_prefix=results_prefix,
-            artifacts=[],
-        )
-        .on_conflict_do_nothing(index_elements=["dedupe_key", "agent"])
-        .returning(Run)
-    )
-    run = await db.scalar(claim)
+    try:
+        # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
+        # the UI's email to a google account, as the migration did for past runs.
+        if account_id is None and on_behalf_of:
+            account_id = await find_or_create_account(
+                db,
+                Identity(
+                    provider=IdentityProvider.google,
+                    id=on_behalf_of,
+                    nick=on_behalf_of.split("@")[0],
+                    email=on_behalf_of,
+                ),
+            )
+            source = Source.ui
 
-    if run is None:
-        # RETURNING only yields rows it inserted, so nothing came back: the
-        # index turned this insert away, which only a supplied key can cause.
-        result = await db.execute(
-            select(Run).where(Run.agent == agent.name, Run.dedupe_key == dedupe_key)
-        )
-        run = result.scalar_one()
-        log.info(
-            "Deduplicated %s request for key %r onto run %s (%s)",
-            run.agent,
-            run.dedupe_key,
-            run.run_id,
-            run.status,
-        )
+        results_prefix = gcs.run_prefix(str(run_id))
+        dumped_inputs = inputs.model_dump(mode="json")
 
-        return Response(
-            content=RunRef.model_validate(run).model_dump_json(),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
+        claim = (
+            pg_insert(Run)
+            .values(
+                run_id=run_id,
+                agent=agent.name,
+                status=RunStatus.pending.value,
+                inputs=dumped_inputs,
+                bug_id=dumped_inputs.get("bug_id"),
+                requested_by=on_behalf_of,
+                requested_via=requested_via,
+                source=source,
+                account_id=account_id,
+                dedupe_key=dedupe_key,
+                results_prefix=results_prefix,
+                artifacts=[],
+            )
+            .on_conflict_do_nothing(index_elements=["dedupe_key", "agent"])
+            .returning(Run)
         )
+        run = await db.scalar(claim)
 
-    # Publishes the claim to the other API instances before this request does
-    # anything slow.
-    await db.commit()
+        if run is None:
+            # RETURNING only yields rows it inserted, so nothing came back: the
+            # index turned this insert away, which only a supplied key can cause.
+            result = await db.execute(
+                select(Run).where(Run.agent == agent.name, Run.dedupe_key == dedupe_key)
+            )
+            run = result.scalar_one()
+            log.info(
+                "Deduplicated %s request for key %r onto run %s (%s)",
+                run.agent,
+                run.dedupe_key,
+                run.run_id,
+                run.status,
+            )
+
+            await gcs.delete_input_attachments(uploaded)
+            return Response(
+                content=RunRef.model_validate(run).model_dump_json(),
+                media_type="application/json",
+                status_code=status.HTTP_200_OK,
+            )
+
+        # Publishes the claim to the other API instances before this request does
+        # anything slow.
+        await db.commit()
+    except BaseException:
+        await gcs.delete_input_attachments(uploaded)
+        raise
 
     try:
         if batch_spec is not None:
@@ -368,6 +362,56 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
         settings.job_execution_timeout_seconds,
     )
     return {"PARENT_ARTIFACTS": json.dumps(urls)}
+
+
+async def _read_body(
+    request: Request, agent: AgentSpec
+) -> tuple[dict, MultipartRun | None]:
+    """The run's inputs, and the files still to upload for a multipart request."""
+    content_type = request.headers.get("content-type")
+    if not is_multipart(content_type):
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="The body must be a JSON object"
+            )
+        return payload, None
+
+    if not issubclass(agent.input_schema, AttachmentInputs):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Agent '{agent.name}' does not accept attachments",
+        )
+    try:
+        upload = MultipartRun(content_type, request.stream())
+        payload = await upload.read_inputs()
+    except InvalidUploadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.get("attachments"):
+        raise HTTPException(
+            status_code=422,
+            detail="Send attachments as file parts, not in the inputs",
+        )
+    return payload, upload
+
+
+async def _upload_attachments(
+    upload: MultipartRun, run_id: str
+) -> list[InputAttachment]:
+    """Stream the request's files to GCS under the run's id."""
+    try:
+        return await upload.upload_files(run_id)
+    except InvalidUploadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Failed to store input attachments for run %s", run_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to store input attachments",
+        ) from exc
 
 
 async def _describe_attachments(inputs: BaseModel) -> None:
