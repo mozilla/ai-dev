@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     gcp_project: str = ""
     gcp_region: str = "us-central1"
     results_bucket: str = ""
+    inputs_bucket: str = ""
 
     # Cloud SQL Postgres
     cloud_sql_instance: str = ""
@@ -141,6 +142,8 @@ class Settings(BaseSettings):
     # How long a Cloud Batch job may wait for its VM and image before the
     # agent starts, on top of its run time, for the signed upload policy.
     batch_queue_allowance_seconds: int = 10 * 60
+
+    input_attachment_max_bytes: int = 10 * 1024 * 1024
 
     # Largest run artifact an action handler downloads unless it asks for a
     # different limit. Guards against loading something like a multi-GB patch

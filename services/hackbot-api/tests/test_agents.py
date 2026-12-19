@@ -24,6 +24,18 @@ def test_agent_names_are_identifiers():
         assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
 
 
+def test_model_to_env_skips_attachments():
+    inputs = PlanGeneratorInputs(
+        feature_name="Sidebar",
+        feature_description="A new sidebar",
+        test_scope="Opening it",
+        attachments=[{"key": "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e/shot.png"}],
+    )
+    env = model_to_env(inputs)
+    assert "ATTACHMENTS" not in env
+    assert env["FEATURE_NAME"] == "Sidebar"
+
+
 def test_model_to_env_uppercases_and_stringifies():
     env = model_to_env(BugFixInputs(bug_id=12345, model="claude-opus", max_turns=8))
     assert env["BUG_ID"] == "12345"
