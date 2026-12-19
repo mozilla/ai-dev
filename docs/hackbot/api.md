@@ -41,6 +41,9 @@ request can be corrected and sent again under the same `dedupe_key`. The agent g
 as an input. A key still belongs to one run whatever its runner: a caller that wants a run
 per runner puts the runner in the key.
 
+Some agents accept files, such as screenshots or documents, next to their inputs (see
+[Attachments](#attachments)).
+
 Artifact downloads are restricted to artifacts already listed on the run, which both scopes
 the download to that run's prefix and prevents probing unrelated objects.
 
@@ -103,6 +106,19 @@ the region is out of quota, say) still runs its full time, so its last uploads c
 once the policy expires, and the run ends without its summary. A VM usually comes in 2.5 to
 3 minutes. The fix is to delete a job that hasn't finished by the run's deadline, which
 needs the same support as cancelling, or to give the agent a fresh policy when it starts.
+
+## Attachments
+
+Agents that accept attachments take `"attachments": [{"key": ...}]` in their inputs, at
+most 10. Each key names a file in `INPUTS_BUCKET`, stored under `<run_id>/<name>`, and the
+name becomes the file's name in the agent's folder, so it must be unique and safe to use
+as a file name.
+
+The API checks each key exists and is under `INPUT_ATTACHMENT_MAX_BYTES` (10 MiB), and
+answers 422 if not. It then saves only each file's `name`, `content_type`, `key` and
+`size` with the run's inputs. The agent gets a signed download URL per file in
+`INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an hour. A retrigger sends
+the saved inputs back, so it reuses the same files with fresh URLs.
 
 ## Deduplication
 

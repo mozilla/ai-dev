@@ -14,9 +14,13 @@ from google.cloud import storage
 
 from app.action_handlers.base import ArtifactTooLargeError
 from app.config import settings
-from app.schemas import ArtifactRef, RunSummary
+from app.schemas import ArtifactRef, InputAttachment, RunSummary
 
 log = logging.getLogger(__name__)
+
+
+class InvalidInputAttachmentError(Exception):
+    """A run refers to an attachment it can't be started with."""
 
 
 def run_prefix(run_id: str) -> str:
@@ -245,4 +249,71 @@ async def generate_artifact_download_url(
         run_id,
         artifact_name,
         expiration_seconds,
+    )
+
+
+def _inputs_bucket() -> storage.Bucket:
+    if not settings.inputs_bucket:
+        raise RuntimeError("inputs_bucket not configured")
+    return _client().bucket(settings.inputs_bucket)
+
+
+def _mib(size: int) -> str:
+    return f"{size / 1024 / 1024:.1f}"
+
+
+def _describe_input_attachments_sync(
+    attachments: list[InputAttachment],
+) -> list[InputAttachment]:
+    bucket = _inputs_bucket()
+    described: list[InputAttachment] = []
+    for attachment in attachments:
+        blob = bucket.get_blob(attachment.key)
+        if blob is None:
+            raise InvalidInputAttachmentError(
+                f"Attachment {attachment.name!r} ({attachment.key}) was not uploaded "
+                "or is no longer available"
+            )
+        size = blob.size or 0
+        if size > settings.input_attachment_max_bytes:
+            raise InvalidInputAttachmentError(
+                f"Attachment {attachment.name!r} is {_mib(size)} MiB, over the "
+                f"{_mib(settings.input_attachment_max_bytes)} MiB limit"
+            )
+        described.append(
+            InputAttachment(
+                key=attachment.key, content_type=blob.content_type, size=size
+            )
+        )
+    return described
+
+
+async def describe_input_attachments(
+    attachments: list[InputAttachment],
+) -> list[InputAttachment]:
+    """Check each attachment was uploaded, and fill in its type and size."""
+    return await asyncio.to_thread(_describe_input_attachments_sync, attachments)
+
+
+def _generate_input_attachment_download_urls_sync(
+    attachments: list[InputAttachment], expiration_seconds: int
+) -> dict[str, str]:
+    bucket = _inputs_bucket()
+    return {
+        attachment.name: bucket.blob(attachment.key).generate_signed_url(
+            version="v4",
+            expiration=datetime.timedelta(seconds=expiration_seconds),
+            method="GET",
+            credentials=_signing_credentials(),
+        )
+        for attachment in attachments
+    }
+
+
+async def generate_input_attachment_download_urls(
+    attachments: list[InputAttachment], expiration_seconds: int
+) -> dict[str, str]:
+    """Signed GET URLs for a run's attachments, by name."""
+    return await asyncio.to_thread(
+        _generate_input_attachment_download_urls_sync, attachments, expiration_seconds
     )

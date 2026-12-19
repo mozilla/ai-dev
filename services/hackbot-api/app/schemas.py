@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
@@ -8,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -65,6 +67,52 @@ class AgentInputs(BaseModel):
     runner: str = Field(
         default="default", pattern=r"^[a-z](-?[a-z0-9])*$", max_length=20
     )
+
+
+# Each name becomes a file name in the agent's folder.
+_ATTACHMENT_NAME_PATTERN = r"[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?"
+ATTACHMENT_NAME_RE = re.compile(rf"^{_ATTACHMENT_NAME_PATTERN}$")
+
+_RUN_ID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+INPUT_ATTACHMENT_KEY_PATTERN = rf"^{_RUN_ID_PATTERN}/{_ATTACHMENT_NAME_PATTERN}$"
+
+MAX_INPUT_ATTACHMENTS = 10
+
+
+def _reject_duplicate_names(names: list[str]) -> None:
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate attachment names: {', '.join(duplicates)}")
+
+
+class InputAttachment(BaseModel):
+    """A file in the inputs bucket, stored under `<run_id>/<name>`."""
+
+    key: str = Field(pattern=INPUT_ATTACHMENT_KEY_PATTERN)
+    name: str = ""
+    content_type: str | None = None
+    size: int | None = None
+
+    @model_validator(mode="after")
+    def _name_from_key(self) -> "InputAttachment":
+        self.name = self.key.rsplit("/", 1)[1]
+        return self
+
+
+class AttachmentInputs(BaseModel):
+    """Inputs for agents that accept files next to their env var inputs."""
+
+    attachments: Annotated[
+        list[InputAttachment], Field(max_length=MAX_INPUT_ATTACHMENTS)
+    ] = []
+
+    @field_validator("attachments")
+    @classmethod
+    def _validate_unique_names(
+        cls, value: list[InputAttachment]
+    ) -> list[InputAttachment]:
+        _reject_duplicate_names([attachment.name for attachment in value])
+        return value
 
 
 class ArtifactRef(BaseModel):
@@ -296,7 +344,7 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
-class TestPlanGeneratorInputs(AgentInputs):
+class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
     feature_description: str
     test_scope: str

@@ -605,3 +605,130 @@ def test_a_batch_run_with_no_fitting_images_fails_visibly(
     assert db.added.status == RunStatus.failed.value
     assert "has no deployed images" in db.added.error
     assert submitted == []
+
+
+RUN_ID = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e"
+KEY = f"{RUN_ID}/shot.png"
+QA_INPUTS = {
+    "feature_name": "Sidebar",
+    "feature_description": "A new sidebar",
+    "test_scope": "Opening and closing it",
+}
+
+
+# --- attachments sent as keys, as a retrigger does ---
+
+
+def _attach(client, monkeypatch, attachments, *, missing=()):
+    described = []
+
+    async def fake_describe(items):
+        described.append(items)
+        for item in items:
+            if item.key in missing:
+                raise gcs.InvalidInputAttachmentError(f"{item.name} was not uploaded")
+        return [
+            item.model_copy(update={"content_type": "image/png", "size": 3})
+            for item in items
+        ]
+
+    async def fake_urls(items, expiration_seconds):
+        return {item.name: f"https://get.example/{item.key}" for item in items}
+
+    envs = []
+
+    async def fake_trigger(job_name, env, timeout_seconds):
+        envs.append(env)
+        return "projects/p/locations/l/jobs/j/executions/e"
+
+    monkeypatch.setattr(gcs, "describe_input_attachments", fake_describe)
+    monkeypatch.setattr(gcs, "generate_input_attachment_download_urls", fake_urls)
+    monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
+    resp = client.post(
+        "/agents/test-plan-generator/runs",
+        json={**QA_INPUTS, "attachments": attachments},
+    )
+    return resp, envs, described
+
+
+def test_a_retrigger_reuses_the_saved_attachments(client, db, monkeypatch):
+    saved = {"key": KEY, "name": "shot.png", "content_type": "image/png", "size": 3}
+
+    resp, envs, described = _attach(client, monkeypatch, [saved])
+
+    assert resp.status_code == 201, resp.text
+    assert described[0][0].key == KEY
+    assert json.loads(envs[0]["INPUT_ATTACHMENTS"]) == {
+        "shot.png": f"https://get.example/{KEY}"
+    }
+    assert db.added.inputs["attachments"] == [saved]
+
+
+def test_the_name_always_comes_from_the_key(client, db, monkeypatch):
+    resp, envs, _ = _attach(client, monkeypatch, [{"key": KEY, "name": "other.png"}])
+
+    assert resp.status_code == 201, resp.text
+    assert list(json.loads(envs[0]["INPUT_ATTACHMENTS"])) == ["shot.png"]
+
+
+def test_an_attachment_that_is_gone_is_rejected(client, db, monkeypatch):
+    resp, envs, _ = _attach(client, monkeypatch, [{"key": KEY}], missing={KEY})
+
+    assert resp.status_code == 422
+    assert "was not uploaded" in resp.text
+    assert db.added is None
+    assert envs == []
+
+
+def test_a_run_whose_attachments_cannot_be_looked_up_is_not_recorded(
+    client, db, monkeypatch
+):
+    async def fail(items):
+        raise RuntimeError("inputs_bucket not configured")
+
+    monkeypatch.setattr(gcs, "describe_input_attachments", fail)
+    resp = client.post(
+        "/agents/test-plan-generator/runs",
+        json={**QA_INPUTS, "attachments": [{"key": KEY}]},
+    )
+
+    assert resp.status_code == 502
+    assert db.added is None
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    [
+        {},
+        {"key": "runs/other/summary.json"},
+        {"key": f"{RUN_ID}/../shot.png"},
+        {"key": f"{RUN_ID}/.hidden"},
+        {"key": "uploads/" + "a" * 32 + "/shot.png"},
+        {"key": "not-a-run-id/shot.png"},
+    ],
+)
+def test_an_invalid_attachment_key_is_rejected(client, db, monkeypatch, attachment):
+    resp, envs, described = _attach(client, monkeypatch, [attachment])
+
+    assert resp.status_code == 422
+    assert described == []
+    assert envs == []
+
+
+def test_attachment_names_must_be_unique(client, db, monkeypatch):
+    other_run = "0193a6f2-0000-7000-8000-000000000000"
+    resp, _, described = _attach(
+        client, monkeypatch, [{"key": KEY}, {"key": f"{other_run}/shot.png"}]
+    )
+
+    assert resp.status_code == 422
+    assert "duplicate attachment names" in resp.text
+    assert described == []
+
+
+def test_a_run_without_attachments_gets_no_attachment_urls(client, db, monkeypatch):
+    resp, envs, described = _attach(client, monkeypatch, [])
+
+    assert resp.status_code == 201, resp.text
+    assert "INPUT_ATTACHMENTS" not in envs[0]
+    assert described == []
