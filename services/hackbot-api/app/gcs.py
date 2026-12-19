@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import datetime
 import json
 import logging
@@ -8,9 +9,11 @@ from functools import lru_cache
 from typing import Any
 
 import google.auth
+from google.api_core.exceptions import NotFound
 from google.auth import impersonated_credentials
 from google.auth.transport.requests import Request as AuthRequest
 from google.cloud import storage
+from google.cloud.storage.fileio import BlobWriter
 
 from app.action_handlers.base import ArtifactTooLargeError
 from app.config import settings
@@ -260,6 +263,59 @@ def _inputs_bucket() -> storage.Bucket:
 
 def _mib(size: int) -> str:
     return f"{size / 1024 / 1024:.1f}"
+
+
+def input_attachment_key(run_id: str, name: str) -> str:
+    return f"{run_id}/{name}"
+
+
+# Must be a multiple of 256 KiB.
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+def _open_input_attachment_sync(key: str, content_type: str) -> BlobWriter:
+    return (
+        _inputs_bucket()
+        .blob(key)
+        .open("wb", content_type=content_type, chunk_size=_UPLOAD_CHUNK_BYTES)
+    )
+
+
+async def open_input_attachment(key: str, content_type: str) -> BlobWriter:
+    """Nothing is stored until the writer is closed."""
+    return await asyncio.to_thread(_open_input_attachment_sync, key, content_type)
+
+
+async def write_input_attachment(writer: BlobWriter, data: bytes) -> None:
+    await asyncio.to_thread(writer.write, data)
+
+
+async def close_input_attachment(writer: BlobWriter) -> None:
+    await asyncio.to_thread(writer.close)
+
+
+async def cancel_input_attachment(writer: BlobWriter) -> None:
+    try:
+        await asyncio.to_thread(writer.terminate)
+    except Exception:
+        log.warning("Failed to cancel an input attachment upload", exc_info=True)
+
+
+def _delete_input_attachments_sync(keys: list[str]) -> None:
+    bucket = _inputs_bucket()
+    for key in keys:
+        with contextlib.suppress(NotFound):
+            bucket.delete_blob(key)
+
+
+async def delete_input_attachments(keys: list[str]) -> None:
+    """Delete uploaded files a run won't use. Logs rather than raises."""
+    if not keys:
+        return
+    try:
+        await asyncio.to_thread(_delete_input_attachments_sync, keys)
+    except Exception:
+        log.warning("Failed to delete input attachments %s", keys, exc_info=True)
 
 
 def _describe_input_attachments_sync(

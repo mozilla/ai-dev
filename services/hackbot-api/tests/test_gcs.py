@@ -4,6 +4,7 @@ import pytest
 from app import gcs
 from app.action_handlers import ArtifactTooLargeError
 from app.schemas import InputAttachment
+from google.api_core.exceptions import NotFound
 
 
 class _FakeBlob:
@@ -61,10 +62,15 @@ class _FakeInputBlob:
         self.size = size
         self.content_type = content_type
         self.signed = []
+        self.opened = []
 
     def generate_signed_url(self, **kwargs):
         self.signed.append(kwargs)
         return f"https://signed.example/{self.name}"
+
+    def open(self, mode, **kwargs):
+        self.opened.append((mode, kwargs))
+        return "writer"
 
 
 class _FakeInputsBucket:
@@ -80,6 +86,11 @@ class _FakeInputsBucket:
     def get_blob(self, name):
         return self.stored.get(name)
 
+    def delete_blob(self, name):
+        if name not in self.stored:
+            raise NotFound(name)
+        del self.stored[name]
+
 
 @pytest.fixture
 def inputs_bucket(monkeypatch):
@@ -93,6 +104,44 @@ def inputs_bucket(monkeypatch):
 
 
 KEY = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e/shot.png"
+
+
+def test_keys_group_files_under_their_run():
+    assert gcs.input_attachment_key("run-1", "shot.png") == "run-1/shot.png"
+
+
+async def test_files_stream_in_small_chunks(inputs_bucket):
+    writer = await gcs.open_input_attachment(KEY, "image/png")
+
+    assert writer == "writer"
+    [blob] = inputs_bucket.blobs
+    assert blob.name == KEY
+    [(mode, kwargs)] = blob.opened
+    assert mode == "wb"
+    assert kwargs["content_type"] == "image/png"
+    assert kwargs["chunk_size"] == 1024 * 1024
+
+
+async def test_deleting_skips_files_that_are_already_gone(inputs_bucket):
+    inputs_bucket.stored[KEY] = _FakeInputBlob(KEY)
+
+    await gcs.delete_input_attachments([KEY, "0193a6f2-0000-7000-8000-000000000000/x"])
+
+    assert inputs_bucket.stored == {}
+
+
+async def test_a_failed_delete_is_logged_not_raised(inputs_bucket, monkeypatch):
+    monkeypatch.setattr(gcs.settings, "inputs_bucket", "")
+
+    await gcs.delete_input_attachments([KEY])
+
+
+async def test_cancelling_never_raises():
+    class Writer:
+        def terminate(self):
+            raise RuntimeError("network")
+
+    await gcs.cancel_input_attachment(Writer())
 
 
 async def test_describing_attachments_fills_in_their_metadata(inputs_bucket):
