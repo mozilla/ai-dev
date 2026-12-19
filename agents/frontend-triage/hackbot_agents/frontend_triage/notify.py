@@ -28,7 +28,7 @@ from hackbot_runtime.actions.slack import HACKBOT_UI_URL, record_message
 from hackbot_runtime.slack_kit import create_start_agent_run_button
 from slack_sdk.models.blocks import ConfirmObject
 
-from .agent import FrontendTriageResult
+from .agent import PATCH_REQUEST_SEPARATOR, FrontendTriageResult
 from .config import REPORTABLE_SEVERITY_CONFIDENCES, SLACK_CHANNELS
 
 logger = logging.getLogger(__name__)
@@ -39,9 +39,6 @@ RUN_URL = HACKBOT_UI_URL.rstrip("/") + "/runs/{run_id}"
 # Slack rejects a section whose text is longer than this.
 SECTION_TEXT_LIMIT = 3000
 
-# What `hackbot_runtime.actions.bugzilla.add_comment` puts between the comment and
-# its feedback footer. The footer asks for a Bugzilla reaction, which Slack can't take.
-_FOOTER_SEPARATOR = "\n\n---\n\n"
 _MD_LINK = re.compile(r"\[([^\]]+)\]\((\S+?)\)")
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
 _MD_HEADING = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
@@ -120,14 +117,15 @@ def comment_from(actions: list[dict]) -> str | None:
     """The comment this run wrote for the bug, or None if Slack shouldn't show it.
 
     Read off the recorded action, after the recorder's hooks have expanded its
-    Searchfox placeholders, without the feedback footer. A private comment is left
-    out: the channel is a wider audience than the bug's insiders.
+    Searchfox placeholders, without the patch request below it. The request asks for a
+    Bugzilla needinfo, which Slack can't take. A private comment is left out: the
+    channel is a wider audience than the bug's insiders.
     """
     comments = [a for a in actions if a["type"] == "bugzilla.add_comment"]
     if not comments or comments[-1]["params"].get("is_private"):
         return None
     text = comments[-1]["params"].get("text") or ""
-    body, _, _ = text.rpartition(_FOOTER_SEPARATOR)
+    body, _, _ = text.rpartition(PATCH_REQUEST_SEPARATOR)
     return (body or text).strip() or None
 
 

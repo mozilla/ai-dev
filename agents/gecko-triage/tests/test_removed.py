@@ -33,7 +33,17 @@ REMOVED = {
             "reporter_commented_after",
         ),
     ),
-    "hooks": (hooks, ("footer_hook", "footer_module", "_body", "_check_capture_block")),
+    "hooks": (
+        hooks,
+        (
+            "footer_hook",
+            "footer_module",
+            "_body",
+            "_check_capture_block",
+            "RUNTIME_FOOTER",
+            "without_runtime_footer",
+        ),
+    ),
     "agent": (agent, ("footer_module", "capture_block_refusal")),
 }
 

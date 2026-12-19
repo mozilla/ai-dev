@@ -239,26 +239,16 @@ Two further hooks shape the comment text as it is recorded:
   docstring in `libs/hackbot-runtime/hackbot_runtime/searchfox.py` for the full
   scheme and why the revision comes from Searchfox's index rather than the
   checkout.
-- `feedback_tags_hook` (`agent.py`) appends the triage-specific tags a reader can
-  add to categorize a problem: `ai-triage-wrong-file`, `ai-triage-wrong-cause`,
-  `ai-triage-hallucination`, `ai-triage-out-of-scope`, `ai-triage-not-a-bug`,
-  `ai-triage-wrong-fix`, `ai-triage-shallow-fix`, `ai-triage-wrong-severity`.
-  `not-a-bug` is for intended behavior triaged as a defect, which is otherwise
-  filed under `out-of-scope` or `wrong-cause` and inflates both. `wrong-fix` and
-  `shallow-fix` are about the fix plan rather than the diagnosis: one for a fix
-  that would not work, one for a fix that patches the symptom instead of the cause
-  the comment just named. `wrong-severity` separates a bad severity suggestion
-  from a bad analysis, which a 👎 alone cannot do. The footer writes them as one
-  brace group, `ai-triage-{wrong-file, wrong-cause, …}`, so the list stays one
-  line as it grows. The same hook closes the
-  comment by asking for a `needinfo?` on `hackbot@mozilla.tld`, which triggers a
-  `bug-fix` run ([triggers.md](../../docs/hackbot/triggers.md)).
+- `patch_request_hook` (`agent.py`) closes the comment, below a horizontal rule,
+  by asking for a `needinfo?` on `hackbot@mozilla.tld`, which triggers a
+  `bug-fix` run ([triggers.md](../../docs/hackbot/triggers.md)). Only a requester
+  in Bugzilla's `editbugs` group starts one, which is what the webhook authorizes.
+  The Slack copy of the comment leaves out the rule and the request.
 
-The tags go under the runtime's shared footer inviting a 👍 or 👎 reaction, which
-`bugzilla.add_comment` has already appended by the time the hook runs. Those
-reactions and tags are the feedback channel; the needinfo is for the patch, and
-only from a requester in Bugzilla's `editbugs` group, which is what the webhook
-authorizes.
+Readers rate the comment with the Helpful / Not helpful buttons that Bugzilla
+draws on Hackbot comments. A Not helpful rating offers categories such as wrong
+file, wrong root cause or wrong severity, which replace the `ai-triage-*` tags
+the comment used to list, and Bugzilla forwards the rating to Hackbot.
 
 ## Slack notification
 

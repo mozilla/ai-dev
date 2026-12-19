@@ -293,7 +293,6 @@ def corpus() -> list[dict]:
 BUG = 9000001
 DUPE_TARGET = 9000004
 KNOWN_META = sorted(TEAM_META_BUGS)[0]
-REACTION_FOOTER = hooks.RUNTIME_FOOTER
 
 
 def _recorder(
@@ -340,9 +339,9 @@ def _verdicts(*closes, verdict="confirm"):
 
 
 def _text(body: str) -> str:
-    # What `bugzilla.add_comment` hands the hooks: the model's text, then the runtime's
-    # reaction footer.
-    return f"{body}{REACTION_FOOTER}"
+    # What `bugzilla.add_comment` hands the hooks: the model's text as it wrote it. It
+    # used to add the runtime's feedback footer; the helper stays to spare its callers.
+    return body
 
 
 SHORT_NOTE = _text("Short note.")

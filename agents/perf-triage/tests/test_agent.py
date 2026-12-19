@@ -117,12 +117,11 @@ async def test_full_mode_confident_records_both_and_auto_applies():
     assert f.write_mode == "full"
 
 
-async def test_comment_ends_with_reaction_footer_then_tags():
+async def test_comment_ends_with_the_tags_below_a_rule():
     _, r, _ = await run(triage())
     text = r.actions[0]["params"]["text"]
-    assert "\n\n---\n\nIf you'd like to provide feedback" in text
-    assert text.endswith(FEEDBACK_TAGS)
-    assert text.count("👍 or 👎") == 1
+    assert text.endswith(f"\n\n---\n\n{FEEDBACK_TAGS}")
+    assert "👍" not in text
 
 
 async def test_no_keywords_omits_the_keywords_change():

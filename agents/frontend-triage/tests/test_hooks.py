@@ -8,9 +8,8 @@ hackbot_agents/frontend_triage/hooks.py.
 import pytest
 from agent_tools.registry import ToolError
 from hackbot_agents.frontend_triage.agent import (
-    _FEEDBACK_TAGS,
     _PATCH_REQUEST,
-    feedback_tags_hook,
+    patch_request_hook,
 )
 from hackbot_agents.frontend_triage.config import ENABLED_ACTION_TYPES
 from hackbot_agents.frontend_triage.hooks import (
@@ -152,9 +151,7 @@ def test_a_comment_citing_no_owned_path_passes():
     _guidance_hook("Firefox :: New Tab Page")(_cite("gfx/thebes/gfxPlatform.cpp"))
 
 
-def test_the_footer_asks_for_a_patch_needinfo_in_its_own_paragraph():
-    action = {"params": {"bug_id": BUG, "text": "Fix plan.\n\n---\n\nreaction footer"}}
-    feedback_tags_hook(action)
-    assert action["params"]["text"] == (
-        f"Fix plan.\n\n---\n\nreaction footer\n{_FEEDBACK_TAGS}\n\n{_PATCH_REQUEST}"
-    )
+def test_the_comment_ends_with_the_patch_request_below_a_rule():
+    action = {"params": {"bug_id": BUG, "text": "Fix plan.\n"}}
+    patch_request_hook(action)
+    assert action["params"]["text"] == f"Fix plan.\n\n---\n\n{_PATCH_REQUEST}"

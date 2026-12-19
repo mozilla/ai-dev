@@ -11,6 +11,8 @@ import re
 
 import pytest
 from hackbot_agents.frontend_triage.agent import (
+    _PATCH_REQUEST,
+    PATCH_REQUEST_SEPARATOR,
     FrontendTriageResult,
     SeverityAssessment,
 )
@@ -318,13 +320,10 @@ COMMENT = (
     "**WeatherFeed** caches the old city in "
     "[WeatherFeed.sys.mjs](https://searchfox.org/firefox-main/rev/abc/WeatherFeed.sys.mjs)."
 )
-FOOTER = (
-    "\n\n---\n\nIf you'd like to provide feedback on this comment, please use the "
-    "👍 or 👎 reaction."
-)
+TRAILER = f"{PATCH_REQUEST_SEPARATOR}{_PATCH_REQUEST}"
 
 
-def _container(comment: str = COMMENT + FOOTER, is_private: bool = False, **overrides):
+def _container(comment: str = COMMENT + TRAILER, is_private: bool = False, **overrides):
     recorder = ActionsRecorder()
     recorder.record(
         "bugzilla.add_comment",
@@ -336,7 +335,7 @@ def _container(comment: str = COMMENT + FOOTER, is_private: bool = False, **over
     )
 
 
-def test_the_comment_starts_collapsed_as_mrkdwn_without_its_footer():
+def test_the_comment_starts_collapsed_as_mrkdwn_without_the_patch_request():
     assert _container() == {
         "type": "container",
         "title": {"type": "plain_text", "text": "Triage response"},
@@ -354,6 +353,12 @@ def test_the_comment_starts_collapsed_as_mrkdwn_without_its_footer():
             }
         ],
     }
+
+
+def test_a_rule_in_the_comment_itself_is_kept():
+    comment = "Analysis.\n\n---\n\nFix plan."
+    section = _container(comment + TRAILER)["child_blocks"][0]
+    assert section["text"]["text"] == comment
 
 
 def test_a_held_comment_is_titled_as_proposed():

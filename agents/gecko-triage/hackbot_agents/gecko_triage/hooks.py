@@ -171,20 +171,6 @@ def block_placeholder_hook(action: dict) -> None:
     params["text"] = text.replace(MOZREGRESSION_PLACEHOLDER, MOZREGRESSION_BLOCK)
 
 
-# The feedback footer that Hackbot's `add_comment` puts at the end of each comment.
-# The checks below read only the agent's text, so they leave out this exact footer. When
-# Hackbot stops adding it, nothing matches and the checks read the whole text.
-RUNTIME_FOOTER = (
-    "\n\n---\n\nIf you'd like to provide feedback on this comment, please use the "
-    "👍 or 👎 reaction."
-)
-
-
-def without_runtime_footer(text: str) -> str:
-    """``text`` with no runtime footer at its end."""
-    return text.removesuffix(RUNTIME_FOOTER)
-
-
 _FENCED_CODE = re.compile(
     r"^ {0,3}(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?"
     r"(?:^ {0,3}(?P=fence)(?:(?<=`)`*|(?<=~)~*)[ \t]*$|\Z)",
@@ -407,9 +393,8 @@ def capture_block_hook(action: dict) -> None:
     text = params.get("text")
     if CAPTURE is None or not isinstance(text, str):
         return
-    body = without_runtime_footer(text)
-    has_block = CAPTURE.capture_block in body
-    rest = _BLOCKQUOTE.sub("", _without_quoted_blocks(body))
+    has_block = CAPTURE.capture_block in text
+    rest = _BLOCKQUOTE.sub("", _without_quoted_blocks(text))
     marker = CAPTURE.capture_marker
     expand = (
         f"Write `{CAPTURE_PLACEHOLDER}` on its own line where the steps belong, and the "
@@ -449,9 +434,9 @@ _SECURITY_RATING = re.compile(
 
 
 def _comment_body(action: dict) -> str | None:
-    """The model's text of a recorded comment, without the runtime's footer."""
+    """The model's text of a recorded comment."""
     text = action_params(action).get("text")
-    return without_runtime_footer(text) if isinstance(text, str) else None
+    return text if isinstance(text, str) else None
 
 
 def security_wording_hook(action: dict) -> None:
@@ -597,7 +582,7 @@ def comment_style_hook(action: dict) -> None:
     text = params.get("text")
     if not isinstance(text, str):
         return
-    body = prose(without_runtime_footer(text))
+    body = prose(text)
 
     for line in body.splitlines():
         if _DASH_ASIDE.search(_LIST_MARKER.sub("", line)):
@@ -649,7 +634,7 @@ def refuted_close_hook(close_verdicts: CloseVerdicts) -> ActionHook:
         text = action_params(action).get("text")
         if not close_verdicts.refuted() or not isinstance(text, str):
             return
-        if match := _CLOSE_REQUEST.search(prose(without_runtime_footer(text))):
+        if match := _CLOSE_REQUEST.search(prose(text)):
             raise ToolError(
                 f"close_verifier refuted the close, but your comment still says "
                 f"{match[0]!r}. Do not propose, recommend or ask for any close. Say "
