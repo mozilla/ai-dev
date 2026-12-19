@@ -378,7 +378,7 @@ class CodexAgent[OutputT: BaseModel](AbstractAgent[OutputT]):
                 if api_key:
                     await _require_ephemeral_auth(codex)
                     await codex.login_api_key(api_key)
-                elif self._options.model.auth is None:
+                elif self._options.model.auth is None and not _codex_wif_configured():
                     account = (await codex.account()).account
                     if account is None or account.root.type != "chatgpt":
                         raise AgentError(
@@ -789,6 +789,14 @@ async def _require_ephemeral_auth(codex: AsyncCodex) -> None:
             f"Codex policy requires {storage_mode.value} credential storage. "
             "Using OPENAI_API_KEY needs in-memory storage."
         )
+
+
+def _codex_wif_configured() -> bool:
+    """Whether the Codex runtime signs in through its own workload identity federation."""
+    return bool(
+        os.environ.get("OPENAI_FEDERATION_RULE_ID")
+        and os.environ.get("OPENAI_IDENTITY_TOKEN_FILE")
+    )
 
 
 @contextlib.contextmanager
