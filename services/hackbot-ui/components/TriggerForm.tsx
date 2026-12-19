@@ -502,6 +502,13 @@ export function TriggerForm() {
                 <option value="oh_my_pi">oh_my_pi</option>
                 <option value="opencode">opencode</option>
                 <option value="deepseek_harness">deepseek_harness</option>
+                <option value="agentbackend_claude_code">
+                  agentbackend_claude_code
+                </option>
+                <option value="agentbackend_codex">agentbackend_codex</option>
+                <option value="agentbackend_pydantic_ai">
+                  agentbackend_pydantic_ai
+                </option>
               </select>
             </div>
             <div className="field">

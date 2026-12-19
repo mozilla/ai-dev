@@ -962,3 +962,98 @@ def test_otari_settle_prices_the_stream_without_usage_access(monkeypatch):
     monkeypatch.setattr(otari, "usage", not_json)
     asyncio.run(otari.settle(run, "t", model, None))
     assert run.cost_usd == pytest.approx(1.0 + 2.0 + 0.1)
+
+
+def _fake_agentbackend(monkeypatch, turns: list[list], usage=None, cost=0.0) -> dict:
+    """Replace agentbackend's Agent: it plays ``turns`` to the hooks and saves what it saw."""
+    from agentbackend import TurnContext
+    from agentbackend.state import AgentState
+    from hackbot_agents.dataset_eval.prompt_executor.harnesses import agentbackend
+
+    seen: dict = {}
+
+    class FakeAgent:
+        def __init__(self, options):
+            seen.update(options=options, env=dict(os.environ))
+            self.options, self.state = options, AgentState()
+
+        async def run(self, prompt):
+            if usage:
+                self.state.usage, self.state.total_cost_usd = usage, cost
+            for i, events in enumerate(turns):
+                for hook in self.options.turn_hooks:
+                    if await hook(TurnContext(i, tuple(events))):
+                        return None
+            return agentbackend.Final(message="done")
+
+        def close(self):
+            seen["closed"] = True
+
+    monkeypatch.setattr(agentbackend, "Agent", FakeAgent)
+    return seen
+
+
+def test_agentbackend_engine_turns_and_usage(tmp_path, monkeypatch):
+    from agentbackend import Backend
+    from agentbackend.events import Text, Thinking, ToolCall, ToolResult
+    from agentbackend.usage import TokenUsage
+    from hackbot_agents.dataset_eval.prompt_executor.harnesses import get_harness
+
+    turns = [
+        [Thinking("look"), ToolCall("t1", "bash", {"command": "ls"})],
+        [ToolResult("t1", "bash", "x", is_error=True), Text("done")],
+    ]
+    usage = TokenUsage(input_tokens=100, output_tokens=5, cache_read_tokens=90)
+    seen = _fake_agentbackend(monkeypatch, turns, usage)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    monkeypatch.setenv("CODEX_API_KEY", "c")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    harness = get_harness("agentbackend_codex")
+    run = Run(transcript=[{"role": "user", "content": "Do it."}])
+    asyncio.run(harness.run("Do it.", tmp_path, "gpt-6-luna", "low", run))
+
+    options = seen["options"]
+    assert options.backend is Backend.NATIVE and options.cwd == tmp_path
+    assert options.model.spec == "openai-responses:gpt-6-luna"
+    assert options.model.raw_effort == "low"
+    assert "ANTHROPIC_API_KEY" not in seen["env"]
+    assert seen["env"]["OPENAI_API_KEY"] == "c" and seen["closed"]
+    roles = [t["role"] for t in run.transcript]
+    assert roles == ["user", "assistant", "tool_call", "tool_result", "assistant"]
+    assert run.message == "done" and run.error is None
+    assert run.tool_errors == 1 and run.models == ["gpt-6-luna"]
+    assert run.usage == {
+        "gpt-6-luna": {
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 90,
+            "cache_creation_input_tokens": 0,
+        }
+    }
+    # No price known: Weave prices the usage.
+    assert run.cost_usd is None
+
+
+def test_agentbackend_stops_a_looping_run(tmp_path, monkeypatch):
+    from agentbackend.events import ToolCall, ToolResult
+    from hackbot_agents.dataset_eval.prompt_executor.harnesses import get_harness
+
+    turns = [
+        [ToolResult(f"c{i - 1}", "bash", "==="), ToolCall(f"c{i}", "bash", {"c": "x"})]
+        for i in range(1, LOOP_LIMIT + 5)
+    ]
+    seen = _fake_agentbackend(monkeypatch, turns)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    monkeypatch.setenv("OTARI_API_KEY", "o")
+
+    run = Run()
+    with pytest.raises(Looping):
+        asyncio.run(
+            get_harness("agentbackend_pydantic_ai").run(
+                "Do it.", tmp_path, "anthropic:claude-haiku-5-5", None, run
+            )
+        )
+    assert seen["options"].model.spec == "anthropic:claude-haiku-5-5"
+    assert "OTARI_API_KEY" not in seen["env"] and seen["env"]["ANTHROPIC_API_KEY"]
+    assert run.repeats == LOOP_LIMIT and seen["closed"]
