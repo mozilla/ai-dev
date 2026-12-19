@@ -17,6 +17,7 @@ from claude_agent_sdk import (
     AgentDefinition,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    HookMatcher,
     McpServerConfig,
     ResultMessage,
 )
@@ -38,6 +39,12 @@ HERE = Path(__file__).resolve().parent
 PROMPTS = HERE / "prompts"
 # The SDK's 1 MB default is too small for large messages.
 MAX_BUFFER_SIZE = 10 * 1024 * 1024
+REPORT_REMINDER = (
+    "Before you finish: if in this run you got stuck on a blocker, or had to fix or "
+    "work around a problem in your environment or tools yourself, record "
+    "`feedback_report_problem` for each one you have not reported yet. If there "
+    "were none, record nothing. Then give your final answer again."
+)
 
 
 class BugFixResult(HackbotAgentResult):
@@ -54,6 +61,17 @@ def render_prompt(name: str, **fields: object) -> str:
     break out of its ``{comment}`` placeholder.
     """
     return (PROMPTS / name).read_text().format(**fields)
+
+
+async def remind_to_report(input_data: dict, tool_use_id: str | None, context) -> dict:
+    """Stop hook: before the agent finishes, ask once whether it hit a problem.
+
+    The agent often works around a problem and mentions it only in its final
+    answer, so ``feedback_report_problem`` is never called.
+    """
+    if input_data["stop_hook_active"]:
+        return {}
+    return {"decision": "block", "reason": REPORT_REMINDER}
 
 
 def select_workflow(
@@ -217,6 +235,7 @@ async def run_bug_fix(
         model=model,
         max_turns=max_turns,
         **({"effort": effort} if effort else {}),
+        hooks={"Stop": [HookMatcher(hooks=[remind_to_report])]},
         # Loads the Firefox tree's CLAUDE.md, which imports its AGENTS.md.
         setting_sources=["project"],
         # Ignores the tree's .mcp.json; only mcp_servers are available.

@@ -68,7 +68,7 @@ Before saying that something can't be done in your environment, check with Bash 
 
 # Reporting problems
 
-When you get stuck on a real blocker (something doesn't work or needs fixing, or you need a tool or API you don't have access to), record `feedback_report_problem`, then continue your task.
+When you get stuck on a real blocker, or have to fix or work around a problem in your environment or tools yourself (something doesn't work, or you need a tool or API you don't have access to), record `feedback_report_problem`, then continue your task.
 
 # Delegating to the investigator subagent
 
