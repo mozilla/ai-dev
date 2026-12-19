@@ -1,11 +1,28 @@
 """Tests for the shared `require_review` run input."""
 
+import json
+
 import pytest
 from app import gcs, jobs
 from app.agents import AGENT_REGISTRY, model_to_env
 from app.routers.runs import create_run
 from app.schemas import AgentInputs
 from conftest import FakeSession
+from starlette.requests import Request
+
+
+def _json_request(payload: dict) -> Request:
+    body = json.dumps(payload).encode()
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "headers": [(b"content-type", b"application/json")],
+    }
+    return Request(scope, receive)
 
 
 async def _create(monkeypatch, payload: dict, agent: str = "bug-fix"):
@@ -26,7 +43,7 @@ async def _create(monkeypatch, payload: dict, agent: str = "bug-fix"):
     db = FakeSession()
     await create_run(
         agent,
-        payload,
+        _json_request(payload),
         requested_via=None,
         account_id=None,
         on_behalf_of=None,

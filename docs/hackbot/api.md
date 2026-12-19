@@ -120,6 +120,16 @@ answers 422 if not. It then saves only each file's `name`, `content_type`, `key`
 `INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an hour. A retrigger sends
 the saved inputs back, so it reuses the same files with fresh URLs.
 
+To upload new files, a caller sends them with the run request as `multipart/form-data`:
+a part named `inputs` first, holding the run's inputs as JSON, then one part per file,
+whose file name is the attachment's name. The API reads the body as it arrives and
+streams each file to `INPUTS_BUCKET`, so a file is never held in memory whole. The run ID
+is made before the upload, so the files can be stored under it. Besides the checks above,
+the API refuses, with a 422, an agent that doesn't accept attachments and files over
+`INPUT_ATTACHMENTS_MAX_TOTAL_BYTES` (30 MiB) together, which keeps the request under
+Cloud Run's 32 MiB limit. If the request fails or is deduplicated, the files it stored
+are deleted.
+
 ## Deduplication
 
 External triggers fan out: 20 build tasks fail on one push, Phabricator retries a delivery,
