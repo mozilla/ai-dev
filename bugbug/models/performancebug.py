@@ -15,6 +15,7 @@ from bugbug import bug_features, bugzilla
 from bugbug.model import BugModel
 from bugbug.text_embedding import (
     BUG_EMBEDDINGS_DB,
+    NeighborBlendClassifier,
     granite_embedder,
 )
 
@@ -65,16 +66,39 @@ class PerformanceBugModel(BugModel):
             [
                 (
                     "estimator",
-                    LogisticRegression(C=0.3, max_iter=3000, solver="liblinear"),
+                    # The labels of the most similar training bugs complement the
+                    # linear classifier.
+                    NeighborBlendClassifier(
+                        LogisticRegression(C=0.3, max_iter=3000, solver="liblinear")
+                    ),
                 ),
             ]
         )
         self.negative_weight = 1.0
+        # The model is evaluated on the most recent bugs (see train_test_split),
+        # so it is then retrained with them. Cross-validation is disabled, as its
+        # random folds have the same problem as a random test set.
+        self.entire_dataset_training = True
+        self.cross_validation_enabled = False
         # Bugs already embedded by the bug-embeddings task are not embedded again.
         self.training_dbs.append(BUG_EMBEDDINGS_DB)
 
     def get_rollback_point(self, item, label):
         return "creation"
+
+    def items_gen(self, classes):
+        self.creation_times = []
+        for bug, label in super().items_gen(classes):
+            self.creation_times.append(bug["creation_time"])
+            yield bug, label
+
+    def train_test_split(self, X, y):
+        # Test on the most recent bugs, as the model is used to classify new bugs.
+        # A random split also puts bugs reported more than once on both sides,
+        # which makes the nearest neighbors look better than they are.
+        order = np.argsort(self.creation_times[: len(y)], kind="stable")
+        train_idx, test_idx = np.split(order, [int(len(y) * 0.9)])
+        return X[train_idx], X[test_idx], y[train_idx], y[test_idx]
 
     def get_labels(self):
         classes = {}
@@ -105,11 +129,10 @@ class PerformanceBugModel(BugModel):
                 else 0
             )
 
-        # Embedding the bugs is the slowest part of training, so only a sample
-        # of the negatives is used, weighted to stand for all of them. This
-        # makes no difference in quality with a linear classifier. An imblearn
-        # sampler in the classifier pipeline can't be used for this, as it
-        # would only run after the extraction pipeline embedded all the bugs.
+        # Only a sample of the negatives is used, weighted to stand for all of
+        # them, as the neighbor classifier keeps the embeddings of its training
+        # bugs in the model: with all of them, the model would be ~5x larger,
+        # for no difference in quality (of the classifier or the neighbors).
         negatives = sorted(bug_id for bug_id, label in classes.items() if label == 0)
         sample_size = round((len(classes) - len(negatives)) * NEGATIVES_PER_POSITIVE)
         if len(negatives) > sample_size:

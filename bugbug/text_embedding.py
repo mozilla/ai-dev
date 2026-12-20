@@ -10,7 +10,7 @@ import os
 from typing import Any
 
 import numpy as np
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
 
 from bugbug import db, utils
 
@@ -203,3 +203,76 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
                 f"{self.identity}): the bug-embeddings task hasn't embedded all bugs"
             )
         return db_embeddings[positions].astype(np.float32)
+
+
+class NeighborBlendClassifier(BaseEstimator, ClassifierMixin):
+    """Average a classifier's probabilities with those of the nearest training items.
+
+    The neighbors' labels are weighted by their (sample-weighted) similarity,
+    exp(cosine / temperature), so the inputs must be L2-normalized embeddings.
+    The training embeddings are kept with the model, in float16. Training items
+    nearly identical to the input (cosine >= `max_similarity`) are not neighbors:
+    an item is not its own neighbor when predicting the training items, so the
+    scores on the training set are not inflated.
+    """
+
+    def __init__(
+        self,
+        estimator,
+        n_neighbors: int = 20,
+        temperature: float = 0.05,
+        weight: float = 0.7,
+        max_similarity: float = 0.999,
+    ) -> None:
+        self.estimator = estimator
+        self.n_neighbors = n_neighbors
+        self.temperature = temperature
+        self.weight = weight
+        self.max_similarity = max_similarity
+
+    def fit(self, X, y, sample_weight=None):
+        self.estimator_ = clone(self.estimator).fit(X, y, sample_weight=sample_weight)
+        self.classes_ = self.estimator_.classes_
+        self.n_features_in_ = self.estimator_.n_features_in_
+        self.X_ = np.asarray(X, dtype=np.float16)
+        self.y_ = np.searchsorted(self.classes_, y)
+        self.sample_weight_ = (
+            np.ones(len(self.y_), dtype=np.float32)
+            if sample_weight is None
+            else np.asarray(sample_weight, dtype=np.float32)
+        )
+        return self
+
+    def neighbor_proba(self, X) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float32)
+        k = min(self.n_neighbors, len(self.y_))
+        proba = np.zeros((len(X), len(self.classes_)), dtype=np.float32)
+        train = self.X_.astype(np.float32)
+        # Chunks bound the memory used by the similarity matrix.
+        for start in range(0, len(X), 1000):
+            similarities = X[start : start + 1000] @ train.T
+            similarities[similarities >= self.max_similarity] = -np.inf
+            top = np.argpartition(-similarities, k - 1, axis=1)[:, :k]
+            weights = (
+                np.exp(
+                    (np.take_along_axis(similarities, top, 1) - 1) / self.temperature
+                )
+                * self.sample_weight_[top]
+            )
+            rows = np.arange(len(top))[:, None]
+            np.add.at(proba[start : start + len(top)], (rows, self.y_[top]), weights)
+
+        # Items with only nearly identical training items have no neighbors.
+        totals = proba.sum(axis=1, keepdims=True)
+        return np.divide(
+            proba, totals, out=np.full_like(proba, np.nan), where=totals > 0
+        )
+
+    def predict_proba(self, X) -> np.ndarray:
+        proba = self.estimator_.predict_proba(X)
+        neighbor_proba = self.neighbor_proba(X)
+        neighbor_proba = np.where(np.isnan(neighbor_proba), proba, neighbor_proba)
+        return self.weight * proba + (1 - self.weight) * neighbor_proba
+
+    def predict(self, X) -> np.ndarray:
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]
