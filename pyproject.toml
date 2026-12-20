@@ -101,6 +101,7 @@ spawn-pipeline = [
 [project.scripts]
 bugbug-data-commits = "scripts.commit_retriever:main"
 bugbug-data-bugzilla = "scripts.bug_retriever:main"
+bugbug-data-bug-embeddings = "scripts.bug_embedder:main"
 bugbug-data-test-scheduling-history = "scripts.test_scheduling_history_retriever:main"
 bugbug-data-revisions = "scripts.revision_retriever:main"
 bugbug-train = "scripts.trainer:main"

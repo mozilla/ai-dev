@@ -13,7 +13,10 @@ from sklearn.pipeline import Pipeline
 
 from bugbug import bug_features, bugzilla
 from bugbug.model import BugModel
-from bugbug.text_embedding import BugTextEmbedder
+from bugbug.text_embedding import (
+    BUG_EMBEDDINGS_DB,
+    granite_embedder,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -53,10 +56,7 @@ class PerformanceBugModel(BugModel):
                 ("bug_extractor", bug_features.BugExtractor([], [])),
                 (
                     "embedder",
-                    BugTextEmbedder(
-                        model_name="ibm-granite/granite-embedding-english-r2",
-                        revision="47ea694b257b703fee9253d75c2b1f2985180498",
-                    ),
+                    granite_embedder(),
                 ),
             ]
         )
@@ -70,6 +70,8 @@ class PerformanceBugModel(BugModel):
             ]
         )
         self.negative_weight = 1.0
+        # Bugs already embedded by the bug-embeddings task are not embedded again.
+        self.training_dbs.append(BUG_EMBEDDINGS_DB)
 
     def get_rollback_point(self, item, label):
         return "creation"

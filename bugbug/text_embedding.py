@@ -3,21 +3,86 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import functools
+import hashlib
 import logging
+import os
 from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 
+from bugbug import db, utils
+
 logger = logging.getLogger(__name__)
+
+# Embeddings of the bugs' text at creation, built by scripts/bug_embedder.py.
+BUG_EMBEDDINGS_DB = "data/bug_embeddings.npz"
+db.register(
+    BUG_EMBEDDINGS_DB,
+    utils.lazy_index_url(
+        "project.bugbug.data_bug_embeddings.latest/artifacts/public/bug_embeddings.npz.zst"
+    ),
+    1,
+)
+
+
+def text_key(text: str) -> int:
+    """Return the key of a text in the embeddings DB."""
+    return int.from_bytes(
+        hashlib.sha256(text.encode()).digest()[:8], "little", signed=True
+    )
+
+
+def read_embeddings(identity: str) -> tuple[np.ndarray, np.ndarray]:
+    """Read the embeddings DB: its sorted text keys and their embeddings.
+
+    Returns empty arrays if the DB is missing or was built by another encoder.
+    """
+    if os.path.exists(BUG_EMBEDDINGS_DB):
+        with np.load(BUG_EMBEDDINGS_DB) as data:
+            if str(data["identity"]) == identity:
+                return data["keys"], data["embeddings"]
+
+            logger.info("Ignoring the embeddings of %s", data["identity"])
+
+    return np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float16)
+
+
+@functools.lru_cache(maxsize=1)
+def _read_embeddings_once(identity: str, version: tuple[int, int, int]):
+    return read_embeddings(identity)
+
+
+def write_embeddings(identity: str, keys: np.ndarray, embeddings: np.ndarray) -> None:
+    order = np.argsort(keys, kind="stable")
+    with open(BUG_EMBEDDINGS_DB, "wb") as f:
+        np.savez(
+            f,
+            identity=np.array(identity),
+            keys=keys[order],
+            embeddings=embeddings[order].astype(np.float16, copy=False),
+        )
+
+
+def granite_embedder(**kwargs) -> "BugTextEmbedder":
+    """Return the embedder used by the bug models, whose embeddings are in the DB."""
+    return BugTextEmbedder(
+        model_name="ibm-granite/granite-embedding-english-r2",
+        revision="47ea694b257b703fee9253d75c2b1f2985180498",
+        **kwargs,
+    )
 
 
 class BugTextEmbedder(BaseEstimator, TransformerMixin):
     """Embed the title and first comment of bugs with a Hugging Face encoder.
 
     Takes the output of BugExtractor and returns L2-normalized CLS embeddings.
-    The encoder is downloaded on first use and then pickled with the model,
-    so loading a trained model needs no network access.
+    With `from_db`, i.e. until the model is saved, the embeddings are read from
+    the embeddings DB, which must have all the texts. Otherwise, e.g. when
+    serving, the texts are encoded, even if the DB exists. The encoder is
+    downloaded on first use and then pickled with the model, so loading a
+    trained model needs no network access.
     """
 
     def __init__(
@@ -27,12 +92,14 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         max_length: int = 512,
         max_comment_length: int = 1500,
         batch_size: int = 16,
+        from_db: bool = True,
     ) -> None:
         self.model_name = model_name
         self.revision = revision
         self.max_length = max_length
         self.max_comment_length = max_comment_length
         self.batch_size = batch_size
+        self.from_db = from_db
         self.tokenizer_: Any = None
         self.encoder_: Any = None
 
@@ -46,10 +113,18 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
 
     def __getstate__(self):
         state = self.__dict__.copy()
+        # The DB only has the bugs known when training, so a saved model encodes
+        # the texts it is given.
+        state["from_db"] = False
         if self.encoder_ is not None:
             # Models trained on a GPU must be loadable on CPU-only machines.
             state["encoder_"] = self.encoder_.to("cpu")
         return state
+
+    @property
+    def identity(self) -> str:
+        """The encoder settings the embeddings in the DB must have been computed with."""
+        return f"{self.model_name}@{self.revision} max_length={self.max_length}"
 
     def _load(self) -> None:
         if self.encoder_ is not None:
@@ -66,16 +141,17 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         )
         self.encoder_.eval()
 
-    def transform(self, X) -> np.ndarray:
+    def texts(self, X) -> list[str]:
+        return [
+            f"{title}\n{first_comment[: self.max_comment_length]}"
+            for title, first_comment in zip(X["title"], X["first_comment"], strict=True)
+        ]
+
+    def embed(self, texts: list[str]) -> np.ndarray:
         import torch
         import torch.nn.functional as F
 
         self._load()
-
-        texts = [
-            f"{title}\n{first_comment[: self.max_comment_length]}"
-            for title, first_comment in zip(X["title"], X["first_comment"], strict=True)
-        ]
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         encoder = self.encoder_.to(device)
@@ -102,3 +178,28 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
                     logger.info("Embedded %d/%d texts", start, len(texts))
 
         return embeddings
+
+    def transform(self, X) -> np.ndarray:
+        texts = self.texts(X)
+
+        if not self.from_db:
+            return self.embed(texts)
+
+        # The same bugs are transformed several times when training (fit,
+        # evaluation, retraining), so the DB is only read again when it changes.
+        stat = os.stat(BUG_EMBEDDINGS_DB)
+        db_keys, db_embeddings = _read_embeddings_once(
+            self.identity, (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        )
+        keys = np.array([text_key(text) for text in texts], dtype=np.int64)
+        if len(db_keys) == 0:
+            missing = len(texts)
+        else:
+            positions = np.minimum(np.searchsorted(db_keys, keys), len(db_keys) - 1)
+            missing = int((db_keys[positions] != keys).sum())
+        if missing:
+            raise ValueError(
+                f"{missing}/{len(texts)} texts are not in {BUG_EMBEDDINGS_DB} (for "
+                f"{self.identity}): the bug-embeddings task hasn't embedded all bugs"
+            )
+        return db_embeddings[positions].astype(np.float32)

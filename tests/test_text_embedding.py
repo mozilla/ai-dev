@@ -9,8 +9,13 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.base import clone
 
-from bugbug.text_embedding import BugTextEmbedder
+from bugbug.text_embedding import (
+    BugTextEmbedder,
+    text_key,
+    write_embeddings,
+)
 
 torch = pytest.importorskip("torch")
 
@@ -42,7 +47,9 @@ class FakeEncoder:
 
 
 def test_bug_text_embedder():
-    embedder = BugTextEmbedder("model", "revision", max_comment_length=5, batch_size=2)
+    embedder = BugTextEmbedder(
+        "model", "revision", max_comment_length=5, batch_size=2, from_db=False
+    )
     embedder.tokenizer_ = FakeTokenizer()
     embedder.encoder_ = FakeEncoder()
 
@@ -62,3 +69,45 @@ def test_bug_text_embedder():
 
     restored = pickle.loads(pickle.dumps(embedder))
     np.testing.assert_allclose(restored.transform(X), expected, rtol=1e-6)
+
+
+def test_bug_text_embedder_reads_embeddings_db(monkeypatch):
+    encoded = []
+
+    def embed(self, texts):
+        encoded.extend(texts)
+        return np.full((len(texts), 2), 0.5)
+
+    monkeypatch.setattr(BugTextEmbedder, "embed", embed)
+    embedder = BugTextEmbedder("model", "revision", max_comment_length=5)
+    X = pd.DataFrame({"title": ["a", "cc"], "first_comment": ["0123456789", "x"]})
+
+    write_embeddings(
+        embedder.identity,
+        np.array([text_key("cc\nx"), text_key("a\n01234")]),
+        np.array([[1.0, 0.0], [0.0, 1.0]]),
+    )
+    for e in (embedder, clone(embedder)):
+        np.testing.assert_allclose(e.transform(X), [[0.0, 1.0], [1.0, 0.0]])
+    assert encoded == []
+
+    # A saved model encodes the texts, even if they are in the DB.
+    restored = pickle.loads(pickle.dumps(embedder))
+    np.testing.assert_allclose(restored.transform(X), [[0.5, 0.5], [0.5, 0.5]])
+    assert encoded == ["a\n01234", "cc\nx"]
+
+    # All the texts must be in the DB.
+    write_embeddings(
+        embedder.identity, np.array([text_key("a\n01234")]), np.array([[0.0, 1.0]])
+    )
+    with pytest.raises(ValueError, match="1/2 texts are not in"):
+        embedder.transform(X)
+
+    # Embeddings computed with another encoder are ignored.
+    write_embeddings(
+        "other",
+        np.array([text_key("cc\nx"), text_key("a\n01234")]),
+        np.array([[1.0, 0.0], [0.0, 1.0]]),
+    )
+    with pytest.raises(ValueError, match="2/2 texts are not in"):
+        embedder.transform(X)
