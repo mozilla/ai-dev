@@ -92,6 +92,8 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         max_length: int = 512,
         max_comment_length: int = 1500,
         batch_size: int = 16,
+        title_column: str = "title",
+        comment_column: str = "first_comment",
         from_db: bool = True,
     ) -> None:
         self.model_name = model_name
@@ -99,6 +101,8 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         self.max_length = max_length
         self.max_comment_length = max_comment_length
         self.batch_size = batch_size
+        self.title_column = title_column
+        self.comment_column = comment_column
         self.from_db = from_db
         self.tokenizer_: Any = None
         self.encoder_: Any = None
@@ -144,7 +148,9 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
     def texts(self, X) -> list[str]:
         return [
             f"{title}\n{first_comment[: self.max_comment_length]}"
-            for title, first_comment in zip(X["title"], X["first_comment"], strict=True)
+            for title, first_comment in zip(
+                X[self.title_column], X[self.comment_column], strict=True
+            )
         ]
 
     def embed(self, texts: list[str]) -> np.ndarray:

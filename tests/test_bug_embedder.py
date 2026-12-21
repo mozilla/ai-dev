@@ -7,8 +7,10 @@ import os
 
 import numpy as np
 import pytest
+from sklearn.base import clone
 
 from bugbug import bugzilla, db, utils
+from bugbug.models.component import ComponentModel
 from bugbug.models.performancebug import PerformanceBugModel
 from bugbug.text_embedding import (
     BUG_EMBEDDINGS_DB,
@@ -87,8 +89,21 @@ def test_models_embed_the_same_texts():
         bug_embedder.bug_features.BugExtractor([], []).transform(lambda: iter(bugs))
     )
 
-    model = PerformanceBugModel()
-    extractor = model.extraction_pipeline.named_steps["bug_extractor"]
-    embedder = model.extraction_pipeline.named_steps["embedder"]
-    assert embedder.identity == expected.identity
-    assert embedder.texts(extractor.transform(lambda: iter(bugs))) == expected_texts
+    performancebug = PerformanceBugModel()
+    component = ComponentModel()
+    for extractor, embedder in [
+        (
+            performancebug.extraction_pipeline.named_steps["bug_extractor"],
+            performancebug.extraction_pipeline.named_steps["embedder"],
+        ),
+        (
+            # Without its features, which don't change the text and need the
+            # file->component mapping.
+            clone(
+                component.extraction_pipeline.named_steps["bug_extractor"]
+            ).set_params(feature_extractors=[]),
+            component.clf.named_steps["estimator"].embedder,
+        ),
+    ]:
+        assert embedder.identity == expected.identity
+        assert embedder.texts(extractor.transform(lambda: iter(bugs))) == expected_texts

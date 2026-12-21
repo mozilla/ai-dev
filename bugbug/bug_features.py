@@ -728,6 +728,7 @@ class BugExtractor(BaseEstimator, TransformerMixin):
         cleanup_functions,
         commit_data=False,
         merge_data=True,
+        raw_text=False,
     ):
         assert len(set(type(fe) for fe in feature_extractors)) == len(
             feature_extractors
@@ -745,6 +746,9 @@ class BugExtractor(BaseEstimator, TransformerMixin):
         self.cleanup_functions = cleanup_functions
         self.commit_data = commit_data
         self.merge_data = merge_data
+        # Also output the title and first comment without cleanup (e.g. to embed
+        # them), the component and the creation time.
+        self.raw_text = raw_text
 
     def fit(self, x, y=None):
         return self
@@ -799,12 +803,21 @@ class BugExtractor(BaseEstimator, TransformerMixin):
                 summary = cleanup_function(summary)
                 comments = [cleanup_function(comment) for comment in comments]
 
-            return {
+            result = {
                 "data": data,
                 "title": summary,
                 "first_comment": "" if len(comments) == 0 else comments[0],
                 "comments": " ".join(comments),
             }
+            if self.raw_text:
+                result["raw_title"] = bug["summary"]
+                result["raw_first_comment"] = (
+                    bug["comments"][0]["text"] if bug["comments"] else ""
+                )
+                result["component"] = bug["component"]
+                result["creation_time"] = bug["creation_time"]
+
+            return result
 
         return pd.DataFrame(apply_transform(bug) for bug in bugs_iter)
 

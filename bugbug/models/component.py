@@ -6,21 +6,26 @@
 import logging
 from collections import Counter
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 import dateutil.parser
 import numpy as np
 from dateutil.relativedelta import relativedelta
+from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
+from xgboost import XGBClassifier
 
 from bugbug import bug_features, bugzilla, feature_cleanup
 from bugbug.bugzilla import get_product_component_count
-from bugbug.model import BugModel
+from bugbug.model import BugModel, drop_vectorizers_stop_words
+from bugbug.text_embedding import BUG_EMBEDDINGS_DB, granite_embedder
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -36,6 +41,189 @@ def get_initial_component(bug):
                 return change["removed"]
 
     return bug["component"]
+
+
+def sparsify_component_pipeline(pipeline: Pipeline) -> None:
+    """Store the weights of the component pipeline's classifiers as sparse matrices.
+
+    Most weights are zero thanks to the L1 penalty, so this reduces the model size.
+    """
+    for calibrated_classifier in pipeline.named_steps[
+        "estimator"
+    ].calibrated_classifiers_:
+        for estimator in calibrated_classifier.estimator.estimators_:
+            estimator.sparsify()
+
+
+class StackedClassifiers(NamedTuple):
+    """The classifiers of ComponentStackClassifier and their training bug counts.
+
+    `reporters` and `prior` are the (log) numbers of bugs of each reporter and
+    component among the bugs the classifiers were trained on.
+    """
+
+    pipeline: Pipeline
+    embedding_classifier: LogisticRegression
+    reporters: Counter
+    prior: np.ndarray
+
+
+class ComponentStackClassifier(BaseEstimator, ClassifierMixin):
+    """Combine the component pipeline with a classifier on text embeddings.
+
+    A gradient boosted stacker re-ranks the union of the components the two
+    classifiers rank highest, from their probabilities, the component's number of
+    bugs, whether a mentioned path belongs to it, and the bug's context (whether
+    it is in one of `products`, reporter's number of bugs, number of mentioned
+    paths, length of its text, and whether it is in a General/Untriaged
+    component). The stacker is trained on the most recent bugs (`holdout`),
+    classified by the two classifiers trained on the older ones, which are then
+    retrained on all bugs. The numbers of bugs of the reporters and components
+    are counted on the bugs the classifiers are trained on, so the stacker
+    doesn't see the labels of the bugs it is trained on. The input is the output
+    of BugExtractor with `raw_text`.
+    """
+
+    def __init__(
+        self,
+        pipeline,
+        embedder,
+        products: tuple[str, ...] = (),
+        embedding_C: float = 10.0,
+        holdout: float = 0.15,
+        n_candidates: int = 5,
+    ) -> None:
+        self.pipeline = pipeline
+        self.embedder = embedder
+        self.products = products
+        self.embedding_C = embedding_C
+        self.holdout = holdout
+        self.n_candidates = n_candidates
+
+    def _fit_classifiers(self, X, E, y) -> StackedClassifiers:
+        # The pipeline's calibration needs 3 examples of each class.
+        keep = np.bincount(y, minlength=len(self.classes_))[y] >= 3
+        pipeline = clone(self.pipeline).fit(X.iloc[keep], y[keep])
+        sparsify_component_pipeline(pipeline)
+        drop_vectorizers_stop_words(pipeline)
+        embedding_classifier = LogisticRegression(C=self.embedding_C, max_iter=300)
+        embedding_classifier.fit(E, y)
+        return StackedClassifiers(
+            pipeline,
+            embedding_classifier,
+            reporters=Counter(data.get("Bug reporter") for data in X["data"]),
+            prior=np.log(np.bincount(y, minlength=len(self.classes_)) + 1),
+        )
+
+    def _probabilities(self, classifiers: StackedClassifiers, X, E):
+        probabilities = []
+        for classifier, inputs in (
+            (classifiers.pipeline, X),
+            (classifiers.embedding_classifier, E),
+        ):
+            proba = np.zeros((len(X), len(self.classes_)))
+            proba[:, classifier.classes_] = classifier.predict_proba(inputs)
+            probabilities.append(proba)
+        return probabilities
+
+    def _candidates(self, probabilities, X, classifiers: StackedClassifiers):
+        """Return the stacker's features of the candidate components of each bug."""
+        features, owners, candidates = [], [], []
+        tops = [np.argsort(-p, axis=1)[:, : self.n_candidates] for p in probabilities]
+        for i, (data, component, title, comment) in enumerate(
+            zip(
+                X["data"],
+                X["component"],
+                X["raw_title"],
+                X["raw_first_comment"],
+                strict=True,
+            )
+        ):
+            reporter_bugs = classifiers.reporters[data.get("Bug reporter")]
+            paths = [
+                key.split(" (")[0]
+                for key in data
+                if key.endswith("in Component of mentioned paths")
+            ]
+            context = [
+                np.log1p(reporter_bugs),
+                len(paths),
+                np.log1p(len(title) + len(comment)),
+                float(component in GENERIC_COMPONENTS),
+            ] + [float(data.get("Product") == product) for product in self.products]
+
+            for c in sorted(set(np.concatenate([top[i] for top in tops]).tolist())):
+                name = self.class_names_[c]
+                path_match = any(
+                    name.startswith(path) or path.startswith(name) for path in paths
+                )
+                features.append(
+                    [p[i, c] for p in probabilities]
+                    + [classifiers.prior[c], float(path_match)]
+                    + context
+                )
+                owners.append(i)
+                candidates.append(c)
+
+        return (
+            np.array(features, dtype=np.float32),
+            np.array(owners),
+            np.array(candidates),
+        )
+
+    def fit(self, X, y, class_names=None):
+        """Fit on the labels `y`, the indexes of the classes named `class_names`."""
+        n_classes = len(class_names) if class_names is not None else y.max() + 1
+        self.classes_ = np.arange(n_classes)
+        self.class_names_ = (
+            [str(name) for name in class_names]
+            if class_names is not None
+            else [str(c) for c in self.classes_]
+        )
+        E = self.embedder.transform(X)
+
+        order = np.argsort(X["creation_time"].to_numpy(), kind="stable")
+        n_holdout = int(len(order) * self.holdout)
+        older, recent = order[:-n_holdout], order[-n_holdout:]
+
+        classifiers = self._fit_classifiers(X.iloc[older], E[older], y[older])
+        features, owners, candidates = self._candidates(
+            self._probabilities(classifiers, X.iloc[recent], E[recent]),
+            X.iloc[recent],
+            classifiers,
+        )
+        self.stacker_ = XGBClassifier(
+            n_estimators=400,
+            max_depth=6,
+            learning_rate=0.05,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            tree_method="hist",
+        )
+        self.stacker_.fit(features, (candidates == y[recent][owners]).astype(int))
+
+        self.classifiers_ = self._fit_classifiers(X, E, y)
+        # The number of features of the component pipeline, logged by the trainer.
+        self.n_features_in_ = self.classifiers_.pipeline.steps[-1][1].n_features_in_
+        return self
+
+    def predict_proba(self, X) -> np.ndarray:
+        E = self.embedder.transform(X)
+        features, owners, candidates = self._candidates(
+            self._probabilities(self.classifiers_, X, E), X, self.classifiers_
+        )
+        proba = np.zeros((len(X), len(self.classes_)))
+        proba[owners, candidates] = self.stacker_.predict_proba(features)[:, 1]
+        # The scores are the probabilities that each candidate is right. Rows
+        # summing to less than 1 are left as they are: the missing mass is the
+        # chance that no candidate is right, so the confidence thresholds skip
+        # those bugs (normalizing them would move ~8% more bugs at a ~3 points
+        # lower precision). Only rows summing to more than 1 are normalized.
+        totals = proba.sum(axis=1, keepdims=True)
+        return np.where(totals > 1, proba / np.maximum(totals, 1e-9), proba)
+
+    def predict(self, X) -> np.ndarray:
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]
 
 
 class BaseComponentModel(BugModel):
@@ -192,17 +380,21 @@ class BaseComponentModel(BugModel):
         return self.test_subsets
 
     def fit_classifier(self, X, y):
-        super().fit_classifier(X, y)
-
-        # Most weights are zero thanks to the L1 penalty, store them as a sparse
-        # matrix to reduce the model size.
-        for calibrated_classifier in self.clf.named_steps[
-            "estimator"
-        ].calibrated_classifiers_:
-            for estimator in calibrated_classifier.estimator.estimators_:
-                estimator.sparsify()
+        estimator = self.clf.named_steps["estimator"]
+        if isinstance(estimator, ComponentStackClassifier):
+            # The stacker matches the class names with the mentioned paths.
+            self.clf.fit(X, y, estimator__class_names=self.le.classes_)
+        else:
+            super().fit_classifier(X, y)
+            sparsify_component_pipeline(self.clf)
 
     def get_feature_names(self):
+        estimator = self.clf.named_steps["estimator"]
+        if isinstance(estimator, ComponentStackClassifier):
+            return estimator.classifiers_.pipeline.named_steps[
+                "union"
+            ].get_feature_names_out()
+
         return self.clf.named_steps["union"].get_feature_names_out()
 
 
@@ -253,6 +445,26 @@ class ComponentModel(BaseComponentModel):
 
     def __init__(self, lemmatization=False):
         super().__init__(lemmatization)
+
+        # The embeddings of the bugs' text complement the bag of words of the
+        # component pipeline, mostly for bugs filed in General/Untriaged.
+        self.extraction_pipeline.named_steps["bug_extractor"].set_params(raw_text=True)
+        self.clf = Pipeline(
+            [
+                (
+                    "estimator",
+                    ComponentStackClassifier(
+                        self.clf,
+                        granite_embedder(
+                            title_column="raw_title", comment_column="raw_first_comment"
+                        ),
+                        products=tuple(sorted(self.PRODUCTS)),
+                    ),
+                ),
+            ]
+        )
+        # Bugs already embedded by the bug-embeddings task are not embedded again.
+        self.training_dbs.append(BUG_EMBEDDINGS_DB)
 
         self.CONFLATED_COMPONENTS_INVERSE_MAPPING = {
             v: k for k, v in self.CONFLATED_COMPONENTS_MAPPING.items()
