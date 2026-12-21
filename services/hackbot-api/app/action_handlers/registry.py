@@ -26,7 +26,7 @@ from app.action_handlers.phabricator_handler import (
     UpdatePatchHandler,
 )
 from app.action_handlers.repo_handler import BackoutHandler
-from app.action_handlers.slack_handler import PostMessageHandler
+from app.action_handlers.slack_handler import PostMessageHandler, ReplyHandler
 from app.action_handlers.testrail_handler import SubmitTestPlanHandler
 from app.action_handlers.try_server_handler import PushHandler
 
@@ -57,6 +57,7 @@ HANDLERS: dict[str, ActionHandler] = {
     "github.submit_patch": GitHubSubmitPatchHandler(),
     "testrail.submit_test_plan": SubmitTestPlanHandler(),
     "slack.post_message": PostMessageHandler(),
+    "slack.reply": ReplyHandler(),
     "email.send": SendEmailHandler(),
     "try_server.push": PushHandler(),
     "feedback.report_problem": ReportProblemHandler(),

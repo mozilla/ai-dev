@@ -68,6 +68,14 @@ async def test_posts_to_a_channel_id_as_recorded(monkeypatch):
     assert client.calls[0]["channel"] == "C0123456789"
 
 
+async def test_a_reply_is_posted_in_its_thread(monkeypatch):
+    client = _fake_client(monkeypatch)
+    await slack_handler.ReplyHandler().apply(
+        {"channel": "C1", "thread_ts": "1700000000.000100", "text": "done"}, _ctx()
+    )
+    assert client.calls[0]["thread_ts"] == "1700000000.000100"
+
+
 async def test_a_slack_error_is_not_a_delivered_message(monkeypatch):
     _fake_client(monkeypatch, error="channel_not_found")
     result = await slack_handler.PostMessageHandler().apply(

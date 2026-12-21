@@ -64,3 +64,24 @@ class PostMessageHandler:
             return ActionResult.failed(str(exc))
 
         return ActionResult.ok({"channel": response["channel"], "ts": response["ts"]})
+
+
+class ReplyHandler:
+    async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
+        channel = params.get("channel")
+        thread_ts = params.get("thread_ts")
+        if not channel or not thread_ts:
+            return ActionResult.failed("No Slack thread was set for this reply")
+        try:
+            response = _client().chat_postMessage(
+                channel=channel,
+                thread_ts=thread_ts,
+                text=params["text"],
+                unfurl_links=False,
+                unfurl_media=False,
+            )
+        except Exception as exc:
+            log.exception("Failed to reply in Slack thread %s", thread_ts)
+            return ActionResult.failed(str(exc))
+
+        return ActionResult.ok({"channel": response["channel"], "ts": response["ts"]})

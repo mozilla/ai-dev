@@ -60,6 +60,7 @@ def test_action_types_match_handlers():
         phabricator.UPDATE_PATCH_ACTION_TYPE,
         repo.BACKOUT_ACTION_TYPE,
         slack.ACTION_TYPE,
+        slack.REPLY_ACTION_TYPE,
         testrail.ACTION_TYPE,
         try_server.TRY_PUSH_ACTION_TYPE,
     }
