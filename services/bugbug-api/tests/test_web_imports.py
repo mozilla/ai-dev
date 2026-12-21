@@ -6,7 +6,7 @@
 import subprocess
 import sys
 
-from bugbug.model import CommentModel
+from bugbug.model import BugModel, CommentModel, IssueModel
 from bugbug.models import get_model_class
 from bugbug_http import jobs, model_names, models
 
@@ -40,6 +40,18 @@ def test_web_does_not_import_worker_modules() -> None:
 
 
 def test_model_names() -> None:
+    assert {
+        model_name
+        for model_name in model_names.MODELS_NAMES
+        if issubclass(get_model_class(model_name), BugModel)
+    } == set(model_names.BUG_MODELS)
+
+    assert {
+        model_name
+        for model_name in model_names.MODELS_NAMES
+        if issubclass(get_model_class(model_name), IssueModel)
+    } == set(model_names.ISSUE_MODELS)
+
     assert [
         model_name
         for model_name in model_names.MODELS_NAMES
