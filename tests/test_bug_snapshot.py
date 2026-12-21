@@ -3,6 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import copy
 from datetime import datetime, timezone
 
 from bugbug import bugzilla
@@ -167,3 +168,28 @@ def test_rollback_skips_unparsable_changes():
     bug = rollback(bug)
     assert bug["keywords"] == ["perf"]
     assert bug["cf_last_resolved"] is None
+
+
+def test_rollback_component():
+    bug = _make_bug_with_history()
+    # The component was renamed after the bug was moved, so the history has its
+    # old name.
+    bug["component"] = "Networking"
+    bug["history"][0]["changes"] += [
+        {"field_name": "product", "added": "Core", "removed": "Firefox"},
+        {
+            "field_name": "component",
+            "added": "Networking: HTTP",
+            "removed": "Untriaged",
+        },
+    ]
+
+    rolled_back = rollback(copy.deepcopy(bug), do_assert=True)
+    assert rolled_back["product"] == "Firefox"
+    assert rolled_back["component"] == "Untriaged"
+
+    rolled_back = rollback(
+        bug, before=datetime(2026, 1, 3, tzinfo=timezone.utc), do_assert=True
+    )
+    assert rolled_back["product"] == "Core"
+    assert rolled_back["component"] == "Networking"
