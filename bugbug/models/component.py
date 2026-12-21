@@ -34,15 +34,6 @@ logger = logging.getLogger(__name__)
 GENERIC_COMPONENTS = {"General", "Untriaged"}
 
 
-def get_initial_component(bug):
-    for history in bug["history"]:
-        for change in history["changes"]:
-            if change["field_name"] == "component":
-                return change["removed"]
-
-    return bug["component"]
-
-
 def sparsify_component_pipeline(pipeline: Pipeline) -> None:
     """Store the weights of the component pipeline's classifiers as sparse matrices.
 
@@ -229,6 +220,9 @@ class ComponentStackClassifier(BaseEstimator, ClassifierMixin):
 class BaseComponentModel(BugModel):
     """Pipeline and evaluation shared by the models that classify bugs into components."""
 
+    # The products whose components the model classifies bugs into.
+    PRODUCTS: set[str]
+
     def __init__(self, lemmatization=False):
         BugModel.__init__(self, lemmatization)
 
@@ -268,7 +262,11 @@ class BaseComponentModel(BugModel):
             [
                 (
                     "bug_extractor",
-                    bug_features.BugExtractor(feature_extractors, cleanup_functions),
+                    # The raw text, creation time and component are used by the
+                    # stacker (see ComponentStackClassifier) and the evaluation.
+                    bug_features.BugExtractor(
+                        feature_extractors, cleanup_functions, raw_text=True
+                    ),
                 ),
             ]
         )
@@ -286,7 +284,7 @@ class BaseComponentModel(BugModel):
             ensemble=False,
         )
 
-        self.clf = Pipeline(
+        pipeline = Pipeline(
             [
                 (
                     "union",
@@ -334,26 +332,33 @@ class BaseComponentModel(BugModel):
             ]
         )
 
+        # The embeddings of the bugs' text complement the bag of words of the
+        # component pipeline, mostly for bugs filed in General/Untriaged.
+        self.clf = Pipeline(
+            [
+                (
+                    "estimator",
+                    ComponentStackClassifier(
+                        pipeline,
+                        granite_embedder(
+                            title_column="raw_title", comment_column="raw_first_comment"
+                        ),
+                        products=tuple(sorted(self.PRODUCTS)),
+                    ),
+                ),
+            ]
+        )
+        # Bugs already embedded by the bug-embeddings task are not embedded again.
+        self.training_dbs.append(BUG_EMBEDDINGS_DB)
+
     def get_rollback_point(self, item, label):
         return "creation"
-
-    def items_gen(self, classes):
-        # Remember when each bug was filed and in which component, for the evaluation.
-        self.items_metadata = []
-        for bug, label in super().items_gen(classes):
-            self.items_metadata.append(
-                (bug["creation_time"], get_initial_component(bug) in GENERIC_COMPONENTS)
-            )
-            yield bug, label
 
     def train_test_split(self, X, y):
         # Test on the most recent bugs, as the model is used to classify new bugs.
         # A random split overestimates the accuracy, e.g. it ignores the drift in the
         # bugs that are filed and the creation of new components.
-        creation_times, filed_in_generic = zip(
-            *self.items_metadata[: len(y)], strict=True
-        )
-        order = np.argsort(creation_times, kind="stable")
+        order = np.argsort(X["creation_time"].to_numpy(), kind="stable")
         train_size = int(len(y) * 0.9)
 
         # Make sure every component has at least 3 examples in the training set, by
@@ -369,9 +374,12 @@ class BaseComponentModel(BugModel):
                 test_idx.append(i)
 
         # Bugs filed in a General/Untriaged component are the ones the model is mostly
-        # used for, i.e. the ones that need to be moved to the right component.
+        # used for, i.e. the ones that need to be moved to the right component. The
+        # bugs are rolled back to their creation, so this is the component they were
+        # filed in.
+        filed_in_generic = X["component"].isin(GENERIC_COMPONENTS).to_numpy()
         self.test_subsets = {
-            "Bugs filed in General/Untriaged": np.array(filed_in_generic)[test_idx]
+            "Bugs filed in General/Untriaged": filed_in_generic[test_idx]
         }
 
         return X.iloc[train_idx], X.iloc[test_idx], y[train_idx], y[test_idx]
@@ -380,22 +388,14 @@ class BaseComponentModel(BugModel):
         return self.test_subsets
 
     def fit_classifier(self, X, y):
-        estimator = self.clf.named_steps["estimator"]
-        if isinstance(estimator, ComponentStackClassifier):
-            # The stacker matches the class names with the mentioned paths.
-            self.clf.fit(X, y, estimator__class_names=self.le.classes_)
-        else:
-            super().fit_classifier(X, y)
-            sparsify_component_pipeline(self.clf)
+        # The stacker matches the class names with the mentioned paths.
+        self.clf.fit(X, y, estimator__class_names=self.le.classes_)
 
     def get_feature_names(self):
         estimator = self.clf.named_steps["estimator"]
-        if isinstance(estimator, ComponentStackClassifier):
-            return estimator.classifiers_.pipeline.named_steps[
-                "union"
-            ].get_feature_names_out()
-
-        return self.clf.named_steps["union"].get_feature_names_out()
+        return estimator.classifiers_.pipeline.named_steps[
+            "union"
+        ].get_feature_names_out()
 
 
 class ComponentModel(BaseComponentModel):
@@ -445,26 +445,6 @@ class ComponentModel(BaseComponentModel):
 
     def __init__(self, lemmatization=False):
         super().__init__(lemmatization)
-
-        # The embeddings of the bugs' text complement the bag of words of the
-        # component pipeline, mostly for bugs filed in General/Untriaged.
-        self.extraction_pipeline.named_steps["bug_extractor"].set_params(raw_text=True)
-        self.clf = Pipeline(
-            [
-                (
-                    "estimator",
-                    ComponentStackClassifier(
-                        self.clf,
-                        granite_embedder(
-                            title_column="raw_title", comment_column="raw_first_comment"
-                        ),
-                        products=tuple(sorted(self.PRODUCTS)),
-                    ),
-                ),
-            ]
-        )
-        # Bugs already embedded by the bug-embeddings task are not embedded again.
-        self.training_dbs.append(BUG_EMBEDDINGS_DB)
 
         self.CONFLATED_COMPONENTS_INVERSE_MAPPING = {
             v: k for k, v in self.CONFLATED_COMPONENTS_MAPPING.items()

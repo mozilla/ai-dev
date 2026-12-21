@@ -1848,15 +1848,16 @@ tasks:
 
     - ID: train-fenixcomponent
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "4 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-large
       dependencies:
         - bugs-retrieval
+        - bug-embeddings
       payload:
         maxRunTime: 25200
-        image: mozilla/bugbug-base:${version}
+        image: mozilla/bugbug-perf-commit-risk:${version}
         command:
           - bugbug-train
           - fenixcomponent

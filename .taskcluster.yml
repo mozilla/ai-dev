@@ -53,7 +53,7 @@ tasks:
       # Whether a PR asks to train models using text embeddings. A $switch can
       # only have one true condition, but a PR can name several models.
       trains_embedding_model:
-        $eval: 'tasks_for[:19] == "github-pull-request" && ("Train on Taskcluster: performancebug" in pr_description || "Train on Taskcluster: component" in pr_description)'
+        $eval: 'tasks_for[:19] == "github-pull-request" && ("Train on Taskcluster: performancebug" in pr_description || "Train on Taskcluster: component" in pr_description || "Train on Taskcluster: fenixcomponent" in pr_description)'
 
       default_task_definition:
         created: { $fromNow: "" }
