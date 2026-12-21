@@ -65,13 +65,54 @@ def write_embeddings(identity: str, keys: np.ndarray, embeddings: np.ndarray) ->
         )
 
 
+# The encoder of the bug models, whose embeddings are in the DB.
+GRANITE_MODEL = "ibm-granite/granite-embedding-english-r2"
+GRANITE_REVISION = "47ea694b257b703fee9253d75c2b1f2985180498"
+
+
 def granite_embedder(**kwargs) -> "BugTextEmbedder":
     """Return the embedder used by the bug models, whose embeddings are in the DB."""
     return BugTextEmbedder(
-        model_name="ibm-granite/granite-embedding-english-r2",
-        revision="47ea694b257b703fee9253d75c2b1f2985180498",
-        **kwargs,
+        model_name=GRANITE_MODEL, revision=GRANITE_REVISION, **kwargs
     )
+
+
+def download_encoders() -> None:
+    """Download the encoders of the bug models to the Hugging Face cache.
+
+    The images using the models run this, so that the models load without network access.
+    """
+    from huggingface_hub import snapshot_download
+
+    snapshot_download(GRANITE_MODEL, revision=GRANITE_REVISION)
+
+
+@functools.cache
+def load_encoder(model_name: str, revision: str) -> tuple[Any, Any]:
+    """Load a Hugging Face tokenizer and encoder, once per process.
+
+    The models using the same encoder share it. It is loaded from the Hugging Face
+    cache if it is there (see download_encoders), otherwise downloaded.
+    """
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+
+    def load(**kwargs):
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_name, revision=revision, **kwargs
+        )
+        encoder = AutoModel.from_pretrained(
+            model_name, revision=revision, dtype=torch.float32, **kwargs
+        )
+        return tokenizer, encoder
+
+    try:
+        tokenizer, encoder = load(local_files_only=True)
+    except OSError:
+        tokenizer, encoder = load()
+
+    encoder.eval()
+    return tokenizer, encoder
 
 
 class BugTextEmbedder(BaseEstimator, TransformerMixin):
@@ -81,8 +122,7 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
     With `from_db`, i.e. until the model is saved, the embeddings are read from
     the embeddings DB, which must have all the texts. Otherwise, e.g. when
     serving, the texts are encoded, even if the DB exists. The encoder is
-    downloaded on first use and then pickled with the model, so loading a
-    trained model needs no network access.
+    loaded on first use (see load_encoder) and is not pickled with the model.
     """
 
     def __init__(
@@ -104,8 +144,11 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         self.title_column = title_column
         self.comment_column = comment_column
         self.from_db = from_db
-        self.tokenizer_: Any = None
-        self.encoder_: Any = None
+
+    def __getstate__(self):
+        # The DB only has the bugs known when training, so a saved model encodes
+        # the texts it is given.
+        return super().__getstate__() | {"from_db": False}
 
     def fit(self, X, y=None):
         return self
@@ -115,35 +158,10 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         tags.requires_fit = False
         return tags
 
-    def __getstate__(self):
-        state = self.__dict__.copy()
-        # The DB only has the bugs known when training, so a saved model encodes
-        # the texts it is given.
-        state["from_db"] = False
-        if self.encoder_ is not None:
-            # Models trained on a GPU must be loadable on CPU-only machines.
-            state["encoder_"] = self.encoder_.to("cpu")
-        return state
-
     @property
     def identity(self) -> str:
         """The encoder settings the embeddings in the DB must have been computed with."""
         return f"{self.model_name}@{self.revision} max_length={self.max_length}"
-
-    def _load(self) -> None:
-        if self.encoder_ is not None:
-            return
-
-        import torch
-        from transformers import AutoModel, AutoTokenizer
-
-        self.tokenizer_ = AutoTokenizer.from_pretrained(
-            self.model_name, revision=self.revision
-        )
-        self.encoder_ = AutoModel.from_pretrained(
-            self.model_name, revision=self.revision, dtype=torch.float32
-        )
-        self.encoder_.eval()
 
     def texts(self, X) -> list[str]:
         return [
@@ -157,10 +175,9 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         import torch
         import torch.nn.functional as F
 
-        self._load()
-
+        tokenizer, encoder = load_encoder(self.model_name, self.revision)
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        encoder = self.encoder_.to(device)
+        encoder = encoder.to(device)
 
         embeddings = np.zeros(
             (len(texts), encoder.config.hidden_size), dtype=np.float32
@@ -170,7 +187,7 @@ class BugTextEmbedder(BaseEstimator, TransformerMixin):
         with torch.inference_mode():
             for i, start in enumerate(range(0, len(texts), self.batch_size)):
                 batch = order[start : start + self.batch_size]
-                inputs = self.tokenizer_(
+                inputs = tokenizer(
                     [texts[j] for j in batch],
                     truncation=True,
                     max_length=self.max_length,

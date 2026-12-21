@@ -12,6 +12,7 @@ import pytest
 from sklearn.base import clone
 from sklearn.dummy import DummyClassifier
 
+from bugbug import text_embedding
 from bugbug.text_embedding import (
     BugTextEmbedder,
     NeighborBlendClassifier,
@@ -48,12 +49,19 @@ class FakeEncoder:
         return SimpleNamespace(last_hidden_state=hidden)
 
 
-def test_bug_text_embedder():
+@pytest.fixture
+def fake_encoder(monkeypatch):
+    monkeypatch.setattr(
+        text_embedding,
+        "load_encoder",
+        lambda model_name, revision: (FakeTokenizer(), FakeEncoder()),
+    )
+
+
+def test_bug_text_embedder(fake_encoder):
     embedder = BugTextEmbedder(
         "model", "revision", max_comment_length=5, batch_size=2, from_db=False
     )
-    embedder.tokenizer_ = FakeTokenizer()
-    embedder.encoder_ = FakeEncoder()
 
     X = pd.DataFrame(
         {
@@ -146,3 +154,31 @@ def test_neighbor_blend_classifier_without_neighbors():
     np.testing.assert_allclose(
         clf.predict_proba(np.array([[1.0, 0.0]])), [[0.5, 0.5]], rtol=1e-6
     )
+
+
+def test_load_encoder_is_shared_and_falls_back_to_downloading(monkeypatch):
+    transformers = pytest.importorskip("transformers")
+    calls = []
+
+    class FakeModel:
+        def eval(self):
+            pass
+
+    def from_pretrained(name, revision, local_files_only=False, **kwargs):
+        calls.append(local_files_only)
+        if local_files_only:
+            raise OSError("not in the cache")
+        return FakeModel()
+
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", from_pretrained)
+    monkeypatch.setattr(transformers.AutoModel, "from_pretrained", from_pretrained)
+    text_embedding.load_encoder.cache_clear()
+    try:
+        first = text_embedding.load_encoder("model", "revision")
+        second = text_embedding.load_encoder("model", "revision")
+    finally:
+        text_embedding.load_encoder.cache_clear()
+
+    # Loaded once: not found in the cache, then downloaded.
+    assert calls == [True, False, False]
+    assert first[1] is second[1]

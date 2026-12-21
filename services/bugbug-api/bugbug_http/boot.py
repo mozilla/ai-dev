@@ -19,6 +19,7 @@ import tenacity
 import yaml
 
 from bugbug import build_platforms, db, profiling, repository, test_scheduling, utils
+from bugbug.text_embedding import GRANITE_MODEL, GRANITE_REVISION, load_encoder
 from bugbug_http import ALLOW_MISSING_MODELS, REPO_DIR
 
 logger = logging.getLogger(__name__)
@@ -750,5 +751,12 @@ def boot_worker() -> None:
         repository.get_first_pushdate(REPO_DIR)
     except Exception:
         logger.exception("Failed to read the push date of the first commit")
+
+    # Load the encoder of the bug models once too, so that the jobs don't each load it. Texts must not
+    # be embedded here: PyTorch hangs in the forked jobs once this process has run it.
+    try:
+        load_encoder(GRANITE_MODEL, GRANITE_REVISION)
+    except Exception:
+        logger.exception("Failed to load the text embedding encoder")
 
     logger.info("Worker boot done")
