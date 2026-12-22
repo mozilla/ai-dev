@@ -24,6 +24,7 @@ from hackbot_runtime import ActionsRecorder, AgentError, HackbotAgentResult
 from hackbot_runtime.actions import ACTIONS_SERVER_NAME
 from hackbot_runtime.actions.bugzilla import update_bug
 from hackbot_runtime.actions.claude_sdk import actions_server_for, actions_to_tool_names
+from hackbot_runtime.actions.slack import REPLY_ACTION_TYPE, reply_in_thread
 from hackbot_runtime.claude import Reporter
 
 from .config import (
@@ -63,14 +64,17 @@ def select_workflow(
     comment: str | None,
     bugzilla_needinfo_flag_id: int | None,
     rules_dir: Path,
+    slack_thread_ts: str | None = None,
 ) -> str:
-    """Select the prompt for exactly one of the three bug-fix modes."""
+    """Select the prompt for exactly one of the four bug-fix modes."""
     if bugzilla_needinfo_flag_id is not None:
         return render_prompt("bugzilla-needinfo.md", bug_id=bug, comment=comment)
     if revision_id:
         return render_prompt(
             "follow-up.md", revision_id=revision_id, bug_id=bug, comment=comment
         )
+    if slack_thread_ts is not None:
+        return render_prompt("slack-mention.md", bug_id=bug, messages=comment)
     return render_prompt(
         "triage-and-fix.md", bug_id=bug, rules_path=str(rules_dir.resolve())
     )
@@ -148,6 +152,8 @@ async def run_bug_fix(
     comment: str | None = None,
     revision_id: int | None = None,
     bugzilla_needinfo_flag_id: int | None = None,
+    slack_channel: str | None = None,
+    slack_thread_ts: str | None = None,
     rules_dir: Path | None = None,
     model: str | None = None,
     max_turns: int | None = None,
@@ -178,6 +184,7 @@ async def run_bug_fix(
         comment=comment,
         bugzilla_needinfo_flag_id=bugzilla_needinfo_flag_id,
         rules_dir=rules_dir,
+        slack_thread_ts=slack_thread_ts,
     )
 
     # Action-recording MCP server (in-process). Standalone/script runs pass
@@ -186,6 +193,10 @@ async def run_bug_fix(
     actions_recorder, actions_server = actions_server_for(
         actions_recorder, types=BUG_FIX_ACTIONS
     )
+    if slack_thread_ts is not None:
+        actions_recorder.add_hook(
+            REPLY_ACTION_TYPE, reply_in_thread(slack_channel, slack_thread_ts)
+        )
     enabled_action_tools = actions_to_tool_names(BUG_FIX_ACTIONS)
 
     system_prompt = render_prompt("system.md", rules_dir=str(rules_dir.resolve()))

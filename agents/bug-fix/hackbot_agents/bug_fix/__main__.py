@@ -11,6 +11,8 @@ class AgentInputs(BaseSettings):
     revision_id: int | None = None
     comment: str | None = None
     bugzilla_needinfo_flag_id: int | None = None
+    slack_channel: str | None = None
+    slack_thread_ts: str | None = None
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None
@@ -36,7 +38,7 @@ class AgentInputs(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_mode(self) -> AgentInputs:
-        """Require exactly one coherent normal, Phabricator, or Bugzilla mode."""
+        """Require exactly one coherent normal, Phabricator, Bugzilla, or Slack mode."""
         if self.bugzilla_needinfo_flag_id is not None:
             if self.revision_id is not None:
                 raise ValueError(
@@ -78,6 +80,8 @@ async def main(ctx: HackbotContext) -> BugFixResult:
         revision_id=inputs.revision_id,
         comment=inputs.comment,
         bugzilla_needinfo_flag_id=inputs.bugzilla_needinfo_flag_id,
+        slack_channel=inputs.slack_channel,
+        slack_thread_ts=inputs.slack_thread_ts,
         model=inputs.model,
         max_turns=inputs.max_turns,
         effort=inputs.effort,
