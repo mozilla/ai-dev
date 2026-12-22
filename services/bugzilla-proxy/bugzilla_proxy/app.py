@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from bugzilla_proxy.config import Settings
 from bugzilla_proxy.routers import rest
-from bugzilla_proxy.tokens import TokenVerifier
+from bugzilla_proxy.tokens import TokenVerifier, Verifier
 from bugzilla_proxy.upstream import Upstream, build_backends
 
 
@@ -16,6 +16,7 @@ def create_app(
     settings: Settings,
     privileged_upstream: Upstream | None = None,
     unprivileged_upstream: Upstream | None = None,
+    verifier: Verifier | None = None,
 ) -> FastAPI:
     """Build the app.
 
@@ -24,6 +25,9 @@ def create_app(
     without a key source, which would otherwise make importing this module
     depend on the environment being set up first. ``main`` still exposes a
     module-level ``app``, so deployment sees the usual shape.
+
+    ``verifier`` is for :mod:`bugzilla_proxy.dev` alone. It is an argument and
+    not a setting, so no configuration can turn token checks off.
     """
     backends = build_backends(settings, privileged_upstream, unprivileged_upstream)
 
@@ -41,7 +45,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = settings
-    app.state.verifier = TokenVerifier(settings)
+    app.state.verifier = verifier or TokenVerifier(settings)
     app.state.backends = backends
 
     @app.get("/health")

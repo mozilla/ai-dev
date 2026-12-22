@@ -61,6 +61,7 @@ AUTH_PARAMS = frozenset(
 # refused until someone has looked at it. A comment request's `ids` is
 # accepted but never forwarded as given: each bug in it is authorized first.
 COMMENT_PARAMS = frozenset({"new_since", "include_fields", "exclude_fields", "ids"})
+HISTORY_PARAMS = frozenset({"new_since"})
 ATTACHMENT_PARAMS = frozenset({"include_fields", "exclude_fields"})
 
 # Fields BMO will inline into a bug when asked, each mapped to where to read it
@@ -72,7 +73,7 @@ INLINE_EXTRAS = {
     "comments": "read comments from /rest/bug/{id}/comment",
     "description": "it is the first comment, so read it from /rest/bug/{id}/comment",
     "attachments": "read attachments from /rest/bug/{id}/attachment",
-    "history": "bug history is not exposed by this proxy",
+    "history": "read the history from /rest/bug/{id}/history",
 }
 
 # Group names `include_fields` accepts. They mean "widen", so they can never
@@ -148,8 +149,7 @@ def allowed_params(
 def comment_bug_ids(request: Request, bug_id: int, ceiling: int) -> list[int]:
     """The bugs a comment request covers: the path's first, then any in ``ids``.
 
-    Accepts both repeated and comma-separated ``ids``, as BMO does, and
-    refuses a malformed one or more bugs than one request may cover.
+    Accepts both repeated and comma-separated ``ids``, and refuses a malformed one or more bugs than one request may cover.
     """
     extra: list[int] = []
     for raw in request.query_params.getlist("ids"):
@@ -158,9 +158,7 @@ def comment_bug_ids(request: Request, bug_id: int, ceiling: int) -> list[int]:
             if not part:
                 continue
             if not part.isdigit():
-                raise RequestRejected(
-                    "The 'ids' parameter must be a comma-separated list of bug ids."
-                )
+                raise RequestRejected("The 'ids' parameter must list bug ids.")
             extra.append(int(part))
     if len(extra) + 1 > ceiling:
         raise RequestRejected(

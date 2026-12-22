@@ -15,11 +15,11 @@ from starlette.testclient import TestClient
 VALID_TOKEN = "api-" + "a" * 28
 
 
-def _app() -> Starlette:
+def _app(**bugzilla: str) -> Starlette:
     return broker.build_app(
         broker.BrokerInputs(
             bugzilla_api_url="https://bugzilla.example.com/rest",
-            bugzilla_api_key="a" * 40,
+            **(bugzilla or {"bugzilla_api_key": "a" * 40}),
             phabricator=PhabricatorSettings(
                 url="https://phab.example.com", api_key=VALID_TOKEN
             ),
@@ -73,3 +73,16 @@ def test_conduit_proxy_answers_where_the_agent_looks_for_it():
 
     assert resp.status_code == 403
     assert resp.json()["error_code"] == "ERR-CONDUIT-METHOD-NOT-ALLOWED"
+
+
+def test_a_run_with_a_proxy_token_needs_no_api_key():
+    _app(
+        bugzilla_proxy_url="https://proxy.example.com/rest",
+        bugzilla_proxy_token="a.signed.token",
+    )
+
+
+def test_a_proxy_token_without_a_url_stops_the_broker():
+    # Falling back to the API key would read outside the run's scope.
+    with pytest.raises(ValidationError, match="proxy_url is not"):
+        _app(bugzilla_api_key="a" * 40, bugzilla_proxy_token="a.signed.token")

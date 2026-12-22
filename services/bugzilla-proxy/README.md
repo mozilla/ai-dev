@@ -29,10 +29,9 @@ its own.
 ## What it does
 
 - Verifies an RS256 capability token minted by hackbot-api, against the public
-  certificates Google publishes for hackbot-api's service account (or a static
-  PEM locally). No key material is provisioned or exchanged between the two
+  certificates Google publishes for hackbot-api's service account. No key material is provisioned or exchanged between the two
   services: the shared configuration is one email address.
-- Exposes exactly four bug endpoints, plus `version` for brokers' startup
+- Exposes exactly five bug endpoints, plus `version` for brokers' startup
   probe. Everything else, and every write, is a Bugzilla-shaped 101 "endpoint
   not exposed".
 - Decides access per bug from the bug's own fields, fetched with the proxy's
@@ -47,7 +46,8 @@ its own.
 - Refuses `comments`, `attachments`, `history` and `description` in search;
   their own endpoints are the only way to read them.
 - Drops comments and attachments marked `is_private` (or missing the field)
-  unless the grant serving the bug is cleared for private data.
+  unless the grant serving the bug is cleared for private data, and changes to
+  such attachments from a bug's history.
 - Logs every decision with the run, agent and requester behind it.
 
 ## What it does not do yet
@@ -64,6 +64,7 @@ fewer rows than its `limit` even when more matching bugs are in scope), and prom
 | ------------------------------- | ------------------------------------- |
 | `GET /rest/bug`                 | Search, and bulk fetch by `id`        |
 | `GET /rest/bug/{id}/comment`    | A bug's comments                      |
+| `GET /rest/bug/{id}/history`    | Changes made to a bug                 |
 | `GET /rest/bug/{id}/attachment` | A bug's attachments                   |
 | `GET /rest/bug/attachment/{id}` | One attachment, authorized by its bug |
 | `GET /rest/version`             | BMO's version, for any valid token    |
@@ -103,7 +104,6 @@ Two rules decide which:
 | `BUGZILLA_UNPRIVILEGED_API_KEY` | Reads for every other scope; an account in no groups                  |
 | `BUGZILLA_EDGE_KEY`             | Sent as `Mozilla-Edge-Key`, exempting the proxy from BMO's rate limit |
 | `TOKEN_ISSUER`                  | hackbot-api's service account email, whose certs verify the token     |
-| `JWT_PUBLIC_KEY`                | A PEM instead, for local runs. Exactly one of these two               |
 | `DECISION_CACHE_TTL_SECONDS`    | How long bug metadata is reused (default 300)                         |
 | `MAX_SEARCH_LIMIT`              | Largest `limit` a search may ask for, and its default (500)           |
 
@@ -127,26 +127,39 @@ Two values are deliberately **not** configurable, and live as constants in
 Neither varies legitimately, so neither is something a deploy can get wrong. The
 design doc covers the reasoning under "Why this is not a Google credential".
 
-## Running locally
+## Running an agent locally
 
-```bash
-uv sync --extra dev --package bugzilla-proxy
-openssl genrsa -out /tmp/bugzilla-proxy-dev.pem 2048
-openssl rsa -in /tmp/bugzilla-proxy-dev.pem -pubout \
-  -out /tmp/bugzilla-proxy-dev.pub
+An agent whose `compose.yml` includes [this one](compose.yml) reads Bugzilla
+through a local proxy. `bug-fix` does. Your own `BUGZILLA_API_KEY` goes to the
+proxy only, and the proxy limits what the agent can read with it:
 
-BUGZILLA_PRIVILEGED_API_KEY=... \
-BUGZILLA_UNPRIVILEGED_API_KEY=... \
-JWT_PUBLIC_KEY="$(cat /tmp/bugzilla-proxy-dev.pub)" \
-  uv run --package bugzilla-proxy python -m bugzilla_proxy.main
+```sh
+# Every public bug, and nothing private, whatever your key can see.
+BUG_ID=1234567 docker compose up bug-fix-agent --build
+
+# This private bug too, if it is in no security group other than those listed.
+BUG_ID=1899123 BUGZILLA_GROUPS=core-security docker compose up bug-fix-agent --build
+
+# Your own scope, in the token's format.
+BUGZILLA_SCOPE='{"grants": [{"tier": "full",
+  "anchor": {"groups": ["core-security"], "component": ["Core::DOM"]},
+  "endpoints": ["bug", "bug/*/comment"]}]}' \
+  BUG_ID=1899123 docker compose up bug-fix-agent --build
 ```
 
-Point hackbot-api at the same keypair with `BUGZILLA_PROXY_TOKEN_PRIVATE_KEY` so the tokens
-it mints verify here.
+The proxy prints its scope when it starts, then every bug it allows or denies:
+`docker compose logs bugzilla-proxy`.
 
-No agent is wired to the proxy yet, so there is nothing else to configure. When
-one is, its broker points its Bugzilla client at this URL and presents the run's
-token; a local proxy is not behind IAM, so it needs no identity token.
+Two things differ from production:
+
+- Your one key reads everything, so the proxy's checks are all that keeps
+  private bugs from the agent. Deployed, a public-only scope also reads with a
+  key that cannot see them.
+- There are no tokens to check. That is why the port is not published, and why
+  this is a separate entry point (`bugzilla_proxy.dev`), not a setting.
+
+The proxy limits what an agent reads, not where it goes next. A private bug you
+open still reaches the model provider and the run's local artifacts.
 
 ## Tests
 

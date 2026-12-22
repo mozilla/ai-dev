@@ -6,7 +6,8 @@ reaches us at `127.0.0.1:<port>`. The agent container itself binds no
 credentials:
 
 - Bugzilla: the `bugzilla` MCP tools over `/bugzilla/mcp` (read-only, live
-  during the run).
+  during the run). A run with a `BUGZILLA_PROXY_TOKEN` reads through
+  `bugzilla-proxy`, limited to that token's scope; any other uses the API key.
 - Phabricator: the read-only `phabricator` MCP tools over `/phabricator/mcp`, so
   a follow-up run can read the revision it was called on: its metadata, the
   full comment thread, and where each inline comment sits.
@@ -38,7 +39,11 @@ log = logging.getLogger("bugzilla-broker")
 
 class BrokerInputs(BaseSettings):
     bugzilla_api_url: str
-    bugzilla_api_key: str
+    # Optional, since a run that brings a proxy token reads through the proxy instead.
+    bugzilla_api_key: str | None = None
+    # Set at deploy time; does nothing until hackbot-api sends runs a token.
+    bugzilla_proxy_url: str | None = None
+    bugzilla_proxy_token: str | None = None
     phabricator: PhabricatorSettings
     host: str = "0.0.0.0"
     port: int = 8765
@@ -62,7 +67,10 @@ def _mcp_endpoint(manager: StreamableHTTPSessionManager):
 def build_app(inputs: BrokerInputs) -> Starlette:
     client = BugzillaClient(
         BugzillaSettings(
-            api_url=inputs.bugzilla_api_url, api_key=inputs.bugzilla_api_key
+            api_url=inputs.bugzilla_api_url,
+            api_key=inputs.bugzilla_api_key,
+            proxy_url=inputs.bugzilla_proxy_url,
+            proxy_token=inputs.bugzilla_proxy_token,
         )
     )
     bugzilla_config = build_sdk_server(
@@ -90,6 +98,10 @@ def build_app(inputs: BrokerInputs) -> Starlette:
             bugzilla_manager.run(),
             phabricator_manager.run(),
         ):
+            log.info(
+                "reading Bugzilla %s",
+                "through the proxy" if inputs.bugzilla_proxy_token else "directly",
+            )
             log.info(
                 "broker ready on %s:%d (bugzilla + phabricator read-only, "
                 "phabricator conduit proxy)",

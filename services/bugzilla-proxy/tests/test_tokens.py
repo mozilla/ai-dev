@@ -177,6 +177,7 @@ class TestVerifier:
             },
             pem,
             algorithm="RS256",
+            headers={"kid": "abc123"},
         )
         with pytest.raises(TokenError, match="signature does not verify"):
             TokenVerifier(settings).verify(forged)
@@ -198,15 +199,9 @@ class TestVerifier:
         with pytest.raises(TokenError, match="'sub'"):
             TokenVerifier(settings).verify(token)
 
-    def test_exactly_one_key_source_must_be_configured(self, settings):
-        settings.token_issuer = "hackbot-api@p.iam.gserviceaccount.com"
-        with pytest.raises(ValueError, match="exactly one"):
-            TokenVerifier(settings)
-
-    def test_no_key_source_at_all_is_refused(self, settings):
-        settings.jwt_public_key = ""
-        settings.token_issuer = ""
-        with pytest.raises(ValueError, match="exactly one"):
+    def test_an_issuer_must_be_configured(self, settings):
+        settings.token_issuer = None
+        with pytest.raises(ValueError, match="token_issuer"):
             TokenVerifier(settings)
 
 
@@ -218,63 +213,63 @@ class TestServiceAccountVerification:
     """
 
     def test_a_token_signed_by_the_issuer_verifies(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
-        scope = TokenVerifier(sa_settings).verify(mint_sa(public_scope))
+        scope = TokenVerifier(settings).verify(mint(public_scope))
         assert scope.agent == "frontend-triage"
 
     def test_the_keys_are_fetched_from_the_issuers_own_url(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
         """An issuer-specific URL is itself the binding to that issuer."""
-        TokenVerifier(sa_settings).verify(mint_sa(public_scope))
+        TokenVerifier(settings).verify(mint(public_scope))
         assert served_certs["calls"] == [
             "https://www.googleapis.com/service_accounts/v1/jwk/"
             "hackbot-api@example-project.iam.gserviceaccount.com"
         ]
 
     def test_keys_are_cached_across_requests(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
-        verifier = TokenVerifier(sa_settings)
-        verifier.verify(mint_sa(public_scope))
-        verifier.verify(mint_sa(public_scope))
+        verifier = TokenVerifier(settings)
+        verifier.verify(mint(public_scope))
+        verifier.verify(mint(public_scope))
         assert len(served_certs["calls"]) == 1
 
     def test_a_token_from_another_issuer_is_refused(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
-        wrong = mint_sa(public_scope, iss="someone-else@evil.iam.gserviceaccount.com")
+        wrong = mint(public_scope, iss="someone-else@evil.iam.gserviceaccount.com")
         with pytest.raises(TokenError, match="does not trust"):
-            TokenVerifier(sa_settings).verify(wrong)
+            TokenVerifier(settings).verify(wrong)
 
     def test_a_token_with_no_key_id_is_refused(
-        self, sa_settings, mint, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
         with pytest.raises(TokenError, match="not signed by a key we trust"):
-            TokenVerifier(sa_settings).verify(mint(public_scope))
+            TokenVerifier(settings).verify(mint(public_scope, kid=None))
 
     def test_an_unknown_key_id_triggers_one_refetch(
-        self, sa_settings, mint_sa, public_scope, served_certs, keypair, make_jwk
+        self, settings, mint, public_scope, served_certs, keypair, make_jwk
     ):
         """Google rotates keys, so a miss is worth one refetch before failing."""
-        verifier = TokenVerifier(sa_settings)
-        verifier.verify(mint_sa(public_scope))
+        verifier = TokenVerifier(settings)
+        verifier.verify(mint(public_scope))
         _private, public_pem = keypair
         served_certs["keys"] = [make_jwk(public_pem, "rotated")]
 
-        scope = verifier.verify(mint_sa(public_scope, kid="rotated"))
+        scope = verifier.verify(mint(public_scope, kid="rotated"))
         assert scope.agent == "frontend-triage"
         assert len(served_certs["calls"]) == 2
 
     def test_a_key_id_that_is_still_unknown_after_refetch_is_refused(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
         with pytest.raises(TokenError, match="not signed by a key we trust"):
-            TokenVerifier(sa_settings).verify(mint_sa(public_scope, kid="nope"))
+            TokenVerifier(settings).verify(mint(public_scope, kid="nope"))
 
     def test_a_fetch_failure_fails_closed(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
         """Unable to reach the issuer's keys means unable to trust anything.
 
@@ -282,37 +277,37 @@ class TestServiceAccountVerification:
         """
         served_certs["fail"] = True
         with pytest.raises(KeySourceUnavailable):
-            TokenVerifier(sa_settings).verify(mint_sa(public_scope))
+            TokenVerifier(settings).verify(mint(public_scope))
 
     def test_unknown_key_ids_cannot_force_a_refetch_per_request(
-        self, sa_settings, mint_sa, public_scope, served_certs
+        self, settings, mint, public_scope, served_certs
     ):
         """Otherwise each made-up `kid` would cost a request to Google."""
-        verifier = TokenVerifier(sa_settings)
-        verifier.verify(mint_sa(public_scope))
+        verifier = TokenVerifier(settings)
+        verifier.verify(mint(public_scope))
         for kid in ("bogus-1", "bogus-2", "bogus-3"):
             with pytest.raises(TokenError, match="not signed by a key we trust"):
-                verifier.verify(mint_sa(public_scope, kid=kid))
+                verifier.verify(mint(public_scope, kid=kid))
         # The initial fetch, then one forced refetch for the first unknown id.
         assert len(served_certs["calls"]) == 2
 
     def test_a_forced_refetch_is_allowed_again_after_the_interval(
-        self, sa_settings, mint_sa, public_scope, served_certs, monkeypatch
+        self, settings, mint, public_scope, served_certs, monkeypatch
     ):
         clock = [1000.0]
         monkeypatch.setattr(tokens.time, "monotonic", lambda: clock[0])
-        verifier = TokenVerifier(sa_settings)
+        verifier = TokenVerifier(settings)
         with pytest.raises(TokenError):
-            verifier.verify(mint_sa(public_scope, kid="bogus-1"))
+            verifier.verify(mint(public_scope, kid="bogus-1"))
         calls = len(served_certs["calls"])
         clock[0] += tokens.MIN_FORCED_REFETCH_SECONDS + 1
         with pytest.raises(TokenError):
-            verifier.verify(mint_sa(public_scope, kid="bogus-2"))
+            verifier.verify(mint(public_scope, kid="bogus-2"))
         assert len(served_certs["calls"]) == calls + 1
 
-    def test_garbage_is_refused_without_fetching_keys(self, sa_settings, served_certs):
+    def test_garbage_is_refused_without_fetching_keys(self, settings, served_certs):
         with pytest.raises(TokenError, match="malformed"):
-            TokenVerifier(sa_settings).verify("not-a-token")
+            TokenVerifier(settings).verify("not-a-token")
         assert served_certs["calls"] == []
 
 

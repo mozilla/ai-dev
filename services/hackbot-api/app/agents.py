@@ -4,7 +4,11 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.bugzilla_proxy_token import BugzillaScope, token_lifetime
+from app.bugzilla_proxy_token import (
+    PUBLIC_READ_WITH_ATTACHMENTS,
+    BugzillaScope,
+    token_lifetime,
+)
 from app.config import settings
 from app.schemas import (
     AgentInputs,
@@ -46,10 +50,9 @@ class AgentSpec:
     # token for `bugzilla-proxy` and handed to the broker container. None means
     # the broker falls back to its own Bugzilla credential.
     #
-    # No agent sets this yet, on purpose: the proxy is not deployed. Setting it
-    # is the last step of onboarding an agent, after the service is up and its
-    # broker knows how to present a token. See docs/hackbot/bugzilla-proxy.md;
-    # `bugzilla_proxy_token.PUBLIC_READ_SCOPE` is the template the first one will use.
+    # Takes effect only where `bugzilla_proxy_token_service_account` is set. Until
+    # then no token is minted, so an agent can declare its scope before the proxy
+    # is deployed. See docs/hackbot/bugzilla-proxy.md.
     bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`
     # must be True, or the actions are recorded and held. Set this for agents that
@@ -130,6 +133,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         description="Investigate a Bugzilla bug and produce a candidate fix patch against the Firefox source tree.",
         job_name="hackbot-agent-bug-fix",
         input_schema=BugFixInputs,
+        bugzilla_scope=PUBLIC_READ_WITH_ATTACHMENTS,
         auto_apply_actions=True,
         expects_actions=True,
     ),

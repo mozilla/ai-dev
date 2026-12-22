@@ -2,8 +2,7 @@
 
 hackbot-api signs each token with its own service account's Google-managed key.
 We verify against the JWKS Google publishes for that account, so no key
-material is generated, exchanged or rotated on either side. Locally a PEM stands
-in, since there is no service account.
+material is generated, exchanged or rotated on either side.
 
 Everything a request may do comes from the token, so this module fails closed:
 an unknown endpoint pattern, an unimplemented content filter or a private grant
@@ -16,7 +15,7 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Protocol
 
 import jwt
 
@@ -31,6 +30,7 @@ KNOWN_ENDPOINTS = frozenset(
     {
         "bug",
         "bug/*/comment",
+        "bug/*/history",
         "bug/*/attachment",
         "bug/attachment/*",
     }
@@ -166,10 +166,16 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
     return scope
 
 
+class Verifier(Protocol):
+    """Turns what a caller presented into its scope, or raises TokenError."""
+
+    def verify(self, token: str) -> Scope: ...
+
+
 class TokenVerifier:
     """Verifies a token's signature and claims, then parses it into a Scope.
 
-    Deployed, keys come from :class:`jwt.PyJWKClient` pointed at the issuer's
+    Keys come from :class:`jwt.PyJWKClient` pointed at the issuer's
     JWKS, which handles the fetch, the TTL cache, and refetching once when a
     token arrives with a key id we have not seen (Google rotates on its own
     schedule). Because the URL is issuer-specific, using it *is* the issuer
@@ -177,24 +183,20 @@ class TokenVerifier:
     """
 
     def __init__(self, settings: Settings) -> None:
-        if bool(settings.jwt_public_key) == bool(settings.token_issuer):
+        if not settings.token_issuer:
             raise ValueError(
-                "configure exactly one of token_issuer (the signing service "
-                "account's email, for a deployment) or jwt_public_key (a PEM, "
-                "for local runs)"
+                "configure token_issuer, the email of the service account that "
+                "signs tokens"
             )
-        self._settings = settings
+        self._issuer = settings.token_issuer
         self._refetch_lock = threading.Lock()
         self._last_forced_refetch = float("-inf")
-        self._jwks: jwt.PyJWKClient | None = None
-        if settings.token_issuer:
-            self._jwks = jwt.PyJWKClient(
-                CERTS_URL_TEMPLATE.format(service_account=settings.token_issuer),
-                lifespan=settings.jwt_public_key_ttl_seconds,
-            )
+        self._jwks = jwt.PyJWKClient(
+            CERTS_URL_TEMPLATE.format(service_account=self._issuer),
+            lifespan=settings.jwt_public_key_ttl_seconds,
+        )
 
     def _cached_key(self, kid: str, *, refresh: bool) -> Any | None:
-        assert self._jwks is not None
         for key in self._jwks.get_signing_keys(refresh=refresh):
             if key.key_id == kid:
                 return key.key
@@ -209,8 +211,6 @@ class TokenVerifier:
             return True
 
     def _key_for(self, token: str) -> Any:
-        if self._jwks is None:
-            return self._settings.jwt_public_key
         try:
             kid = jwt.get_unverified_header(token).get("kid")
         except jwt.PyJWTError as exc:
@@ -244,17 +244,13 @@ class TokenVerifier:
 
         key = self._key_for(token)
 
-        # Locally the single configured key is the whole trust anchor, so
-        # there is nothing sensible to check `iss` against.
-        expected_issuer = self._settings.token_issuer or None
-
         try:
             claims = jwt.decode(
                 token,
                 key=key,
                 algorithms=["RS256"],
                 audience=TOKEN_AUDIENCE,
-                issuer=expected_issuer,
+                issuer=self._issuer,
                 options={"require": ["exp", "iat", "iss", "aud", "sub"]},
             )
         except jwt.PyJWTError as exc:

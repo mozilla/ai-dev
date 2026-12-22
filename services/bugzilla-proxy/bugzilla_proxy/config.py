@@ -38,9 +38,6 @@ class Settings(BaseSettings):
     # This only bounds how long a *withdrawn* key would still be honoured, which
     # is why it errs short.
     jwt_public_key_ttl_seconds: int = 60 * 60
-    # A static PEM for local runs, where there is no service account. Mutually
-    # exclusive with `token_issuer`.
-    jwt_public_key: str | None = None
 
     # Per-(token, bug) authorization decisions. Short enough that a bug moving
     # into a security group stops being served promptly, long enough that a

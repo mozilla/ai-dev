@@ -8,6 +8,7 @@ should not have one.
 
 import base64
 import json
+from types import SimpleNamespace
 
 import pytest
 from app import bugzilla_proxy_token, jobs
@@ -21,29 +22,10 @@ from app.bugzilla_proxy_token import (
 )
 from app.config import settings
 from app.schemas import AgentInputs
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from pydantic import ValidationError
 
 # A run's execution timeout, which the token's lifetime follows.
 TIMEOUT = 8 * 60 * 60
-
-
-@pytest.fixture
-def signing_key(monkeypatch) -> str:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode()
-    monkeypatch.setattr(
-        settings, "bugzilla_proxy_token_private_key", pem, raising=False
-    )
-    monkeypatch.setattr(
-        settings, "bugzilla_proxy_token_service_account", "", raising=False
-    )
-    return pem
 
 
 class Inputs:
@@ -58,7 +40,7 @@ def decode(token: str) -> dict:
 
 
 class TestMint:
-    def test_claims_identify_the_run_and_the_requester(self, signing_key):
+    def test_claims_identify_the_run_and_the_requester(self, signing_account, fake_iam):
         token = bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
@@ -70,11 +52,11 @@ class TestMint:
         claims = decode(token)
         assert claims["sub"] == "run:abc"
         assert claims["aud"] == bugzilla_proxy_token.TOKEN_AUDIENCE
-        assert claims["iss"] == bugzilla_proxy_token.LOCAL_ISSUER
+        assert claims["iss"] == SERVICE_ACCOUNT
         assert claims["agent"] == "frontend-triage"
         assert claims["requested_by"] == "someone@mozilla.com"
 
-    def test_the_token_outlives_the_job(self, signing_key):
+    def test_the_token_outlives_the_job(self, signing_account, fake_iam):
         claims = decode(
             bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
@@ -88,7 +70,7 @@ class TestMint:
         lifetime = claims["exp"] - claims["iat"]
         assert lifetime == TIMEOUT + settings.bugzilla_proxy_token_grace_seconds
 
-    def test_the_lifetime_follows_the_runs_own_timeout(self, signing_key):
+    def test_the_lifetime_follows_the_runs_own_timeout(self, signing_account, fake_iam):
         """Agents set their own timeouts; the token has to cover this run's."""
         claims = decode(
             bugzilla_proxy_token.mint(
@@ -104,7 +86,7 @@ class TestMint:
             2 * 60 * 60 + settings.bugzilla_proxy_token_grace_seconds
         )
 
-    def test_every_token_gets_its_own_id(self, signing_key):
+    def test_every_token_gets_its_own_id(self, signing_account, fake_iam):
         def jti() -> str:
             return decode(
                 bugzilla_proxy_token.mint(
@@ -119,7 +101,7 @@ class TestMint:
 
         assert jti() != jti()
 
-    def test_the_default_scope_is_read_only_and_public(self, signing_key):
+    def test_the_default_scope_is_read_only_and_public(self, signing_account, fake_iam):
         claim = decode(
             bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
@@ -137,78 +119,11 @@ class TestMint:
         # proxy reads the same as an empty one.
         assert all(not g.get("anchor", {}).get("groups") for g in claim["grants"])
 
-    def test_the_signature_verifies_against_the_public_key(self, signing_key):
-        """RS256 over `header.payload`, which is what bugzilla-proxy checks."""
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import padding
-
-        token = bugzilla_proxy_token.mint(
-            timeout_seconds=TIMEOUT,
-            run_id="abc",
-            agent="a",
-            scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
-            requested_by=None,
-        )
-        header_b64, payload_b64, signature_b64 = token.split(".")
-        signing_input = f"{header_b64}.{payload_b64}".encode()
-        signature = base64.urlsafe_b64decode(
-            signature_b64 + "=" * (-len(signature_b64) % 4)
-        )
-        public_key = serialization.load_pem_private_key(
-            signing_key.encode(), password=None
-        ).public_key()
-
-        # Raises InvalidSignature if the token was tampered with.
-        public_key.verify(signature, signing_input, padding.PKCS1v15(), hashes.SHA256())
-
-        header = json.loads(
-            base64.urlsafe_b64decode(header_b64 + "=" * (-len(header_b64) % 4))
-        )
-        assert header == {"alg": "RS256", "typ": "JWT"}
-
-    def test_a_tampered_payload_fails_verification(self, signing_key):
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import padding
-
-        token = bugzilla_proxy_token.mint(
-            timeout_seconds=TIMEOUT,
-            run_id="abc",
-            agent="a",
-            scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
-            requested_by=None,
-        )
-        header_b64, payload_b64, signature_b64 = token.split(".")
-        claims = decode(token)
-        claims["bugzilla"]["grants"][0]["anchor"] = {"groups": ["core-security"]}
-        forged_payload = (
-            base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
-        )
-        signature = base64.urlsafe_b64decode(
-            signature_b64 + "=" * (-len(signature_b64) % 4)
-        )
-        public_key = serialization.load_pem_private_key(
-            signing_key.encode(), password=None
-        ).public_key()
-
-        with pytest.raises(InvalidSignature):
-            public_key.verify(
-                signature,
-                f"{header_b64}.{forged_payload}".encode(),
-                padding.PKCS1v15(),
-                hashes.SHA256(),
-            )
-
-    def test_minting_without_a_key_is_an_error(self, monkeypatch):
+    def test_minting_without_an_account_is_an_error(self, monkeypatch):
         monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_private_key", "", raising=False
+            settings, "bugzilla_proxy_token_service_account", None, raising=False
         )
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", "", raising=False
-        )
-        with pytest.raises(RuntimeError, match="no signing key"):
+        with pytest.raises(RuntimeError, match="no signing account"):
             bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
@@ -220,7 +135,9 @@ class TestMint:
 
 
 class TestScopeTemplates:
-    def test_the_run_bug_is_substituted_into_the_anchor(self, signing_key):
+    def test_the_run_bug_is_substituted_into_the_anchor(
+        self, signing_account, fake_iam
+    ):
         scope = BugzillaScope(
             grants=(
                 {
@@ -243,7 +160,9 @@ class TestScopeTemplates:
         )["bugzilla"]
         assert claim["grants"][0]["anchor"]["static_bugs"] == [1899123]
 
-    def test_a_template_needing_a_bug_fails_loudly_without_one(self, signing_key):
+    def test_a_template_needing_a_bug_fails_loudly_without_one(
+        self, signing_account, fake_iam
+    ):
         """Silently emptying the list would deny everything; dropping it would allow everything."""
         scope = BugzillaScope(
             grants=(
@@ -264,7 +183,7 @@ class TestScopeTemplates:
                 requested_by=None,
             )
 
-    def test_the_template_is_not_mutated_between_runs(self, signing_key):
+    def test_the_template_is_not_mutated_between_runs(self, signing_account, fake_iam):
         scope = BugzillaScope(
             grants=(
                 {
@@ -290,7 +209,7 @@ class TestScopeTemplates:
 
 
 class TestBrokerEnv:
-    def test_an_agent_with_no_scope_gets_no_token(self, signing_key):
+    def test_an_agent_with_no_scope_gets_no_token(self, signing_account, fake_iam):
         assert (
             bugzilla_proxy_token.broker_env_for(
                 timeout_seconds=TIMEOUT,
@@ -305,10 +224,7 @@ class TestBrokerEnv:
 
     def test_an_unconfigured_deployment_falls_back_silently(self, monkeypatch):
         monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_private_key", "", raising=False
-        )
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", "", raising=False
+            settings, "bugzilla_proxy_token_service_account", None, raising=False
         )
         assert (
             bugzilla_proxy_token.broker_env_for(
@@ -325,10 +241,7 @@ class TestBrokerEnv:
     def test_a_confidential_scope_refuses_to_fall_back(self, monkeypatch):
         """Falling back would run it without the proxy's scope and containment."""
         monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_private_key", "", raising=False
-        )
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", "", raising=False
+            settings, "bugzilla_proxy_token_service_account", None, raising=False
         )
         confidential = BugzillaScope(
             grants=(
@@ -350,7 +263,7 @@ class TestBrokerEnv:
                 requested_by=None,
             )
 
-    def test_a_configured_deployment_emits_the_token(self, signing_key):
+    def test_a_configured_deployment_emits_the_token(self, signing_account, fake_iam):
         env = bugzilla_proxy_token.broker_env_for(
             timeout_seconds=TIMEOUT,
             run_id="abc",
@@ -439,7 +352,6 @@ def signing_account(monkeypatch):
     monkeypatch.setattr(
         settings, "bugzilla_proxy_token_service_account", SERVICE_ACCOUNT, raising=False
     )
-    monkeypatch.setattr(settings, "bugzilla_proxy_token_private_key", "", raising=False)
     return SERVICE_ACCOUNT
 
 
@@ -448,13 +360,11 @@ def fake_iam(monkeypatch):
     """Stand in for IAM Credentials, recording what we asked it to sign."""
     captured = {}
 
-    class FakeResponse:
-        signed_jwt = "signed.by.iam"
-
     class FakeClient:
         def sign_jwt(self, request):
             captured["request"] = request
-            return FakeResponse()
+            payload = base64.urlsafe_b64encode(request["payload"].encode()).decode()
+            return SimpleNamespace(signed_jwt=f"header.{payload.rstrip('=')}.iam")
 
     monkeypatch.setattr(bugzilla_proxy_token, "_iam_client", lambda: FakeClient())
     return captured
@@ -472,7 +382,7 @@ class TestServiceAccountSigning:
             inputs=Inputs(),
             requested_by=None,
         )
-        assert token == "signed.by.iam"
+        assert token.endswith(".iam")
         assert (
             fake_iam["request"]["name"]
             == f"projects/-/serviceAccounts/{SERVICE_ACCOUNT}"
@@ -505,8 +415,7 @@ class TestServiceAccountSigning:
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["iss"] == SERVICE_ACCOUNT
 
-    def test_a_configured_account_alone_is_enough_to_mint(self, signing_account):
-        """No private key set, yet minting is available."""
+    def test_a_configured_account_is_enough_to_mint(self, signing_account):
         assert bugzilla_proxy_token.is_configured()
 
 

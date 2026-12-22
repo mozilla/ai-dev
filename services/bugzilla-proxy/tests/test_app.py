@@ -104,18 +104,18 @@ class TestAuthentication:
 
 class TestKeySourceOutage:
     def test_an_unreachable_key_source_is_a_503_not_a_401(
-        self, sa_settings, upstream, mint_sa, public_scope, served_certs
+        self, settings, upstream, mint, public_scope, served_certs
     ):
         """An outage is worth retrying; a bad token is not."""
         served_certs["fail"] = True
         client = TestClient(
             create_app(
-                sa_settings,
+                settings,
                 privileged_upstream=upstream,
                 unprivileged_upstream=upstream,
             )
         )
-        response = client.get("/rest/bug", headers=auth(mint_sa(public_scope)))
+        response = client.get("/rest/bug", headers=auth(mint(public_scope)))
         assert response.status_code == 503
         assert response.json()["code"] == 103
 
@@ -244,7 +244,7 @@ class TestSearch:
             ("comments", "/rest/bug/{id}/comment"),
             ("description", "/rest/bug/{id}/comment"),
             ("attachments", "/rest/bug/{id}/attachment"),
-            ("history", "not exposed"),
+            ("history", "/rest/bug/{id}/history"),
         ],
     )
     def test_inline_extras_are_refused_with_where_to_go_instead(
@@ -521,7 +521,7 @@ class TestUpstreamParamsCannotWidenScope:
             "/rest/bug/100/comment?ids=101", headers=auth(mint(public_scope))
         )
         assert response.status_code == 200
-        assert upstream.last_params("bug/100/comment")["ids"] == "101"
+        assert upstream.last_params("bug/100/comment")["ids"] == ["101"]
         assert set(response.json()["bugs"]) == {"100", "101"}
 
     def test_extra_ids_are_authorized_in_one_upstream_call(
@@ -791,6 +791,73 @@ class TestAttachments:
         }
         response = client.get("/rest/bug/attachment/55", headers=auth(mint(scope)))
         assert response.json()["code"] == 102
+
+
+class TestSeveralBugsInOneCommentRequest:
+    def test_ids_are_repeated_rather_than_joined(
+        self, client, mint, public_scope, upstream
+    ):
+        """BMO reads `ids=101,102` on this endpoint as one bug, and fails."""
+        upstream.responses["bug"] = {"bugs": [bug(), bug(id=101), bug(id=102)]}
+        client.get(
+            "/rest/bug/100/comment?ids=101&ids=102", headers=auth(mint(public_scope))
+        )
+        assert upstream.last_params("bug/100/comment")["ids"] == ["101", "102"]
+
+
+class TestHistory:
+    @pytest.fixture
+    def scope(self) -> dict:
+        return {"grants": [{"tier": "full", "endpoints": ["bug", "bug/*/history"]}]}
+
+    @staticmethod
+    def answer(*changes: dict) -> dict:
+        entry = {"when": "2024-01-01T00:00:00Z", "who": "a@b.c"}
+        history = [{**entry, "changes": [change]} for change in changes]
+        return {"bugs": [{"id": 100, "alias": None, "history": history}]}
+
+    def get(self, client, mint, scope, query=""):
+        return client.get(f"/rest/bug/100/history{query}", headers=auth(mint(scope)))
+
+    def test_history_is_served_for_an_in_scope_bug(self, client, mint, scope, upstream):
+        upstream.responses["bug"] = {"bugs": [bug()]}
+        answer = self.answer({"field_name": "status", "added": "NEW", "removed": ""})
+        upstream.responses["bug/100/history"] = answer
+        response = self.get(client, mint, scope, "?new_since=2024-01-01")
+        assert response.json() == answer
+        assert upstream.last_params("bug/100/history") == {"new_since": "2024-01-01"}
+
+    def test_history_of_a_private_bug_is_refused(self, client, mint, scope, upstream):
+        upstream.responses["bug"] = {"bugs": [bug(groups=["core-security"])]}
+        assert self.get(client, mint, scope).json()["code"] == 102
+        assert "bug/100/history" not in [path for path, _ in upstream.calls]
+
+    def test_history_needs_a_grant_naming_it(
+        self, client, mint, public_scope, upstream
+    ):
+        upstream.responses["bug"] = {"bugs": [bug()]}
+        assert self.get(client, mint, public_scope).json()["code"] == 102
+
+    def test_other_parameters_are_refused(self, client, mint, scope):
+        assert self.get(client, mint, scope, "?ids=101").json()["code"] == 104
+
+    def test_changes_to_private_attachments_are_left_out(
+        self, client, mint, scope, upstream
+    ):
+        """The change names the attachment, which must be known to be public."""
+        upstream.responses["bug"] = {"bugs": [bug()]}
+        shown = {"field_name": "flagtypes.name", "added": "r+", "attachment_id": 1}
+        upstream.responses["bug/100/history"] = self.answer(
+            shown,
+            {"field_name": "description", "added": "secret", "attachment_id": 2},
+            {"field_name": "description", "added": "unlisted", "attachment_id": 3},
+        )
+        upstream.responses["bug/100/attachment"] = {
+            "bugs": {
+                "100": [{"id": 1, "is_private": False}, {"id": 2, "is_private": True}]
+            }
+        }
+        assert self.get(client, mint, scope).json() == self.answer(shown)
 
 
 class TestStreamedAttachment:

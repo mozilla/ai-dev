@@ -1,12 +1,12 @@
 # Bugzilla proxy
 
-> **Status: the service is built, nothing uses it yet.** Phases 1 to 4 are proposed.
+> **Status: built, not deployed.** Phases 1 to 4 are proposed.
 > [services/bugzilla-proxy/](../../services/bugzilla-proxy/) exists and is tested, and
-> hackbot-api can mint tokens. **No agent is wired to it**: no `AgentSpec` sets a
-> `bugzilla_scope`, so no token is minted and every broker still uses its own Bugzilla
-> credential. Onboarding the first agent comes after the service is deployed and tested.
-> No private bug is reachable through any of this: that is phase 3, and it depends on the
-> containment work in phase 2. See [Delivery phases](#delivery-phases).
+> hackbot-api can mint tokens. `bug-fix` is the first agent wired to it: locally it always
+> reads through the proxy, and in production it keeps its own Bugzilla key until
+> [the switch](#switching-an-agent-over) is turned on.
+> No private bug is reachable in production through any of this: that is phase 3, and it
+> depends on the containment work in phase 2. See [Delivery phases](#delivery-phases).
 
 ## The problem
 
@@ -156,8 +156,8 @@ The certificate URL (`tokens.CERTS_URL_TEMPLATE`) is a constant for a sharper ve
 the same reason. It decides which signatures the proxy accepts, so pointing it at a host
 someone else controls is not a degradation, it is a complete authentication bypass: whoever
 answers gets to mint runs. Google's endpoint is fixed, environments differ only in which
-account is substituted into it, and local runs verify against a PEM without fetching at
-all.
+account is substituted into it, and
+[local runs](#running-an-agent-locally) check no tokens at all.
 
 The audience is a literal duplicated across two packages that cannot import each other, and
 so is the scope vocabulary: endpoints, tiers, filter modes and structural rules. The proxy's
@@ -183,14 +183,37 @@ hour token lifetimes become uncomfortable.
 
 ### Client side
 
-The broker's Bugzilla client takes an API key and a base URL, so pointing it at the proxy
-means passing the scope token as the key and the proxy's URL as the base. If the deployed
-service sits behind IAM invoker auth, the client's HTTP session also needs to attach a
-Google ID token for the proxy's audience.
+`bugzilla-client` takes a `proxy_url` and a `proxy_token` beside the usual API key. With a
+token, every request goes to the proxy; links still point at Bugzilla. If the deployed
+service sits behind IAM invoker auth, the client also needs to attach a Google ID token for
+the proxy's audience, which it does not do yet.
 
 `agent_tools/bugzilla.py` already renders proxy codes 101 (endpoint not exposed) and 102
 (access denied) as structured `ToolError`s, so agents already know how to handle a bug
 falling outside scope. No tool or context change is needed.
+
+### Switching an agent over
+
+The token is the switch, so agents, hackbot-api and the proxy can ship in any order:
+
+| Broker has                             | It reads Bugzilla                                  |
+| -------------------------------------- | -------------------------------------------------- |
+| no token (with or without a proxy URL) | directly, with its own key, as before              |
+| a token and `BUGZILLA_PROXY_URL`       | through the proxy, within the token's scope        |
+| a token but no URL                     | not at all: it stops, rather than ignore the scope |
+
+An agent's `bugzilla_scope` can be declared early too, since hackbot-api mints nothing until
+`BUGZILLA_PROXY_TOKEN_SERVICE_ACCOUNT` is set. To switch, deploy the proxy, give the
+broker `BUGZILLA_PROXY_URL`, then set that variable. Unsetting it switches back.
+
+### Running an agent locally
+
+There is no hackbot-api locally, so there is no token. Compose runs the proxy from
+`bugzilla_proxy.dev`, which gives every request one fixed scope and holds the developer's own
+key. The broker and the agent never see the key, and by default it reads public bugs only,
+whatever the account can see. It is a separate entry point and not a setting, so no
+configuration of the deployed service can turn token checks off. See the
+[service README](../../services/bugzilla-proxy/README.md#running-an-agent-locally).
 
 ## The scope model
 
@@ -412,17 +435,11 @@ Not yet done in this phase, in order:
 1. Deploy the Cloud Run service and its IAM, and set `token_issuer` to hackbot-api's
    service account email.
 2. Test it against real BMO traffic with a hand-minted token.
-3. **Then** onboard the first agent: point its broker's Bugzilla client at the proxy (see
-   [Client side](#client-side)) and set `bugzilla_scope` on its `AgentSpec`, most likely
-   to `PUBLIC_READ_SCOPE`.
+3. Attach a Google ID token in `bugzilla-client`, if the service requires one.
+4. **Then** [switch `bug-fix` over](#switching-an-agent-over).
 
-Nothing outside this table has changed, deliberately. Nothing in
-[agents/](../../agents/) is touched, and no shared client helper exists yet: what a broker
-needs depends on whether the deployed service ends up behind IAM invoker auth, which step 1
-settles. Writing that helper before then would be guessing at its shape.
-
-Because onboarding is opt-in per agent and minting is skipped entirely when no signing key
-is configured, the rollback at every step is to stop minting rather than to revert code.
+Because onboarding is opt-in per agent and minting is skipped entirely when no signing
+account is configured, the rollback at every step is to stop minting rather than to revert code.
 
 Deliberately deferred out of phase 0: content filtering (a token asking for `remove` or
 `llm` is refused rather than served unfiltered), full upstream query rewriting (a

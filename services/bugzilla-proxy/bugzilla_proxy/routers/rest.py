@@ -3,7 +3,7 @@
 The per-run token arrives in ``X-Bugzilla-API-Key``, the header Bugzilla clients
 already send a key in, so a caller needs no special casing to reach us.
 
-Two rules shape the code. **Default deny**: only five paths exist, and anything
+Two rules shape the code. **Default deny**: only six paths exist, and anything
 else, or any method but GET, is a Bugzilla-shaped 101. **Authorize on upstream
 truth**: a bug's own fields decide access, fetched with the proxy's credential,
 so the caller's ``include_fields`` can narrow the response but not the decision.
@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from bugzilla_proxy.params import (
     ATTACHMENT_PARAMS,
     COMMENT_PARAMS,
+    HISTORY_PARAMS,
     INLINE_EXTRAS,
     RequestRejected,
     add_public_only_condition,
@@ -111,6 +112,7 @@ def attachment_denied(attachment_id: int) -> JSONResponse:
 # The endpoint patterns a grant names, as `tokens.KNOWN_ENDPOINTS` lists them.
 ENDPOINT_BUG = "bug"
 ENDPOINT_COMMENTS = "bug/*/comment"
+ENDPOINT_HISTORY = "bug/*/history"
 ENDPOINT_ATTACHMENTS = "bug/*/attachment"
 ENDPOINT_ATTACHMENT = "bug/attachment/*"
 
@@ -239,7 +241,8 @@ async def comments(request: Request, scope: Scope, bug_id: int) -> JSONResponse:
     upstream_params = requiring_is_private(params)
     others = [key for key in grants if key != str(bug_id)]
     if others:
-        upstream_params["ids"] = ",".join(others)
+        # Repeated, not comma-joined: BMO reads "2,3" here as one bug.
+        upstream_params["ids"] = others
     payload = await _backend(request).upstream.get(
         f"bug/{bug_id}/comment", upstream_params
     )
@@ -253,6 +256,46 @@ async def comments(request: Request, scope: Scope, bug_id: int) -> JSONResponse:
         )
         served[key] = entry
     return JSONResponse({"bugs": served})
+
+
+async def history(request: Request, scope: Scope, bug_id: int) -> JSONResponse:
+    """Changes made to one bug, leaving out those on private attachments."""
+    params = allowed_params(request, HISTORY_PARAMS, f"bug/{bug_id}/history")
+    grant = await _grant_for(request, scope, bug_id, ENDPOINT_HISTORY)
+    if not grant:
+        return bug_denied(bug_id)
+    upstream = _backend(request).upstream
+    payload = await upstream.get(f"bug/{bug_id}/history", params)
+    # Only the authorized bug, whatever else upstream returns.
+    bugs = [bug for bug in payload.get("bugs") or [] if bug.get("id") == bug_id]
+    if not grant.is_private and any(
+        "attachment_id" in change
+        for bug in bugs
+        for entry in bug["history"]
+        for change in entry["changes"]
+    ):
+        # A change names its attachment but not whether that is private.
+        listing = await upstream.get(
+            f"bug/{bug_id}/attachment", {"include_fields": "id,is_private"}
+        )
+        records = only_keys(listing.get("bugs"), {str(bug_id)}).get(str(bug_id))
+        visible = {record["id"] for record in visible_records(records, grant)}
+        bugs = [_without_hidden_attachments(bug, visible) for bug in bugs]
+    return JSONResponse({"bugs": bugs})
+
+
+def _without_hidden_attachments(bug: dict[str, Any], visible: set[int]) -> dict:
+    """``bug``'s history without changes to attachments outside ``visible``."""
+    entries = []
+    for entry in bug["history"]:
+        changes = [
+            change
+            for change in entry["changes"]
+            if "attachment_id" not in change or change["attachment_id"] in visible
+        ]
+        if changes:
+            entries.append({**entry, "changes": changes})
+    return {**bug, "history": entries}
 
 
 def _attachments_off() -> JSONResponse:
@@ -341,6 +384,7 @@ async def attachment(request: Request, scope: Scope, attachment_id: int) -> Resp
 # Routing.
 
 _BUG_COMMENTS = re.compile(r"^bug/(\d+)/comment$")
+_BUG_HISTORY = re.compile(r"^bug/(\d+)/history$")
 _BUG_ATTACHMENTS = re.compile(r"^bug/(\d+)/attachment$")
 _ATTACHMENT = re.compile(r"^bug/attachment/(\d+)$")
 
@@ -363,6 +407,8 @@ async def _route(request: Request, scope: Scope, route: str) -> Response | None:
         return await search(request, scope)
     if match := _BUG_COMMENTS.match(route):
         return await comments(request, scope, int(match.group(1)))
+    if match := _BUG_HISTORY.match(route):
+        return await history(request, scope, int(match.group(1)))
     if match := _BUG_ATTACHMENTS.match(route):
         return await bug_attachments(request, scope, int(match.group(1)))
     if match := _ATTACHMENT.match(route):

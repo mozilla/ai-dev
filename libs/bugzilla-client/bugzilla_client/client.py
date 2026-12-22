@@ -94,14 +94,18 @@ def _is_transient(exc: BaseException, *, is_read: bool) -> bool:
 class BugzillaClient:
     def __init__(self, settings: BugzillaSettings | None = None) -> None:
         self._settings = settings or BugzillaSettings.from_env()
-        headers = {
-            "X-Bugzilla-API-Key": self._settings.api_key,
-            "User-Agent": self._settings.user_agent,
-        }
-        if self._settings.edge_key:
+        base_url = self.api_url
+        credential = self._settings.api_key
+        headers = {"User-Agent": self._settings.user_agent}
+        if self._settings.proxy_url and self._settings.proxy_token:
+            base_url = self._settings.proxy_url.rstrip("/")
+            credential = self._settings.proxy_token
+        elif self._settings.edge_key:
             headers["Mozilla-Edge-Key"] = self._settings.edge_key
+        if credential:
+            headers["X-Bugzilla-API-Key"] = credential
         self._http = httpx.AsyncClient(
-            base_url=f"{self.api_url}/",
+            base_url=f"{base_url}/",
             headers=headers,
             timeout=self._settings.timeout_seconds,
         )
@@ -149,7 +153,7 @@ class BugzillaClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Call a REST endpoint (relative to ``api_url``) and return its JSON body.
+        """Call a REST endpoint (relative to ``api_url``, or the proxy) and return its JSON body.
 
         Rate limits and gateway errors are retried with exponential backoff.
         Reads are also retried on network errors; writes only when the

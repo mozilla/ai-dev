@@ -71,5 +71,9 @@ and `PHABRICATOR_API_KEY` in a repo-root `.env`, from the repo root:
 BUG_ID=1234567 docker compose up bug-fix-agent --build
 ```
 
+It reads Bugzilla through a local [bugzilla-proxy](../../services/bugzilla-proxy/README.md#running-an-agent-locally),
+so your key stays out of the agent and only public bugs are readable. To work on a
+private bug, name its security groups: `BUGZILLA_GROUPS=core-security`.
+
 A local run records actions but doesn't apply them. Artifacts are written to
 `~/hackbot/artifacts/<run_id>`.

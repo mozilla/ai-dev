@@ -14,9 +14,8 @@ logging.getLogger("bugzilla_proxy.routers.rest").info("audit probe")
 """
 
 
-def test_audit_lines_are_emitted_when_served_by_uvicorn(keypair):
-    _private, public_pem = keypair
-    env = {**os.environ, "JWT_PUBLIC_KEY": public_pem, "TOKEN_ISSUER": ""}
+def test_audit_lines_are_emitted_when_served_by_uvicorn():
+    env = {**os.environ, "TOKEN_ISSUER": "hackbot-api@p.iam.gserviceaccount.com"}
     result = subprocess.run(
         [sys.executable, "-c", _PROBE],
         env=env,

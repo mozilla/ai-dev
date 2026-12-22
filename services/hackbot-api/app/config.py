@@ -155,13 +155,13 @@ class Settings(BaseSettings):
     # `bugzilla_proxy_token_service_account`, this service's own identity, and the proxy
     # verifies against the certificates Google publishes for it, so no key
     # material is exchanged. Set the proxy's `token_issuer` to the same value.
-    # `bugzilla_proxy_token_private_key` is a PEM standing in for local runs; with neither
-    # set, no token is minted and brokers keep their own Bugzilla credential.
+    # Unset, no token is minted and brokers keep their own Bugzilla credential, so this
+    # is also the switch that moves agents with a `bugzilla_scope` onto the proxy. Set
+    # it only once the proxy is deployed and those agents' brokers have its URL.
     #
-    # The audience and local issuer are constants in bugzilla_proxy_token.py, not settings:
+    # The audience is a constant in bugzilla_proxy_token.py, not a setting:
     # an audience pointing at Google would mint an impersonation credential.
     bugzilla_proxy_token_service_account: str | None = None
-    bugzilla_proxy_token_private_key: str | None = None
     # How far past the job timeout the token stays valid. A run that outlives
     # its token fails in a way that looks nothing like the cause.
     bugzilla_proxy_token_grace_seconds: int = 15 * 60

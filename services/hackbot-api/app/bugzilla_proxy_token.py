@@ -7,11 +7,9 @@ caller never supplies a scope**.
 Signing goes through IAM's `signJwt`, as this service's own identity, using a
 Google-managed key. Nothing here holds or provisions key material, and the proxy
 verifies against the certificates Google publishes for the same account, so the
-two share one string (that account's email) and no keys are exchanged. A PEM
-stands in for local runs.
+two share one string (that account's email) and no keys are exchanged.
 """
 
-import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -25,8 +23,6 @@ from app.config import settings
 
 log = logging.getLogger(__name__)
 
-_JWT_HEADER = {"alg": "RS256", "typ": "JWT"}
-
 # IAM refuses to sign a JWT more than 12 hours out. Comfortably past the 8 hour
 # default job timeout, but a hard ceiling on one token's reach.
 MAX_TOKEN_LIFETIME_SECONDS = 12 * 60 * 60
@@ -34,7 +30,6 @@ MAX_TOKEN_LIFETIME_SECONDS = 12 * 60 * 60
 
 # The `bugzilla-proxy` service verifies against the same literal.
 TOKEN_AUDIENCE = "hackbot-bugzilla-proxy"
-LOCAL_ISSUER = "hackbot-api"
 
 
 # Stands in for the run's bug in a template's `static_bugs`.
@@ -47,6 +42,7 @@ BUG_ID_PLACEHOLDER = "$bug_id"
 Endpoint = Literal[
     "bug",
     "bug/*/comment",
+    "bug/*/history",
     "bug/*/attachment",
     "bug/attachment/*",
 ]
@@ -202,39 +198,13 @@ def _sign_with_service_account(claims: dict[str, Any]) -> str:
     return response.signed_jwt
 
 
-def _sign_locally(claims: dict[str, Any]) -> str:
-    """Sign with a PEM from the environment, for local runs and tests."""
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.asymmetric import padding
-    from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
-    signing_input = ".".join(
-        (
-            _b64(json.dumps(_JWT_HEADER, separators=(",", ":")).encode()),
-            _b64(json.dumps(claims, separators=(",", ":")).encode()),
-        )
-    ).encode()
-    key = load_pem_private_key(
-        settings.bugzilla_proxy_token_private_key.encode(), password=None
-    )
-    signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-    return f"{signing_input.decode()}.{_b64(signature)}"
-
-
-def _b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-
-
 def is_configured() -> bool:
     """True if this deployment can mint tokens at all.
 
     False is legitimate during rollout: the broker then falls back to its own
     Bugzilla credential, which is the way back if the proxy misbehaves.
     """
-    return bool(
-        settings.bugzilla_proxy_token_service_account
-        or settings.bugzilla_proxy_token_private_key
-    )
+    return bool(settings.bugzilla_proxy_token_service_account)
 
 
 def token_lifetime(timeout_seconds: int) -> int:
@@ -272,7 +242,7 @@ def mint(
     set individually, so the token lasts as long as this run can.
     """
     if not is_configured():
-        raise RuntimeError("no signing key configured")
+        raise RuntimeError("no signing account configured")
 
     lifetime = token_lifetime(timeout_seconds)
 
@@ -283,7 +253,7 @@ def mint(
 
     claims = {
         # The proxy checks this, and it names whose certificates verify it.
-        "iss": settings.bugzilla_proxy_token_service_account or LOCAL_ISSUER,
+        "iss": settings.bugzilla_proxy_token_service_account,
         "aud": TOKEN_AUDIENCE,
         "sub": f"run:{run_id}",
         "jti": uuid4().hex,
@@ -296,9 +266,7 @@ def mint(
         "bugzilla": scope.resolve(inputs),
     }
 
-    if settings.bugzilla_proxy_token_service_account:
-        return _sign_with_service_account(claims)
-    return _sign_locally(claims)
+    return _sign_with_service_account(claims)
 
 
 def broker_env_for(
@@ -315,7 +283,7 @@ def broker_env_for(
     The only thing the API sets on `broker`; `jobs.trigger_execution` refuses
     anything outside its allowlist.
 
-    Without a signing key the broker keeps its own credential, which is the
+    Without a signing account the broker keeps its own credential, which is the
     rollback path for public scopes. A confidential scope refuses instead:
     falling back would run it without the proxy, and so without the scope
     and containment it was declared with.
@@ -326,7 +294,7 @@ def broker_env_for(
         if scope.confidential:
             raise RuntimeError(
                 f"agent {agent!r} has a confidential Bugzilla scope, but no "
-                "token signing key is configured, so its runs cannot start"
+                "token signing account is configured, so its runs cannot start"
             )
         return {}
     token = mint(
@@ -343,7 +311,7 @@ def broker_env_for(
 # Convenience for registry entries: the shape phase 0 issues, where the proxy's
 # upstream credential can see no more than the agents' own key could.
 PUBLIC_READ_SCOPE = BugzillaScope(
-    grants=(Grant(tier="full", endpoints=("bug", "bug/*/comment")),)
+    grants=(Grant(tier="full", endpoints=("bug", "bug/*/comment", "bug/*/history")),)
 )
 
 PUBLIC_READ_WITH_ATTACHMENTS = BugzillaScope(
@@ -353,6 +321,7 @@ PUBLIC_READ_WITH_ATTACHMENTS = BugzillaScope(
             endpoints=(
                 "bug",
                 "bug/*/comment",
+                "bug/*/history",
                 "bug/*/attachment",
                 "bug/attachment/*",
             ),

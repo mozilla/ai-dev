@@ -65,26 +65,12 @@ def signing_jwk(keypair) -> dict:
 
 
 @pytest.fixture
-def settings(keypair) -> Settings:
-    """Local mode: a static PEM, no service account to verify against."""
-    _private, public_pem = keypair
+def settings(served_certs) -> Settings:
+    """Verifies against the issuer's published certificates, which are faked."""
     return Settings(
         bugzilla_api_url="https://bugzilla.example.com/rest",
         bugzilla_privileged_api_key="privileged-key",
         bugzilla_unprivileged_api_key="unprivileged-key",
-        jwt_public_key=public_pem,
-        token_issuer="",
-    )
-
-
-@pytest.fixture
-def sa_settings() -> Settings:
-    """Deployed mode: verify against the issuer's published certificates."""
-    return Settings(
-        bugzilla_api_url="https://bugzilla.example.com/rest",
-        bugzilla_privileged_api_key="privileged-key",
-        bugzilla_unprivileged_api_key="unprivileged-key",
-        jwt_public_key="",
         token_issuer=ISSUER,
     )
 
@@ -116,10 +102,10 @@ def served_certs(monkeypatch, signing_jwk):
 
 @pytest.fixture
 def mint(keypair):
-    """Sign a token the way hackbot-api's local path does (no key id)."""
+    """Sign a token the way IAM does, naming the key in the header."""
     private_pem, _public = keypair
 
-    def _mint(scope: dict, *, headers: dict | None = None, **overrides) -> str:
+    def _mint(scope: dict, *, kid: str | None = KEY_ID, **overrides) -> str:
         claims = {
             "iss": ISSUER,
             "aud": AUDIENCE,
@@ -132,17 +118,12 @@ def mint(keypair):
             "bugzilla": scope,
         }
         claims.update(overrides)
-        return jwt.encode(claims, private_pem, algorithm="RS256", headers=headers)
-
-    return _mint
-
-
-@pytest.fixture
-def mint_sa(mint):
-    """Sign the way IAM does: same key, carrying a key id in the header."""
-
-    def _mint(scope: dict, *, kid: str = KEY_ID, **overrides) -> str:
-        return mint(scope, headers={"kid": kid}, **overrides)
+        return jwt.encode(
+            claims,
+            private_pem,
+            algorithm="RS256",
+            headers={"kid": kid} if kid else None,
+        )
 
     return _mint
 

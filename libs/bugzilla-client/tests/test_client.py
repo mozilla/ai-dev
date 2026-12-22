@@ -7,6 +7,7 @@ import httpx
 import pytest
 from bugzilla_client import BugzillaClient, BugzillaError, BugzillaSettings
 from bugzilla_client import client as client_module
+from pydantic import ValidationError
 from tenacity import wait_none
 
 
@@ -125,6 +126,46 @@ async def test_sends_auth_headers_and_uses_rest_base(bugzilla):
     assert request.headers["X-Bugzilla-API-Key"] == VALID_KEY
     assert request.headers["Mozilla-Edge-Key"] == "edge"
     assert request.headers["User-Agent"].startswith("Bugbug-BugzillaClient/")
+
+
+async def test_a_proxy_token_sends_requests_to_the_proxy(bugzilla):
+    handler, requests = _recorder(httpx.Response(200, json={"bugs": []}))
+    client = bugzilla(
+        handler,
+        proxy_url="https://proxy.example.com/rest/",
+        proxy_token="a.signed.token",
+        edge_key="edge",
+    )
+
+    await client.bugs.get([1])
+
+    (request,) = requests
+    assert str(request.url) == "https://proxy.example.com/rest/bug?id=1"
+    assert request.headers["X-Bugzilla-API-Key"] == "a.signed.token"
+    assert "Mozilla-Edge-Key" not in request.headers
+    # Links still go to Bugzilla, not to the proxy.
+    assert client.bug_url(1) == "https://bugzilla.mozilla.org/show_bug.cgi?id=1"
+
+
+async def test_a_proxy_url_alone_changes_nothing(bugzilla):
+    # So the URL can be deployed before any run has a token.
+    handler, requests = _recorder(httpx.Response(200, json={"bugs": []}))
+    client = bugzilla(handler, proxy_url="https://proxy.example.com/rest")
+
+    await client.bugs.get([1])
+
+    (request,) = requests
+    assert request.url.host == "bugzilla.mozilla.org"
+    assert request.headers["X-Bugzilla-API-Key"] == VALID_KEY
+
+
+def test_a_credential_is_required():
+    BugzillaSettings(proxy_url="https://proxy.example.com/rest", proxy_token="t")
+    with pytest.raises(ValidationError, match="api_key or proxy_token"):
+        BugzillaSettings()
+    # Using the key here would ignore the scope the token was meant to impose.
+    with pytest.raises(ValidationError, match="proxy_url is not"):
+        BugzillaSettings(api_key=VALID_KEY, proxy_token="t")
 
 
 async def test_context_manager_closes_client():
