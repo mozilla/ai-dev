@@ -788,7 +788,7 @@ tasks:
         - perf-alerts-retrieval
       payload:
         maxRunTime: 86400
-        image: mozilla/bugbug-perf-commit-risk:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-data-perf-commit-risk
           - --repo-dir=/cache/mozilla-central
@@ -1746,7 +1746,7 @@ tasks:
         - bugs-retrieval
       payload:
         maxRunTime: 25200
-        image: mozilla/bugbug-perf-commit-risk:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-train
           - performancebug
