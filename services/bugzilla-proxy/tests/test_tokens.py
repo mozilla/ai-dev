@@ -1,10 +1,17 @@
 """Token verification and the claim shapes it refuses."""
 
+import ast
+import pathlib
+from typing import Any
+
 import jwt
 import pytest
 from bugzilla_proxy import tokens
+from bugzilla_proxy.scope import STRUCTURAL_RULES, TIERS, Component
 from bugzilla_proxy.tokens import (
     CERTS_URL_TEMPLATE,
+    IMPLEMENTED_FILTER_MODES,
+    KNOWN_ENDPOINTS,
     TOKEN_AUDIENCE,
     KeySourceUnavailable,
     TokenError,
@@ -13,13 +20,13 @@ from bugzilla_proxy.tokens import (
 )
 
 
-def claims(bz: dict, **overrides) -> dict:
+def claims(scope: dict, **overrides) -> dict:
     base = {
         "sub": "run:abc",
         "jti": "t1",
         "agent": "frontend-triage",
         "requested_by": "someone@mozilla.com",
-        "bz": bz,
+        "bugzilla": scope,
     }
     base.update(overrides)
     return base
@@ -102,6 +109,25 @@ class TestPrivateGrantGuards:
         scope = parse_scope(claims({"confidential": True, "grants": [grant]}))
         assert scope.is_private
 
+    @pytest.mark.parametrize(
+        ("written", "component"),
+        [
+            ("Core::DOM", Component("Core", "DOM")),
+            ("Core::DOM: Core & HTML", Component("Core", "DOM: Core & HTML")),
+            ("Graveyard::Gaia::System", Component("Graveyard", "Gaia::System")),
+        ],
+    )
+    def test_a_component_is_read_with_its_product(self, written, component):
+        anchor = {"component": [written]}
+        scope = parse_scope(claims({"grants": [{**PUBLIC_GRANT, "anchor": anchor}]}))
+        assert scope.grants[0].anchor.component == {component}
+
+    @pytest.mark.parametrize("component", ["DOM", "Core:DOM", "::DOM", "Core::", "::"])
+    def test_a_component_without_both_parts_is_refused(self, component):
+        anchor = {"component": [component]}
+        with pytest.raises(TokenError, match="malformed"):
+            parse_scope(claims({"grants": [{**PUBLIC_GRANT, "anchor": anchor}]}))
+
     def test_static_bugs_counts_as_structural(self):
         grant = self.private_grant(
             {"groups": ["core-security"], "static_bugs": [1899123]}
@@ -147,7 +173,7 @@ class TestVerifier:
                 "jti": "t1",
                 "iat": 1_700_000_000,
                 "exp": 4_000_000_000,
-                "bz": public_scope,
+                "bugzilla": public_scope,
             },
             pem,
             algorithm="RS256",
@@ -291,35 +317,51 @@ class TestServiceAccountVerification:
 
 
 class TestCrossServiceContract:
-    """The audience is one literal duplicated in two packages.
+    """What hackbot-api mirrors has to match what this service accepts.
 
-    They cannot import each other, so drift would pass every unit test here
-    and reject every token in production.
+    The two packages cannot import each other, so drift would pass every unit
+    test on both sides and then reject tokens in production.
     """
 
-    def _hackbot_api_constant(self, name: str) -> str | None:
-        import ast
-        import pathlib
-
+    def _hackbot_api_constant(self, name: str) -> Any:
+        """Read a constant, a `Literal[...]` or a `frozenset({...})` by name."""
         source = (
             pathlib.Path(__file__).resolve().parents[2]
             / "hackbot-api"
             / "app"
-            / "bz_token.py"
+            / "bugzilla_proxy_token.py"
         )
-        if not source.exists():
-            pytest.skip("hackbot-api is not checked out beside this service")
-        tree = ast.parse(source.read_text())
-        for node in tree.body:
+        # Not skipped when missing: a rename there would turn these checks off.
+        for node in ast.parse(source.read_text()).body:
             if not isinstance(node, ast.Assign):
                 continue
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == name:
-                    return ast.literal_eval(node.value)
-        return None
+            if name not in [t.id for t in node.targets if isinstance(t, ast.Name)]:
+                continue
+            value = node.value
+            if isinstance(value, ast.Subscript):
+                value = value.slice
+            elif isinstance(value, ast.Call):
+                value = value.args[0]
+            return ast.literal_eval(value)
+        raise AssertionError(f"hackbot-api no longer defines {name}")
 
     def test_the_audience_matches_what_hackbot_api_mints(self):
         assert self._hackbot_api_constant("TOKEN_AUDIENCE") == TOKEN_AUDIENCE
+
+    @pytest.mark.parametrize(
+        ("name", "accepted"),
+        [
+            ("Endpoint", KNOWN_ENDPOINTS),
+            ("Tier", TIERS),
+            ("FilterMode", IMPLEMENTED_FILTER_MODES),
+            ("STRUCTURAL_RULES", STRUCTURAL_RULES),
+        ],
+    )
+    def test_the_scope_vocabulary_matches(self, name, accepted):
+        mirrored = self._hackbot_api_constant(name)
+        # `Literal` with one value holds a bare string.
+        values = {mirrored} if isinstance(mirrored, str) else set(mirrored)
+        assert values == set(accepted)
 
     def test_the_audience_is_not_a_google_endpoint(self):
         """Google would accept such a token as a credential for the signer."""

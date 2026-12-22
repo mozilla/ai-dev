@@ -119,7 +119,7 @@ def mint(keypair):
     """Sign a token the way hackbot-api's local path does (no key id)."""
     private_pem, _public = keypair
 
-    def _mint(bz: dict, *, headers: dict | None = None, **overrides) -> str:
+    def _mint(scope: dict, *, headers: dict | None = None, **overrides) -> str:
         claims = {
             "iss": ISSUER,
             "aud": AUDIENCE,
@@ -129,7 +129,7 @@ def mint(keypair):
             "exp": 4_000_000_000,
             "agent": "frontend-triage",
             "requested_by": "someone@mozilla.com",
-            "bz": bz,
+            "bugzilla": scope,
         }
         claims.update(overrides)
         return jwt.encode(claims, private_pem, algorithm="RS256", headers=headers)
@@ -141,8 +141,8 @@ def mint(keypair):
 def mint_sa(mint):
     """Sign the way IAM does: same key, carrying a key id in the header."""
 
-    def _mint(bz: dict, *, kid: str = KEY_ID, **overrides) -> str:
-        return mint(bz, headers={"kid": kid}, **overrides)
+    def _mint(scope: dict, *, kid: str = KEY_ID, **overrides) -> str:
+        return mint(scope, headers={"kid": kid}, **overrides)
 
     return _mint
 

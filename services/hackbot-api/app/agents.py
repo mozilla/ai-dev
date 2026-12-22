@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from app.bz_token import BugzillaScope, token_lifetime
+from app.bugzilla_proxy_token import BugzillaScope, token_lifetime
 from app.config import settings
 from app.schemas import (
     AgentInputs,
@@ -49,7 +49,7 @@ class AgentSpec:
     # No agent sets this yet, on purpose: the proxy is not deployed. Setting it
     # is the last step of onboarding an agent, after the service is up and its
     # broker knows how to present a token. See docs/hackbot/bugzilla-proxy.md;
-    # `bz_token.PUBLIC_READ_SCOPE` is the template the first one will use.
+    # `bugzilla_proxy_token.PUBLIC_READ_SCOPE` is the template the first one will use.
     bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`
     # must be True, or the actions are recorded and held. Set this for agents that

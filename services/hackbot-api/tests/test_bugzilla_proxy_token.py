@@ -10,12 +10,14 @@ import base64
 import json
 
 import pytest
-from app import bz_token, jobs
+from app import bugzilla_proxy_token, jobs
 from app.agents import AgentSpec
-from app.bz_token import (
+from app.bugzilla_proxy_token import (
     PUBLIC_READ_SCOPE,
     PUBLIC_READ_WITH_ATTACHMENTS,
+    Anchor,
     BugzillaScope,
+    Grant,
 )
 from app.config import settings
 from app.schemas import AgentInputs
@@ -35,8 +37,12 @@ def signing_key(monkeypatch) -> str:
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
     ).decode()
-    monkeypatch.setattr(settings, "bz_token_private_key", pem, raising=False)
-    monkeypatch.setattr(settings, "bz_token_service_account", "", raising=False)
+    monkeypatch.setattr(
+        settings, "bugzilla_proxy_token_private_key", pem, raising=False
+    )
+    monkeypatch.setattr(
+        settings, "bugzilla_proxy_token_service_account", "", raising=False
+    )
     return pem
 
 
@@ -53,7 +59,7 @@ def decode(token: str) -> dict:
 
 class TestMint:
     def test_claims_identify_the_run_and_the_requester(self, signing_key):
-        token = bz_token.mint(
+        token = bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="frontend-triage",
@@ -63,14 +69,14 @@ class TestMint:
         )
         claims = decode(token)
         assert claims["sub"] == "run:abc"
-        assert claims["aud"] == bz_token.TOKEN_AUDIENCE
-        assert claims["iss"] == bz_token.LOCAL_ISSUER
+        assert claims["aud"] == bugzilla_proxy_token.TOKEN_AUDIENCE
+        assert claims["iss"] == bugzilla_proxy_token.LOCAL_ISSUER
         assert claims["agent"] == "frontend-triage"
         assert claims["requested_by"] == "someone@mozilla.com"
 
     def test_the_token_outlives_the_job(self, signing_key):
         claims = decode(
-            bz_token.mint(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -80,12 +86,12 @@ class TestMint:
             )
         )
         lifetime = claims["exp"] - claims["iat"]
-        assert lifetime == TIMEOUT + settings.bz_token_grace_seconds
+        assert lifetime == TIMEOUT + settings.bugzilla_proxy_token_grace_seconds
 
     def test_the_lifetime_follows_the_runs_own_timeout(self, signing_key):
         """Agents set their own timeouts; the token has to cover this run's."""
         claims = decode(
-            bz_token.mint(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=2 * 60 * 60,
                 run_id="abc",
                 agent="a",
@@ -95,13 +101,13 @@ class TestMint:
             )
         )
         assert claims["exp"] - claims["iat"] == (
-            2 * 60 * 60 + settings.bz_token_grace_seconds
+            2 * 60 * 60 + settings.bugzilla_proxy_token_grace_seconds
         )
 
     def test_every_token_gets_its_own_id(self, signing_key):
         def jti() -> str:
             return decode(
-                bz_token.mint(
+                bugzilla_proxy_token.mint(
                     timeout_seconds=TIMEOUT,
                     run_id="abc",
                     agent="a",
@@ -114,8 +120,8 @@ class TestMint:
         assert jti() != jti()
 
     def test_the_default_scope_is_read_only_and_public(self, signing_key):
-        bz = decode(
-            bz_token.mint(
+        claim = decode(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -123,20 +129,20 @@ class TestMint:
                 inputs=Inputs(),
                 requested_by=None,
             )
-        )["bz"]
-        assert bz["read_only"] is True
-        assert bz["confidential"] is False
-        assert bz["attachments"] is False
+        )["bugzilla"]
+        assert claim["read_only"] is True
+        assert claim["confidential"] is False
+        assert claim["attachments"] is False
         # An all-default anchor is omitted from the claim entirely, which the
         # proxy reads the same as an empty one.
-        assert all(not g.get("anchor", {}).get("groups") for g in bz["grants"])
+        assert all(not g.get("anchor", {}).get("groups") for g in claim["grants"])
 
     def test_the_signature_verifies_against_the_public_key(self, signing_key):
         """RS256 over `header.payload`, which is what bugzilla-proxy checks."""
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import padding
 
-        token = bz_token.mint(
+        token = bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -166,7 +172,7 @@ class TestMint:
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import padding
 
-        token = bz_token.mint(
+        token = bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -176,7 +182,7 @@ class TestMint:
         )
         header_b64, payload_b64, signature_b64 = token.split(".")
         claims = decode(token)
-        claims["bz"]["grants"][0]["anchor"] = {"groups": ["core-security"]}
+        claims["bugzilla"]["grants"][0]["anchor"] = {"groups": ["core-security"]}
         forged_payload = (
             base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
         )
@@ -196,10 +202,14 @@ class TestMint:
             )
 
     def test_minting_without_a_key_is_an_error(self, monkeypatch):
-        monkeypatch.setattr(settings, "bz_token_private_key", "", raising=False)
-        monkeypatch.setattr(settings, "bz_token_service_account", "", raising=False)
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_private_key", "", raising=False
+        )
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_service_account", "", raising=False
+        )
         with pytest.raises(RuntimeError, match="no signing key"):
-            bz_token.mint(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -221,8 +231,8 @@ class TestScopeTemplates:
             ),
             confidential=True,
         )
-        bz = decode(
-            bz_token.mint(
+        claim = decode(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -230,8 +240,8 @@ class TestScopeTemplates:
                 inputs=Inputs(bug_id=1899123),
                 requested_by=None,
             )
-        )["bz"]
-        assert bz["grants"][0]["anchor"]["static_bugs"] == [1899123]
+        )["bugzilla"]
+        assert claim["grants"][0]["anchor"]["static_bugs"] == [1899123]
 
     def test_a_template_needing_a_bug_fails_loudly_without_one(self, signing_key):
         """Silently emptying the list would deny everything; dropping it would allow everything."""
@@ -245,7 +255,7 @@ class TestScopeTemplates:
             )
         )
         with pytest.raises(ValueError, match=r"\$bug_id"):
-            bz_token.mint(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -265,8 +275,8 @@ class TestScopeTemplates:
             )
         )
         for bug_id in (1, 2):
-            bz = decode(
-                bz_token.mint(
+            claim = decode(
+                bugzilla_proxy_token.mint(
                     timeout_seconds=TIMEOUT,
                     run_id="abc",
                     agent="a",
@@ -274,15 +284,15 @@ class TestScopeTemplates:
                     inputs=Inputs(bug_id=bug_id),
                     requested_by=None,
                 )
-            )["bz"]
-            assert bz["grants"][0]["anchor"]["static_bugs"] == [bug_id]
+            )["bugzilla"]
+            assert claim["grants"][0]["anchor"]["static_bugs"] == [bug_id]
         assert scope.grants[0].anchor.static_bugs == ("$bug_id",)
 
 
 class TestBrokerEnv:
     def test_an_agent_with_no_scope_gets_no_token(self, signing_key):
         assert (
-            bz_token.broker_env_for(
+            bugzilla_proxy_token.broker_env_for(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -294,10 +304,14 @@ class TestBrokerEnv:
         )
 
     def test_an_unconfigured_deployment_falls_back_silently(self, monkeypatch):
-        monkeypatch.setattr(settings, "bz_token_private_key", "", raising=False)
-        monkeypatch.setattr(settings, "bz_token_service_account", "", raising=False)
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_private_key", "", raising=False
+        )
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_service_account", "", raising=False
+        )
         assert (
-            bz_token.broker_env_for(
+            bugzilla_proxy_token.broker_env_for(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -310,8 +324,12 @@ class TestBrokerEnv:
 
     def test_a_confidential_scope_refuses_to_fall_back(self, monkeypatch):
         """Falling back would run it without the proxy's scope and containment."""
-        monkeypatch.setattr(settings, "bz_token_private_key", "", raising=False)
-        monkeypatch.setattr(settings, "bz_token_service_account", "", raising=False)
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_private_key", "", raising=False
+        )
+        monkeypatch.setattr(
+            settings, "bugzilla_proxy_token_service_account", "", raising=False
+        )
         confidential = BugzillaScope(
             grants=(
                 {
@@ -323,7 +341,7 @@ class TestBrokerEnv:
             confidential=True,
         )
         with pytest.raises(RuntimeError, match="confidential"):
-            bz_token.broker_env_for(
+            bugzilla_proxy_token.broker_env_for(
                 timeout_seconds=TIMEOUT,
                 run_id="abc",
                 agent="a",
@@ -333,7 +351,7 @@ class TestBrokerEnv:
             )
 
     def test_a_configured_deployment_emits_the_token(self, signing_key):
-        env = bz_token.broker_env_for(
+        env = bugzilla_proxy_token.broker_env_for(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -341,14 +359,14 @@ class TestBrokerEnv:
             inputs=Inputs(),
             requested_by=None,
         )
-        assert set(env) == {"BUGZILLA_SCOPE_TOKEN"}
+        assert set(env) == {"BUGZILLA_PROXY_TOKEN"}
 
 
 class TestBrokerOverrideAllowlist:
     """The broker container is credentialed, so what reaches it is fenced."""
 
     def test_the_token_is_allowed(self):
-        assert "BUGZILLA_SCOPE_TOKEN" in jobs._BROKER_ENV_ALLOWLIST
+        assert "BUGZILLA_PROXY_TOKEN" in jobs._BROKER_ENV_ALLOWLIST
 
     def test_anything_else_is_refused(self, monkeypatch):
         monkeypatch.setattr(
@@ -402,14 +420,14 @@ class TestBrokerOverrideAllowlist:
             "hackbot-agent-x",
             {"BUG_ID": "1"},
             3600,
-            broker_env={"BUGZILLA_SCOPE_TOKEN": "tok"},
+            broker_env={"BUGZILLA_PROXY_TOKEN": "tok"},
         )
         overrides = {
             c.name: {e.name: e.value for e in c.env}
             for c in captured["request"].overrides.container_overrides
         }
         assert overrides["agent"] == {"BUG_ID": "1"}
-        assert overrides["broker"] == {"BUGZILLA_SCOPE_TOKEN": "tok"}
+        assert overrides["broker"] == {"BUGZILLA_PROXY_TOKEN": "tok"}
 
 
 SERVICE_ACCOUNT = "hackbot-api@example-project.iam.gserviceaccount.com"
@@ -419,9 +437,9 @@ SERVICE_ACCOUNT = "hackbot-api@example-project.iam.gserviceaccount.com"
 def signing_account(monkeypatch):
     """Deployed mode: sign as the service's own identity, no key material."""
     monkeypatch.setattr(
-        settings, "bz_token_service_account", SERVICE_ACCOUNT, raising=False
+        settings, "bugzilla_proxy_token_service_account", SERVICE_ACCOUNT, raising=False
     )
-    monkeypatch.setattr(settings, "bz_token_private_key", "", raising=False)
+    monkeypatch.setattr(settings, "bugzilla_proxy_token_private_key", "", raising=False)
     return SERVICE_ACCOUNT
 
 
@@ -438,7 +456,7 @@ def fake_iam(monkeypatch):
             captured["request"] = request
             return FakeResponse()
 
-    monkeypatch.setattr(bz_token, "_iam_client", lambda: FakeClient())
+    monkeypatch.setattr(bugzilla_proxy_token, "_iam_client", lambda: FakeClient())
     return captured
 
 
@@ -446,7 +464,7 @@ class TestServiceAccountSigning:
     """Signing as the service's own identity, so no keys are ever exchanged."""
 
     def test_signing_is_delegated_to_iam(self, signing_account, fake_iam):
-        token = bz_token.mint(
+        token = bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -461,7 +479,7 @@ class TestServiceAccountSigning:
         )
 
     def test_the_signed_payload_carries_the_scope(self, signing_account, fake_iam):
-        bz_token.mint(
+        bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="frontend-triage",
@@ -472,11 +490,11 @@ class TestServiceAccountSigning:
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["sub"] == "run:abc"
         assert claims["agent"] == "frontend-triage"
-        assert claims["bz"]["read_only"] is True
+        assert claims["bugzilla"]["read_only"] is True
 
     def test_the_issuer_is_the_signing_account(self, signing_account, fake_iam):
         """It is what tells the proxy whose published certificates to trust."""
-        bz_token.mint(
+        bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -489,7 +507,7 @@ class TestServiceAccountSigning:
 
     def test_a_configured_account_alone_is_enough_to_mint(self, signing_account):
         """No private key set, yet minting is available."""
-        assert bz_token.is_configured()
+        assert bugzilla_proxy_token.is_configured()
 
 
 class TestLifetimeCeiling:
@@ -498,7 +516,7 @@ class TestLifetimeCeiling:
     ):
         """IAM will not sign past 12 hours; say so in terms of the timeout."""
         with pytest.raises(ValueError, match="execution_timeout_seconds"):
-            bz_token.mint(
+            bugzilla_proxy_token.mint(
                 timeout_seconds=13 * 60 * 60,
                 run_id="abc",
                 agent="a",
@@ -509,7 +527,9 @@ class TestLifetimeCeiling:
         assert "request" not in fake_iam
 
     def test_the_default_job_timeout_fits(self):
-        assert bz_token.token_lifetime(settings.job_execution_timeout_seconds)
+        assert bugzilla_proxy_token.token_lifetime(
+            settings.job_execution_timeout_seconds
+        )
 
     def test_an_agent_whose_timeout_no_token_can_cover_is_refused(self):
         """Caught when the registry is built, not as a failed start per run."""
@@ -544,7 +564,7 @@ class TestNotAGoogleCredential:
         self, signing_account, fake_iam
     ):
         """Direct JWT auth to a Google API requires sub == iss."""
-        bz_token.mint(
+        bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -558,7 +578,7 @@ class TestNotAGoogleCredential:
 
     def test_there_is_no_scope_claim(self, signing_account, fake_iam):
         """The OAuth JWT-bearer exchange requires one to grant anything."""
-        bz_token.mint(
+        bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -569,7 +589,7 @@ class TestNotAGoogleCredential:
         assert "scope" not in json.loads(fake_iam["request"]["payload"])
 
     def test_the_audience_is_not_a_google_endpoint(self, signing_account, fake_iam):
-        bz_token.mint(
+        bugzilla_proxy_token.mint(
             timeout_seconds=TIMEOUT,
             run_id="abc",
             agent="a",
@@ -578,7 +598,7 @@ class TestNotAGoogleCredential:
             requested_by=None,
         )
         aud = json.loads(fake_iam["request"]["payload"])["aud"]
-        assert aud == bz_token.TOKEN_AUDIENCE
+        assert aud == bugzilla_proxy_token.TOKEN_AUDIENCE
         assert not aud.split("://")[-1].split("/")[0].lower().endswith("googleapis.com")
 
     def test_the_audience_cannot_be_reconfigured(self):
@@ -587,9 +607,11 @@ class TestNotAGoogleCredential:
         Were it a setting, `https://oauth2.googleapis.com/token` would turn a
         Bugzilla read token into an impersonation credential for this service.
         """
-        assert bz_token.TOKEN_AUDIENCE == "hackbot-bugzilla-proxy"
-        assert not hasattr(settings, "bz_token_audience")
-        host = bz_token.TOKEN_AUDIENCE.split("://")[-1].split("/")[0].lower()
+        assert bugzilla_proxy_token.TOKEN_AUDIENCE == "hackbot-bugzilla-proxy"
+        assert not hasattr(settings, "bugzilla_proxy_token_audience")
+        host = (
+            bugzilla_proxy_token.TOKEN_AUDIENCE.split("://")[-1].split("/")[0].lower()
+        )
         assert not host.endswith("googleapis.com")
 
 
@@ -633,11 +655,71 @@ class TestTemplateValidation:
 
         assert BugzillaScope(grants=(private,), confidential=True).grants[0].is_private
 
-    def test_an_unknown_filter_mode_is_refused(self):
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            {},
+            {"keywords": ["sec-high"]},
+            {"whiteboard": ["[x]"]},
+            {"blocks": [1]},
+            {"status": ["NEW"]},
+            {"resolution": ["FIXED"]},
+            {"created_after": "2024-01-01"},
+        ],
+    )
+    def test_a_private_grant_requires_a_structural_rule(self, rule):
+        """The others match bugs in every product, so they cannot carry one."""
+        with pytest.raises(ValidationError, match="structural rule"):
+            BugzillaScope(
+                grants=(
+                    {
+                        "tier": "full",
+                        "anchor": {"groups": ["core-security"], **rule},
+                        "endpoints": ["bug"],
+                    },
+                ),
+                confidential=True,
+            )
+
+    @pytest.mark.parametrize(
+        "anchor",
+        [
+            Anchor(groups=("core-security",), component=("Core::DOM",)),
+            Anchor(
+                groups=("core-security",), product=("Core",), keywords=("sec-high",)
+            ),
+        ],
+        ids=["component-alone", "product-narrowed-by-keywords"],
+    )
+    def test_a_private_grant_with_a_structural_rule_is_accepted(self, anchor):
+        grant = Grant(tier="full", anchor=anchor, endpoints=("bug",))
+        assert BugzillaScope(grants=(grant,), confidential=True).grants == (grant,)
+
+    @pytest.mark.parametrize("component", ["DOM", "Core:DOM", "::DOM", "Core::"])
+    def test_a_component_needs_its_product(self, component):
+        with pytest.raises(ValidationError):
+            Anchor(component=(component,))
+
+    def test_a_component_is_sent_the_way_mozilla_writes_it(self):
+        scope = BugzillaScope(
+            grants=(
+                Grant(
+                    tier="full",
+                    anchor=Anchor(component=("Core::DOM",)),
+                    endpoints=("bug",),
+                ),
+            )
+        )
+        assert scope.resolve(Inputs())["grants"][0]["anchor"] == {
+            "component": ["Core::DOM"]
+        }
+
+    @pytest.mark.parametrize("mode", ["remove", "llm", "scrub"])
+    def test_a_filter_mode_the_proxy_does_not_implement_is_refused(self, mode):
         with pytest.raises(ValidationError):
             BugzillaScope(
                 grants=({"tier": "full", "endpoints": ["bug"]},),
-                filter_content="scrub",
+                filter_content=mode,
             )
 
     def test_a_negative_promotion_budget_is_refused(self):

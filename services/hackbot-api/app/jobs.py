@@ -46,7 +46,7 @@ _BROKER_CONTAINER_NAME = "broker"
 # The only variables settable on the credentialed `broker` container. What
 # keeps a run's inputs out of it is that everything else targets `agent`, and
 # this allowlist is what keeps that true as new overrides get added.
-_BROKER_ENV_ALLOWLIST = frozenset({"BUGZILLA_SCOPE_TOKEN"})
+_BROKER_ENV_ALLOWLIST = frozenset({"BUGZILLA_PROXY_TOKEN"})
 
 
 def _container_override(

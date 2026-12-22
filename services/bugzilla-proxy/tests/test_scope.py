@@ -4,6 +4,7 @@ from bugzilla_proxy.scope import (
     AUTH_FIELDS,
     DEFAULT_METADATA_FIELDS,
     Anchor,
+    Component,
     Grant,
     Scope,
 )
@@ -98,8 +99,22 @@ class TestAnchorRules:
     def test_an_empty_anchor_matches_anything_public(self):
         assert grant().permits(public_bug(product="Firefox", status="RESOLVED"))
 
+    def test_a_component_matches_only_within_its_product(self):
+        """`General` exists in many products, and one must not admit the rest."""
+        g = grant(anchor=Anchor(component=frozenset({Component("Core", "General")})))
+        assert g.permits(public_bug(product="Core", component="General"))
+        assert not g.permits(public_bug(product="Firefox", component="General"))
+        assert not g.permits(public_bug(product="Core", component="DOM"))
+
     def test_structural_rules_are_distinguished_from_narrowing_ones(self):
         assert Anchor(product=frozenset({"Core"})).has_structural_rule()
+        assert Anchor(static_bugs=frozenset({1})).has_structural_rule()
+        assert Anchor(
+            component=frozenset({Component("Core", "DOM")})
+        ).has_structural_rule()
+        assert not Anchor(status=frozenset({"NEW"})).has_structural_rule()
+        assert not Anchor(resolution=frozenset({"FIXED"})).has_structural_rule()
+        assert not Anchor(created_after="2024-01-01").has_structural_rule()
         assert not Anchor(keywords=frozenset({"sec-high"})).has_structural_rule()
         assert not Anchor(whiteboard=("[x]",)).has_structural_rule()
         assert not Anchor(blocks=frozenset({12})).has_structural_rule()

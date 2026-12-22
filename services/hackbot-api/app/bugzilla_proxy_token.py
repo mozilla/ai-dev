@@ -16,7 +16,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -40,17 +40,28 @@ LOCAL_ISSUER = "hackbot-api"
 # Stands in for the run's bug in a template's `static_bugs`.
 BUG_ID_PLACEHOLDER = "$bug_id"
 
-# Endpoint patterns `bugzilla-proxy` exposes. Mirrored here so a template naming
-# something else fails when this module is imported, rather than minting a token
-# the proxy then rejects mid-run. The proxy remains the authority.
+# What `bugzilla-proxy` accepts in a scope. Mirrored here so a template asking
+# for something else fails when this module is imported, rather than minting a
+# token the proxy then rejects mid-run. The proxy remains the authority, and its
+# tests read these definitions to check that the two sides match.
 Endpoint = Literal[
     "bug",
     "bug/*/comment",
     "bug/*/attachment",
     "bug/attachment/*",
 ]
+Tier = Literal["metadata", "full"]
+FilterMode = Literal["off"]
+# Anchor rules that can carry a private grant, because they say where it applies.
+# The others match bugs in every product, so they may only narrow one of these.
+STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
 
 _STRICT = ConfigDict(extra="forbid", frozen=True)
+
+
+# `product::component`, the way Mozilla writes it. The product is required because
+# component names like `General` are reused across products.
+Component = Annotated[str, Field(pattern=r"^.+?::.+$")]
 
 
 class Anchor(BaseModel):
@@ -62,7 +73,7 @@ class Anchor(BaseModel):
     # A ceiling on security groups, not a filter. Empty means public only.
     groups: tuple[str, ...] = ()
     product: tuple[str, ...] = ()
-    component: tuple[str, ...] = ()
+    component: tuple[Component, ...] = ()
     status: tuple[str, ...] = ()
     resolution: tuple[str, ...] = ()
     created_after: str | None = None
@@ -92,7 +103,7 @@ class Grant(BaseModel):
 
     model_config = _STRICT
 
-    tier: Literal["metadata", "full"]
+    tier: Tier
     anchor: Anchor = Anchor()
     fields: tuple[str, ...] = ()
     endpoints: tuple[Endpoint, ...] = Field(min_length=1)
@@ -100,6 +111,19 @@ class Grant(BaseModel):
     @property
     def is_private(self) -> bool:
         return bool(self.anchor.groups)
+
+    @model_validator(mode="after")
+    def _private_grants_have_a_structural_rule(self) -> "Grant":
+        """Mirror the invariant the proxy enforces, so we cannot mint against it."""
+        if self.is_private and not any(
+            getattr(self.anchor, rule) for rule in STRUCTURAL_RULES
+        ):
+            raise ValueError(
+                "a grant with security groups needs at least one structural rule "
+                f"({', '.join(sorted(STRUCTURAL_RULES))}); the other rules may "
+                "only narrow one"
+            )
+        return self
 
 
 class BugzillaScope(BaseModel):
@@ -115,7 +139,7 @@ class BugzillaScope(BaseModel):
 
     grants: tuple[Grant, ...] = Field(min_length=1)
     attachments: bool = False
-    filter_content: Literal["off", "remove", "llm"] = "off"
+    filter_content: FilterMode = "off"
     confidential: bool = False
     promotions_max: int = Field(default=0, ge=0)
 
@@ -130,7 +154,7 @@ class BugzillaScope(BaseModel):
         return self
 
     def resolve(self, inputs: Any) -> dict[str, Any]:
-        """Render the `bz` claim for one run."""
+        """Render the `bugzilla` claim for one run."""
         bug_id = getattr(inputs, "bug_id", None)
         return {
             "read_only": True,
@@ -171,7 +195,7 @@ def _sign_with_service_account(claims: dict[str, Any]) -> str:
     """
     response = _iam_client().sign_jwt(
         request={
-            "name": f"projects/-/serviceAccounts/{settings.bz_token_service_account}",
+            "name": f"projects/-/serviceAccounts/{settings.bugzilla_proxy_token_service_account}",
             "payload": json.dumps(claims, separators=(",", ":")),
         }
     )
@@ -190,7 +214,9 @@ def _sign_locally(claims: dict[str, Any]) -> str:
             _b64(json.dumps(claims, separators=(",", ":")).encode()),
         )
     ).encode()
-    key = load_pem_private_key(settings.bz_token_private_key.encode(), password=None)
+    key = load_pem_private_key(
+        settings.bugzilla_proxy_token_private_key.encode(), password=None
+    )
     signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
     return f"{signing_input.decode()}.{_b64(signature)}"
 
@@ -205,7 +231,10 @@ def is_configured() -> bool:
     False is legitimate during rollout: the broker then falls back to its own
     Bugzilla credential, which is the way back if the proxy misbehaves.
     """
-    return bool(settings.bz_token_service_account or settings.bz_token_private_key)
+    return bool(
+        settings.bugzilla_proxy_token_service_account
+        or settings.bugzilla_proxy_token_private_key
+    )
 
 
 def token_lifetime(timeout_seconds: int) -> int:
@@ -216,11 +245,11 @@ def token_lifetime(timeout_seconds: int) -> int:
     registry is built, so an agent that could never get a token stops the
     service starting instead of failing every run.
     """
-    lifetime = timeout_seconds + settings.bz_token_grace_seconds
+    lifetime = timeout_seconds + settings.bugzilla_proxy_token_grace_seconds
     if lifetime > MAX_TOKEN_LIFETIME_SECONDS:
         raise ValueError(
             f"a run that may last {timeout_seconds}s needs a Bugzilla token for "
-            f"{lifetime}s (its execution timeout plus bz_token_grace_seconds), "
+            f"{lifetime}s (its execution timeout plus bugzilla_proxy_token_grace_seconds), "
             f"but IAM will not sign one past {MAX_TOKEN_LIFETIME_SECONDS}s; "
             "shorten the agent's execution_timeout_seconds or drop its "
             "bugzilla_scope"
@@ -254,7 +283,7 @@ def mint(
 
     claims = {
         # The proxy checks this, and it names whose certificates verify it.
-        "iss": settings.bz_token_service_account or LOCAL_ISSUER,
+        "iss": settings.bugzilla_proxy_token_service_account or LOCAL_ISSUER,
         "aud": TOKEN_AUDIENCE,
         "sub": f"run:{run_id}",
         "jti": uuid4().hex,
@@ -262,10 +291,12 @@ def mint(
         "exp": int(expires.timestamp()),
         "agent": agent,
         "requested_by": requested_by,
-        "bz": scope.resolve(inputs),
+        # Never name this claim `scope`: Google's OAuth exchange requires one, and
+        # its absence helps keep this token from being a Google credential.
+        "bugzilla": scope.resolve(inputs),
     }
 
-    if settings.bz_token_service_account:
+    if settings.bugzilla_proxy_token_service_account:
         return _sign_with_service_account(claims)
     return _sign_locally(claims)
 
@@ -306,7 +337,7 @@ def broker_env_for(
         requested_by=requested_by,
         timeout_seconds=timeout_seconds,
     )
-    return {"BUGZILLA_SCOPE_TOKEN": token}
+    return {"BUGZILLA_PROXY_TOKEN": token}
 
 
 # Convenience for registry entries: the shape phase 0 issues, where the proxy's

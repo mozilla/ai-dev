@@ -13,7 +13,7 @@ services:
       BUGZILLA_UNPRIVILEGED_API_KEY: ${BUGZILLA_UNPRIVILEGED_API_KEY:?error}
       # The public half of the keypair hackbot-api signs with locally. Generate
       # one with the commands in this service's README and put both halves in
-      # the root .env, as JWT_PUBLIC_KEY and BZ_TOKEN_PRIVATE_KEY.
+      # the root .env, as JWT_PUBLIC_KEY and BUGZILLA_PROXY_TOKEN_PRIVATE_KEY.
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?generate a dev keypair first}
     # Live-edit the source without rebuilding (cwd takes precedence on sys.path).
     volumes:

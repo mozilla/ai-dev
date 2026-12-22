@@ -21,7 +21,7 @@ from typing import Any
 import jwt
 
 from bugzilla_proxy.config import Settings
-from bugzilla_proxy.scope import TIERS, Grant, Scope
+from bugzilla_proxy.scope import STRUCTURAL_RULES, TIERS, Grant, Scope
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ KNOWN_ENDPOINTS = frozenset(
 # one is rejected rather than served unfiltered.
 IMPLEMENTED_FILTER_MODES = frozenset({"off"})
 
-# Must match `bz_token.TOKEN_AUDIENCE` in hackbot-api, which mints against the
+# Must match `bugzilla_proxy_token.TOKEN_AUDIENCE` in hackbot-api, which mints against the
 # same literal. A constant rather than a setting on both sides: see
 # docs/hackbot/bugzilla-proxy.md, "Why this is not a Google credential".
 TOKEN_AUDIENCE = "hackbot-bugzilla-proxy"
@@ -96,9 +96,8 @@ def _validate_grant(grant: Grant, *, confidential: bool) -> None:
     if not grant.anchor.has_structural_rule():
         raise TokenError(
             "a grant with security groups needs at least one structural rule "
-            "(static_bugs, product, component, status, resolution, "
-            "created_after); keyword, whiteboard and blocks rules may only "
-            "narrow one, since anyone with editbugs can change them"
+            f"({', '.join(sorted(STRUCTURAL_RULES))}); the other rules may only "
+            "narrow one"
         )
     if not confidential:
         raise TokenError(
@@ -109,7 +108,7 @@ def _validate_grant(grant: Grant, *, confidential: bool) -> None:
 
 def parse_scope(claims: Mapping[str, Any]) -> Scope:
     """Turn verified JWT claims into a :class:`Scope`, or reject them."""
-    bz = _require_mapping(claims.get("bz"), "the 'bz' claim")
+    claim = _require_mapping(claims.get("bugzilla"), "the 'bugzilla' claim")
 
     subject = str(claims.get("sub") or "")
     if not subject.startswith("run:"):
@@ -122,24 +121,28 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
     if not jti:
         raise TokenError("'jti' is required, it keys the decision cache")
 
-    if not bool(bz.get("read_only", True)):
+    if not bool(claim.get("read_only", True)):
         raise TokenError("this proxy serves reads only; 'read_only' must be true")
 
-    filter_content = str(bz.get("filter_content", "off"))
+    filter_content = str(claim.get("filter_content", "off"))
     if filter_content not in IMPLEMENTED_FILTER_MODES:
         raise TokenError(
             f"content filtering mode {filter_content!r} is not implemented yet"
         )
 
-    confidential = bool(bz.get("confidential", False))
+    confidential = bool(claim.get("confidential", False))
 
-    raw_grants = bz.get("grants") or []
+    raw_grants = claim.get("grants") or []
     if not isinstance(raw_grants, list) or not raw_grants:
         raise TokenError("'grants' must be a non-empty list")
 
     grants = []
     for raw in raw_grants:
-        grant = Grant.from_claim(_require_mapping(raw, "each grant"))
+        raw_grant = _require_mapping(raw, "each grant")
+        try:
+            grant = Grant.from_claim(raw_grant)
+        except (TypeError, ValueError) as exc:
+            raise TokenError(f"a grant is malformed: {exc}") from exc
         _validate_grant(grant, confidential=confidential)
         grants.append(grant)
 
@@ -150,9 +153,9 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
         requested_by=claims.get("requested_by") or None,
         read_only=True,
         confidential=confidential,
-        attachments=bool(bz.get("attachments", False)),
+        attachments=bool(claim.get("attachments", False)),
         filter_content=filter_content,
-        promotions_max=int(bz.get("promotions_max", 0) or 0),
+        promotions_max=int(claim.get("promotions_max", 0) or 0),
         grants=tuple(grants),
     )
 

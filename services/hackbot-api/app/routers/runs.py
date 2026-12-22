@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import batch, bz_token, gcs, jobs, pubsub, registry
+from app import batch, bugzilla_proxy_token, gcs, jobs, pubsub, registry
 from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
@@ -289,7 +289,7 @@ async def create_run(
         # the registry, not from `payload`, so the caller has no say in what
         # the run may read. In a thread because signing is a blocking IAM call.
         broker_env = await asyncio.to_thread(
-            bz_token.broker_env_for,
+            bugzilla_proxy_token.broker_env_for,
             run_id=str(run_id),
             agent=agent.name,
             scope=agent.bugzilla_scope,

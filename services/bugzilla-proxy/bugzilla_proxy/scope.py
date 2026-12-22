@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 # Least to most permissive; a bug matching several grants is served at the
 # highest tier that admits it.
@@ -56,12 +56,10 @@ AUTH_FIELDS = frozenset(
     }
 )
 
-# Rules BMO's own workflow controls. Any grant reaching private bugs needs one:
-# the others are editable by anyone with `editbugs`, who could then enlarge a
-# run's footprint.
-STRUCTURAL_RULES = frozenset(
-    {"static_bugs", "product", "component", "status", "resolution", "created_after"}
-)
+# Rules that say where a grant applies. Any grant reaching private bugs needs
+# one: the others match bugs in every product, so on their own they would cover
+# far more than intended, and routine triage would keep changing which bugs.
+STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
 
 
 def _as_int_set(values: Iterable[Any] | None) -> frozenset[int]:
@@ -80,6 +78,25 @@ def _parse_time(raw: str) -> datetime:
     return parsed
 
 
+class Component(NamedTuple):
+    """A component within its product, since names like `General` are reused."""
+
+    product: str
+    name: str
+
+    @classmethod
+    def from_claim(cls, raw: Any) -> Component:
+        """Read `product::name`.
+
+        Split at the first `::`: some component names contain one (as in
+        `Gaia::System`), but no product does.
+        """
+        product, separator, name = str(raw).partition("::")
+        if not product or not separator or not name:
+            raise ValueError(f"a component must be 'product::name', not {raw!r}")
+        return cls(product=product, name=name)
+
+
 @dataclass(frozen=True)
 class Anchor:
     """The filters deciding which bugs fall inside one grant.
@@ -91,7 +108,7 @@ class Anchor:
 
     static_bugs: frozenset[int] = frozenset()
     product: frozenset[str] = frozenset()
-    component: frozenset[str] = frozenset()
+    component: frozenset[Component] = frozenset()
     status: frozenset[str] = frozenset()
     resolution: frozenset[str] = frozenset()
     created_after: str | None = None
@@ -104,7 +121,9 @@ class Anchor:
         return cls(
             static_bugs=_as_int_set(raw.get("static_bugs")),
             product=frozenset(str(p) for p in raw.get("product") or ()),
-            component=frozenset(str(c) for c in raw.get("component") or ()),
+            component=frozenset(
+                Component.from_claim(c) for c in raw.get("component") or ()
+            ),
             status=frozenset(str(s).upper() for s in raw.get("status") or ()),
             resolution=frozenset(str(r).upper() for r in raw.get("resolution") or ()),
             created_after=raw.get("created_after"),
@@ -137,7 +156,10 @@ class Anchor:
             return False
         if self.product and bug.get("product") not in self.product:
             return False
-        if self.component and bug.get("component") not in self.component:
+        if (
+            self.component
+            and (bug.get("product"), bug.get("component")) not in self.component
+        ):
             return False
         if self.status and str(bug.get("status", "")).upper() not in self.status:
             return False

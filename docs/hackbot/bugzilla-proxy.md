@@ -84,7 +84,7 @@ The proxy verifies and holds no per-run state: the token is the entire policy.
   "exp": "<the run's execution timeout + grace>",
   "agent": "security-dedup",
   "requested_by": "someone@mozilla.com",
-  "bz": {
+  "bugzilla": {
     "read_only": true,
     "confidential": true,
     "grants": [
@@ -147,7 +147,7 @@ token into full impersonation of this service, handed to the least-trusted conta
 system.
 
 Which is why **the audience is a constant in code, not a setting**
-(`bz_token.TOKEN_AUDIENCE`, and `tokens.TOKEN_AUDIENCE` on the other side). Nothing
+(`bugzilla_proxy_token.TOKEN_AUDIENCE`, and `tokens.TOKEN_AUDIENCE` on the other side). Nothing
 legitimate varies it, since environments are separated by the signing account, so there is
 no deploy-time value to get wrong. Validating a configurable audience would have left the
 mistake possible and merely caught it late.
@@ -159,9 +159,10 @@ answers gets to mint runs. Google's endpoint is fixed, environments differ only 
 account is substituted into it, and local runs verify against a PEM without fetching at
 all.
 
-Since both are literals duplicated across two packages that cannot import each other, the
-proxy's tests parse hackbot-api's module and assert the audiences match, so drift fails in
-unit tests rather than at the first real request.
+The audience is a literal duplicated across two packages that cannot import each other, and
+so is the scope vocabulary: endpoints, tiers, filter modes and structural rules. The proxy's
+tests parse hackbot-api's module and assert that they match, so drift fails in unit tests
+rather than at the first real request.
 
 This is the one place the KMS alternative was safer by construction: a key we own is not a
 credential Google would ever accept, whatever we put in the payload.
@@ -209,21 +210,24 @@ worth keeping tight, for four other reasons:
 
 ### Structural anchors and narrowing filters
 
-Rules divide by who controls the underlying field:
+Rules divide by whether they say where a grant applies:
 
-| Class             | Fields                                                                         | Role               |
-| ----------------- | ------------------------------------------------------------------------------ | ------------------ |
-| Structural anchor | `static_bugs`, `product`, `component`, `creation_time`, `status`, `resolution` | may grant          |
-| Narrowing filter  | `keywords`, `whiteboard`, `blocks`                                             | may only intersect |
+| Class             | Fields                                                                      | Role               |
+| ----------------- | --------------------------------------------------------------------------- | ------------------ |
+| Structural anchor | `static_bugs`, `product`, `component`                                       | may grant          |
+| Narrowing filter  | `keywords`, `whiteboard`, `blocks`, `status`, `resolution`, `created_after` | may only intersect |
 
 Every private-scope grant must carry at least one structural anchor, and narrowing filters
 may only intersect it, never union into it. Every configured rule must hold: a grant is an
 AND across its rules, never an OR, so adding one can only ever shrink what it admits.
 
-The point is that narrowing fields are editable by anyone with `editbugs`. With the
-requester allowlist that is no longer an escalation path, but it is still an uncontrolled
-way for a third party to enlarge a confidential run's footprint. Anchoring on
-`product = Core AND groups ⊆ {core-security}` cannot be widened by editing a whiteboard.
+A `component` always names its product (`Core::DOM`), because names
+like `General` are reused across products. That is also why it can anchor a grant alone.
+
+The point is to keep a grant from being broader than intended, not to defend against people
+with `editbugs`. They can only edit private bugs they already see, and could CC anyone on
+those. But a narrowing filter alone matches bugs in every product, and routine triage, such
+as adding a keyword, would bring bugs into a confidential run without anyone meaning to.
 
 `groups` sits in the anchor on the wire but is not one of these rules. It is a **ceiling**:
 a bug in any group the grant does not name is denied, and a public bug matching the other
@@ -365,15 +369,15 @@ throttled by nothing but its job timeout.
 
 **0. Proxy in the path, public scope only. Built.** What landed:
 
-| Piece                                                         | Where                                                                                          |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Scope evaluation: anchors, tiers, the group ceiling           | [bugzilla_proxy/scope.py](../../services/bugzilla-proxy/bugzilla_proxy/scope.py)               |
-| Token verification and the claim shapes it refuses            | [bugzilla_proxy/tokens.py](../../services/bugzilla-proxy/bugzilla_proxy/tokens.py)             |
-| Endpoints, per-bug decisions, errors, audit log               | [bugzilla_proxy/routers/rest.py](../../services/bugzilla-proxy/bugzilla_proxy/routers/rest.py) |
-| What a request may ask for, and what of the answer it may see | [bugzilla_proxy/params.py](../../services/bugzilla-proxy/bugzilla_proxy/params.py)             |
-| The two upstream keys, their clients and caches               | [bugzilla_proxy/upstream.py](../../services/bugzilla-proxy/bugzilla_proxy/upstream.py)         |
-| Minting, scope templates, the `$bug_id` placeholder           | [hackbot-api/app/bz_token.py](../../services/hackbot-api/app/bz_token.py)                      |
-| The `broker` container override and its allowlist             | [hackbot-api/app/jobs.py](../../services/hackbot-api/app/jobs.py)                              |
+| Piece                                                         | Where                                                                                             |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Scope evaluation: anchors, tiers, the group ceiling           | [bugzilla_proxy/scope.py](../../services/bugzilla-proxy/bugzilla_proxy/scope.py)                  |
+| Token verification and the claim shapes it refuses            | [bugzilla_proxy/tokens.py](../../services/bugzilla-proxy/bugzilla_proxy/tokens.py)                |
+| Endpoints, per-bug decisions, errors, audit log               | [bugzilla_proxy/routers/rest.py](../../services/bugzilla-proxy/bugzilla_proxy/routers/rest.py)    |
+| What a request may ask for, and what of the answer it may see | [bugzilla_proxy/params.py](../../services/bugzilla-proxy/bugzilla_proxy/params.py)                |
+| The two upstream keys, their clients and caches               | [bugzilla_proxy/upstream.py](../../services/bugzilla-proxy/bugzilla_proxy/upstream.py)            |
+| Minting, scope templates, the `$bug_id` placeholder           | [hackbot-api/app/bugzilla_proxy_token.py](../../services/hackbot-api/app/bugzilla_proxy_token.py) |
+| The `broker` container override and its allowlist             | [hackbot-api/app/jobs.py](../../services/hackbot-api/app/jobs.py)                                 |
 
 Hardening that landed after review, each verified against bugzilla.mozilla.org where it
 concerns BMO behaviour:

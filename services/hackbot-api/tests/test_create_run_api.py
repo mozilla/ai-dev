@@ -14,7 +14,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from app import batch, bz_token, gcs, jobs, registry
+from app import batch, bugzilla_proxy_token, gcs, jobs, registry
 from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
 from app.database.models import Account
@@ -303,7 +303,7 @@ def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch):
         seen["execution"] = timeout_seconds
         return "projects/p/locations/l/jobs/j/executions/e"
 
-    monkeypatch.setattr(bz_token, "broker_env_for", capture)
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", capture)
     monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
 
     _create(client)
@@ -318,7 +318,7 @@ def test_a_run_whose_token_cannot_be_minted_is_failed_not_left_pending(
     def fail(**_k):
         raise RuntimeError("IAM refused to sign")
 
-    monkeypatch.setattr(bz_token, "broker_env_for", fail)
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", fail)
 
     assert _create_keyed(client).status_code == 502
     assert db.added.status == RunStatus.failed.value

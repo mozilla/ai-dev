@@ -141,7 +141,7 @@ JWT_PUBLIC_KEY="$(cat /tmp/bugzilla-proxy-dev.pub)" \
   uv run --package bugzilla-proxy python -m bugzilla_proxy.main
 ```
 
-Point hackbot-api at the same keypair with `BZ_TOKEN_PRIVATE_KEY` so the tokens
+Point hackbot-api at the same keypair with `BUGZILLA_PROXY_TOKEN_PRIVATE_KEY` so the tokens
 it mints verify here.
 
 No agent is wired to the proxy yet, so there is nothing else to configure. When
