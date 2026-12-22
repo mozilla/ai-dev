@@ -190,13 +190,17 @@ class BugFixInputs(AgentInputs):
     # Set only by a Bugzilla flag.needinfo webhook. Its presence selects the
     # follow-up mode and lets the API clear that exact flag after the response.
     bugzilla_needinfo_flag_id: Annotated[int | None, Field(gt=0)] = None
+    # Set only by a Slack mention: the thread it was written in. The comment
+    # is then the mention and the messages of that thread.
+    slack_channel: str | None = None
+    slack_thread_ts: str | None = None
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None
 
     @model_validator(mode="after")
     def _validate_mode(self) -> BugFixInputs:
-        """Require exactly one coherent normal, Phabricator, or Bugzilla mode."""
+        """Require exactly one coherent normal, Phabricator, Bugzilla, or Slack mode."""
         if self.bugzilla_needinfo_flag_id is not None:
             if self.revision_id is not None:
                 raise ValueError(
@@ -209,8 +213,14 @@ class BugFixInputs(AgentInputs):
         elif self.revision_id is not None:
             if not self.comment:
                 raise ValueError("comment is required when revision_id is set")
+        elif self.slack_thread_ts is not None:
+            if not self.comment:
+                raise ValueError("comment is required when slack_thread_ts is set")
         elif self.comment is not None:
-            raise ValueError("comment requires revision_id")
+            raise ValueError(
+                "comment requires revision_id, bugzilla_needinfo_flag_id or "
+                "slack_thread_ts"
+            )
         return self
 
 
