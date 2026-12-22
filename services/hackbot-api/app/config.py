@@ -160,8 +160,8 @@ class Settings(BaseSettings):
     #
     # The audience and local issuer are constants in bugzilla_proxy_token.py, not settings:
     # an audience pointing at Google would mint an impersonation credential.
-    bugzilla_proxy_token_service_account: str = ""
-    bugzilla_proxy_token_private_key: str = ""
+    bugzilla_proxy_token_service_account: str | None = None
+    bugzilla_proxy_token_private_key: str | None = None
     # How far past the job timeout the token stays valid. A run that outlives
     # its token fails in a way that looks nothing like the cause.
     bugzilla_proxy_token_grace_seconds: int = 15 * 60

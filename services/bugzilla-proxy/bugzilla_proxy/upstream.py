@@ -170,7 +170,7 @@ def build_backends(
             "data"
         )
 
-    def backend(given: Upstream | None, key: str) -> Backend | None:
+    def backend(given: Upstream | None, key: str | None) -> Backend | None:
         upstream = given or (Upstream(settings, key) if key else None)
         return Backend(upstream, settings) if upstream is not None else None
 

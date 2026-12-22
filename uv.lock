@@ -888,7 +888,6 @@ requires-dist = [
 
 [[package]]
 name = "bugzilla-proxy"
-version = "0.1.0"
 source = { editable = "services/bugzilla-proxy" }
 dependencies = [
     { name = "cachetools" },

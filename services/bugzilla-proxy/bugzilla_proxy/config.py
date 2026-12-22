@@ -8,14 +8,14 @@ class Settings(BaseSettings):
     bugzilla_api_url: str = "https://bugzilla.mozilla.org/rest"
     # Reads for tokens with a private grant, and only those. May belong to an
     # account in security groups once private access lands.
-    bugzilla_privileged_api_key: str = ""
+    bugzilla_privileged_api_key: str | None = None
     # Reads for every token without a private grant. Must belong to an account
     # in no groups, so BMO itself refuses anything private even if the
     # proxy's checks failed.
-    bugzilla_unprivileged_api_key: str = ""
+    bugzilla_unprivileged_api_key: str | None = None
     # Sent as `Mozilla-Edge-Key` on every upstream request, which exempts the
     # proxy from BMO's edge rate limiting. Named as hackbot-api names it.
-    bugzilla_edge_key: str = ""
+    bugzilla_edge_key: str | None = None
     bugzilla_timeout_seconds: float = 30.0
 
     # hackbot-api's service account email, and the whole trust configuration:
@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # The audience and cert URL are constants in bugzilla_proxy.tokens, not
     # settings, so neither can drift from what hackbot-api mints nor be pointed
     # somewhere it should not be.
-    token_issuer: str = ""
+    token_issuer: str | None = None
     # How long to hold the issuer's JWKS. A configured value because a JWK
     # carries no expiry of its own and PyJWKClient caches on a fixed lifespan
     # rather than reading the endpoint's `Cache-Control` (Google advertises
@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     jwt_public_key_ttl_seconds: int = 60 * 60
     # A static PEM for local runs, where there is no service account. Mutually
     # exclusive with `token_issuer`.
-    jwt_public_key: str = ""
+    jwt_public_key: str | None = None
 
     # Per-(token, bug) authorization decisions. Short enough that a bug moving
     # into a security group stops being served promptly, long enough that a
@@ -55,7 +55,6 @@ class Settings(BaseSettings):
     max_search_limit: int = 500
 
     port: int = 8080
-    environment: str = "development"
 
     model_config = {
         "env_file": ".env",

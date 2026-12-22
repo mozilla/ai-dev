@@ -35,7 +35,10 @@ def create_app(
                 await backend.upstream.aclose()
 
     app = FastAPI(
-        title="bugzilla-proxy", docs_url=None, redoc_url=None, lifespan=lifespan
+        title="bugzilla-proxy",
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.verifier = TokenVerifier(settings)
