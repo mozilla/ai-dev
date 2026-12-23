@@ -345,6 +345,16 @@ class TestSearch:
         assert "_default" not in sent
         assert response.json()["bugs"] == [served]
 
+    def test_a_count_only_search_is_refused(self, client, mint, public_scope, upstream):
+        """BMO answers it without `bugs`, which would read as no matches."""
+        response = client.get(
+            "/rest/bug?product=Core&count_only=1", headers=auth(mint(public_scope))
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == 104
+        assert "include_fields=id" in response.json()["message"]
+        assert upstream.calls == []
+
     def test_inline_extras_from_upstream_are_still_dropped(
         self, client, mint, public_scope, upstream
     ):

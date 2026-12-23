@@ -169,6 +169,13 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
         return error(CODE_NOT_EXPOSED, "This proxy does not expose bug search.")
 
     params = all_params(request)
+    if params.get("count_only") not in (None, "", "0"):
+        # BMO answers with a number alone, which cannot be checked against the
+        # grants.
+        raise RequestRejected(
+            "count_only is not supported. Search with include_fields=id and count "
+            "the bugs returned, using 'limit' and 'offset' to page through them."
+        )
     requested = requested_fields(params, scope.exposed_fields(ENDPOINT_BUG))
 
     # The caller's own list is kept: next to `_default` it can name fields that
