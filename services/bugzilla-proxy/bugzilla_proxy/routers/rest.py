@@ -193,8 +193,12 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
     payload = await _backend(request).upstream.get("bug", params)
 
     visible: list[dict[str, Any]] = []
+    # Read off what BMO sent: the caller may have left `id` out of its fields.
+    served_ids: list[Any] = []
+    denied_ids: list[Any] = []
     for bug in payload.get("bugs") or []:
         grant = scope.grant_for_endpoint(bug, ENDPOINT_BUG)
+        (denied_ids if grant is None else served_ids).append(bug.get("id"))
         if grant is not None:
             served = grant.project(bug, requested)
             # Refused up front; dropped again in case upstream sends them.
@@ -205,9 +209,10 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
     audit(
         scope,
         "search",
-        upstream=len(payload.get("bugs") or []),
-        visible=len(visible),
-        ids=",".join(str(b.get("id")) for b in visible) or "-",
+        ids=",".join(map(str, served_ids)) or "-",
+        denied=",".join(map(str, denied_ids)) or "-",
+        # As sent, so still URL-encoded and on one line.
+        query=request.url.query or "-",
     )
     return JSONResponse({"bugs": visible})
 

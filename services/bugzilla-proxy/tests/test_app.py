@@ -1,5 +1,7 @@
 """End-to-end behaviour of the proxy against a stubbed Bugzilla."""
 
+import logging
+
 import httpx
 import pytest
 from bugzilla_proxy.app import create_app
@@ -136,6 +138,26 @@ class TestVersion:
         response = client.get("/rest/version")
         assert response.status_code == 401
         assert upstream.calls == []
+
+
+class TestSearchAudit:
+    """One line per search, saying what was asked and which bugs were decided."""
+
+    @pytest.mark.parametrize(
+        "query",
+        ["product=Core", "include_fields=summary", "exclude_fields=id"],
+    )
+    def test_it_names_every_bug_whatever_fields_were_asked_for(
+        self, client, mint, public_scope, upstream, caplog, query
+    ):
+        upstream.responses["bug"] = {
+            "bugs": [bug(), bug(id=101, groups=["core-security"])]
+        }
+        with caplog.at_level(logging.INFO, "bugzilla_proxy.routers.rest"):
+            client.get(f"/rest/bug?{query}", headers=auth(mint(public_scope)))
+        [line] = caplog.messages
+        assert line.startswith("audit search run=")
+        assert line.endswith(f" ids=100 denied=101 query={query}")
 
 
 class TestDefaultDeny:
