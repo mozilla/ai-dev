@@ -26,6 +26,11 @@ class UpstreamError(Exception):
         super().__init__(message)
         self.status_code = status_code
 
+    @property
+    def is_rejection(self) -> bool:
+        """Whether Bugzilla refused this request, so sending it again is no use."""
+        return self.status_code < 500 and self.status_code != 429
+
 
 class Upstream:
     """A thin async client holding one upstream credential.

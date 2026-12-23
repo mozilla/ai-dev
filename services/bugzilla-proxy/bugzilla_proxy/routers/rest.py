@@ -25,6 +25,7 @@ from starlette.background import BackgroundTask
 
 from bugzilla_proxy.params import (
     ATTACHMENT_PARAMS,
+    CODE_INVALID_REQUEST,
     COMMENT_PARAMS,
     HISTORY_PARAMS,
     INLINE_EXTRAS,
@@ -346,7 +347,7 @@ async def attachment(request: Request, scope: Scope, attachment_id: int) -> Resp
     try:
         meta = await upstream.get(path, {"include_fields": "id,bug_id,is_private"})
     except UpstreamError as exc:
-        if exc.status_code >= 500:
+        if not exc.is_rejection:
             raise
         # BMO refusing the proxy's own credential is one more reason the
         # attachment is unavailable, and gets the same answer as the rest.
@@ -371,8 +372,9 @@ async def attachment(request: Request, scope: Scope, attachment_id: int) -> Resp
     response = await upstream.open_stream(path, params)
     if response.status_code >= 400:
         await response.aclose()
-        if response.status_code >= 500:
-            raise UpstreamError("Bugzilla returned a server error")
+        failure = UpstreamError("Bugzilla returned an error", response.status_code)
+        if not failure.is_rejection:
+            raise failure
         return denied("upstream_refused")
     return StreamingResponse(
         response.aiter_bytes(),
@@ -449,7 +451,12 @@ async def rest(path: str, request: Request) -> Response:
         return error(exc.code, str(exc), exc.status_code)
     except UpstreamError as exc:
         log.warning("Upstream failure serving %s: %s", route, exc)
-        return error(CODE_UPSTREAM, str(exc), 502)
+        # The status tells the client whether to retry. A complaint about our own key
+        # is not the caller's to fix, so it stays a failure on our side.
+        about_our_key = any(phrase in str(exc) for phrase in CREDENTIAL_PHRASES)
+        if exc.is_rejection and not about_our_key:
+            return error(CODE_INVALID_REQUEST, str(exc), 400)
+        return error(CODE_UPSTREAM, str(exc), 429 if exc.status_code == 429 else 502)
 
     if response is None:
         audit(scope, "deny", endpoint=route, reason="not_exposed")

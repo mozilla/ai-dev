@@ -75,12 +75,12 @@ fewer rows than its `limit` even when more matching bugs are in scope), and prom
 Errors have Bugzilla's shape (`error`, `code`, `message`), so the agents' client
 reads them unchanged.
 
-| Code | Status  | Meaning                                                         |
-| ---- | ------- | --------------------------------------------------------------- |
-| 101  | 404/405 | Endpoint not exposed, or a write                                |
-| 102  | 401/404 | Token rejected (the message says why), or bug/attachment denied |
-| 103  | 502/503 | Bugzilla, or the token issuer's keys, could not be reached      |
-| 104  | 400     | The request asks for something the proxy will not do as written |
+| Code | Status      | Meaning                                                                     |
+| ---- | ----------- | --------------------------------------------------------------------------- |
+| 101  | 404/405     | Endpoint not exposed, or a write                                            |
+| 102  | 401/404     | Token rejected (the message says why), or bug/attachment denied             |
+| 103  | 429/502/503 | Bugzilla, or the token issuer's keys, could not be reached; retry           |
+| 104  | 400         | The request asks for something the proxy or Bugzilla will not do as written |
 
 Two rules decide which:
 

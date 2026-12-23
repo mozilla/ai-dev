@@ -26,6 +26,7 @@ jobs:
           - reviewhelper-api
           - mcp
           - hackbot-pulse-listener
+          - bugzilla-proxy
           - hackbot-api
           - hackbot-ui
     steps:

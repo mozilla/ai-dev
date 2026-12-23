@@ -894,7 +894,7 @@ class TestStreamedAttachment:
         assert response.status_code == 200
         assert response.json() == body
 
-    @pytest.mark.parametrize(("status", "code"), [(401, 102), (500, 103)])
+    @pytest.mark.parametrize(("status", "code"), [(401, 102), (429, 103), (500, 103)])
     def test_bmo_failing_the_full_fetch(
         self, client, mint, scope, upstream, status, code
     ):
@@ -928,6 +928,25 @@ class TestUpstreamFailures:
         response = client.get("/rest/bug", headers=auth(mint(public_scope)))
         assert response.status_code == 502
         assert response.json()["code"] == 103
+
+    @pytest.mark.parametrize(
+        ("status", "message", "answer"),
+        [
+            (400, "Can't use foo as a field name.", (400, 104)),
+            # BMO reports some errors with a 200.
+            (200, "Can't use foo as a field name.", (400, 104)),
+            (429, "Too many requests", (429, 103)),
+            (400, "The API key you specified is invalid", (502, 103)),
+        ],
+        ids=["rejected", "rejected-as-200", "rate-limited", "our-key"],
+    )
+    def test_the_status_says_whether_to_retry(
+        self, client, mint, public_scope, upstream, status, message, answer
+    ):
+        """bugzilla-client resends a read after a 429 or 502, but not after a 400."""
+        upstream.error = UpstreamError(message, status_code=status)
+        response = client.get("/rest/bug", headers=auth(mint(public_scope)))
+        assert (response.status_code, response.json()["code"]) == answer
 
     def test_a_credential_complaint_is_not_relayed_as_a_login_error(
         self, client, mint, public_scope, upstream
