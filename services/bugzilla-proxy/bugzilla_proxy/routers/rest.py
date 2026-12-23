@@ -171,11 +171,12 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
     params = all_params(request)
     requested = requested_fields(params, scope.exposed_fields(ENDPOINT_BUG))
 
-    upstream_fields = scope.upstream_fields(requested)
-    if upstream_fields:
-        params["include_fields"] = ",".join(sorted(upstream_fields))
-    else:
-        params.pop("include_fields", None)
+    # The caller's own list is kept: next to `_default` it can name fields that
+    # are not in it, such as `triage_owner`.
+    upstream_fields = scope.upstream_fields(requested) | field_names(
+        params.get("include_fields")
+    )
+    params["include_fields"] = ",".join(sorted(upstream_fields))
 
     # The caller may exclude fields the decision needs. Those are still
     # fetched, and only taken off the response, so excluding `groups` hides

@@ -272,6 +272,30 @@ class TestSearch:
         assert group in response.json()["message"]
         assert upstream.calls == []
 
+    def test_fields_named_next_to_the_default_set_are_requested(
+        self, client, mint, public_scope, upstream
+    ):
+        """`triage_owner` is not in BMO's `_default`, so it has to be asked for."""
+        upstream.responses["bug"] = {"bugs": [bug(triage_owner="a@example.com")]}
+        response = client.get(
+            "/rest/bug?include_fields=_default,triage_owner",
+            headers=auth(mint(public_scope)),
+        )
+        sent = upstream.last_params("bug")["include_fields"].split(",")
+        assert {"_default", "triage_owner", "groups"} <= set(sent)
+        assert response.json()["bugs"][0]["triage_owner"] == "a@example.com"
+
+    @pytest.mark.parametrize("fields", ["_custom", "id,_custom"])
+    def test_the_custom_group_without_the_default_one_is_refused(
+        self, client, mint, public_scope, upstream, fields
+    ):
+        response = client.get(
+            f"/rest/bug?include_fields={fields}", headers=auth(mint(public_scope))
+        )
+        assert response.status_code == 400
+        assert "_default" in response.json()["message"]
+        assert upstream.calls == []
+
     def test_inline_extras_from_upstream_are_still_dropped(
         self, client, mint, public_scope, upstream
     ):

@@ -177,7 +177,8 @@ def requested_fields(
     for any. Refuses anything the token can never return, rather than leaving
     it out of the response unexplained. A group name like ``_default`` asks to
     widen, so it counts as no narrowing, but only where some grant serves
-    whole bugs.
+    whole bugs. ``_custom`` alone is refused: we would have to know which of the
+    returned fields it covers to serve only those.
     """
     names = field_names(params.get("include_fields"))
 
@@ -211,6 +212,12 @@ def requested_fields(
                 f"This token cannot return {', '.join(hidden)}. It exposes only: "
                 f"{', '.join(sorted(exposed))}."
             )
+
+    if "_custom" in groups and "_default" not in groups:
+        raise RequestRejected(
+            "The include_fields group _custom is not supported on its own. Use "
+            "_default, which includes the custom fields, or list the ones you need."
+        )
 
     if not fields or groups:
         return None
