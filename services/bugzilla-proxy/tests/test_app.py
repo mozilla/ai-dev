@@ -329,16 +329,21 @@ class TestSearch:
         assert {"_default", "triage_owner", "groups"} <= set(sent)
         assert response.json()["bugs"][0]["triage_owner"] == "a@example.com"
 
-    @pytest.mark.parametrize("fields", ["_custom", "id,_custom"])
-    def test_the_custom_group_without_the_default_one_is_refused(
-        self, client, mint, public_scope, upstream, fields
+    @pytest.mark.parametrize(
+        ("fields", "served"),
+        [("_custom", {"cf_a": "x"}), ("id,_custom", {"id": 100, "cf_a": "x"})],
+    )
+    def test_the_custom_group_returns_only_custom_fields(
+        self, client, mint, public_scope, upstream, fields, served
     ):
+        upstream.responses["bug"] = {"bugs": [bug(cf_a="x")]}
         response = client.get(
             f"/rest/bug?include_fields={fields}", headers=auth(mint(public_scope))
         )
-        assert response.status_code == 400
-        assert "_default" in response.json()["message"]
-        assert upstream.calls == []
+        sent = upstream.last_params("bug")["include_fields"].split(",")
+        assert {"_custom", "groups"} <= set(sent)
+        assert "_default" not in sent
+        assert response.json()["bugs"] == [served]
 
     def test_inline_extras_from_upstream_are_still_dropped(
         self, client, mint, public_scope, upstream

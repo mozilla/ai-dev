@@ -260,12 +260,16 @@ class Grant:
         """Drop what the tier does not expose, then narrow to ``requested``.
 
         ``requested`` is the caller's ``include_fields``; it can only narrow.
+        BMO names every custom field ``cf_*``, which is what ``_custom`` covers.
         This is also where the added :data:`AUTH_FIELDS` come back off.
         """
         visible = self.visible_fields()
         keys = set(bug) if visible is None else (set(bug) & visible)
         if requested:
-            keys &= requested
+            narrowed = keys & requested
+            if "_custom" in requested:
+                narrowed |= {key for key in keys if key.startswith("cf_")}
+            keys = narrowed
         return {key: bug[key] for key in keys}
 
 

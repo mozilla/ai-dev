@@ -175,10 +175,9 @@ def requested_fields(
 
     ``exposed`` is every field the token's search grants may serve, or None
     for any. Refuses anything the token can never return, rather than leaving
-    it out of the response unexplained. A group name like ``_default`` asks to
-    widen, so it counts as no narrowing, but only where some grant serves
-    whole bugs. ``_custom`` alone is refused: we would have to know which of the
-    returned fields it covers to serve only those.
+    it out of the response unexplained. ``_default`` asks to widen, so it
+    counts as no narrowing, but only where some grant serves whole bugs.
+    ``_custom`` stays in the result, for :meth:`Grant.project` to expand.
     """
     names = field_names(params.get("include_fields"))
 
@@ -213,15 +212,9 @@ def requested_fields(
                 f"{', '.join(sorted(exposed))}."
             )
 
-    if "_custom" in groups and "_default" not in groups:
-        raise RequestRejected(
-            "The include_fields group _custom is not supported on its own. Use "
-            "_default, which includes the custom fields, or list the ones you need."
-        )
-
-    if not fields or groups:
+    if not names or "_default" in names:
         return None
-    return frozenset(fields)
+    return frozenset(names)
 
 
 def search_limit(raw: Any, ceiling: int) -> int:
