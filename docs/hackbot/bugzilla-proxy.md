@@ -183,12 +183,12 @@ hour token lifetimes become uncomfortable.
 
 ### Client side
 
-Brokers call `hackbot_runtime.bugzilla.bugzilla_client()`, the one place that knows about the
-proxy. Given a proxy URL and token, it returns the usual client with the proxy's URL as the
-base and the token as the key; links still point at Bugzilla. Over HTTPS it also sends a
-Google ID token for the proxy in `Authorization`, which Cloud Run checks before the proxy
-sees the request. That identity belongs to the job's service account, which the agent
-container shares, so it only lets a request in: the scoped token is what limits it.
+`hackbot_runtime.bugzilla.bugzilla_client()` returns the ordinary Bugzilla client with the
+proxy's URL as the base and the run's token as the key; links still point at Bugzilla. It
+never falls back to an API key. Over HTTPS it also sends a Google ID token for the proxy in
+`Authorization`, which Cloud Run checks before the proxy sees the request. That identity
+belongs to the job's service account, which the agent container shares, so it only lets a
+request in: the scoped token is what limits it.
 
 `agent_tools/bugzilla.py` already renders proxy codes 101 (endpoint not exposed) and 102
 (access denied) as structured `ToolError`s, so agents already know how to handle a bug
@@ -201,8 +201,9 @@ every broker reads Bugzilla directly with its own key, so agents, hackbot-api an
 can ship in any order and an agent can declare its `bugzilla_scope` early.
 
 Once it is set, each run of an agent with a scope gets the URL and its token together, and
-its broker reads through the proxy. Unsetting it switches back. A broker given only one of
-the two stops, rather than read with its own key and ignore the scope.
+its broker reads through the proxy. Unsetting it switches back. The choice is a temporary
+`if` in the broker, on whether the run brought a token, and goes away with the broker's own
+key once every run has one.
 
 Before setting it, deploy the proxy with hackbot-api's account as `TOKEN_ISSUER`, and give
 the agent jobs' service account `roles/run.invoker` on it.

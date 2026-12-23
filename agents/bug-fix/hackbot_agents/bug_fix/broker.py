@@ -17,6 +17,7 @@ credentials:
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -25,6 +26,7 @@ from agent_tools import phabricator as phabricator_tools
 from agent_tools.bugzilla import BugzillaContext
 from agent_tools.claude_sdk import build_sdk_server
 from agent_tools.phabricator import PhabricatorContext
+from bugzilla_client import BugzillaClient, BugzillaSettings
 from hackbot_runtime.bugzilla import bugzilla_client
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from phabricator_client import PhabricatorClient, PhabricatorSettings
@@ -57,8 +59,18 @@ def _mcp_endpoint(manager: StreamableHTTPSessionManager):
     return handler
 
 
+def _bugzilla_client() -> BugzillaClient:
+    # Temporary: drop the API key once bugzilla-proxy is deployed and every run brings
+    # a token. Decided by the token, so one without a URL fails instead of using the key.
+    if os.environ.get("BUGZILLA_PROXY_TOKEN"):
+        log.info("reading Bugzilla through the proxy")
+        return bugzilla_client()
+    log.info("reading Bugzilla directly")
+    return BugzillaClient(BugzillaSettings.from_env())
+
+
 def build_app(inputs: BrokerInputs) -> Starlette:
-    client = bugzilla_client()
+    client = _bugzilla_client()
     bugzilla_config = build_sdk_server(
         "bugzilla", BugzillaContext(client=client), bugzilla.TOOLS
     )

@@ -19,6 +19,8 @@ VALID_TOKEN = "api-" + "a" * 28
 def _bugzilla_env(monkeypatch):
     monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
     monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
+    monkeypatch.delenv("BUGZILLA_PROXY_URL", raising=False)
+    monkeypatch.delenv("BUGZILLA_PROXY_TOKEN", raising=False)
 
 
 def _app() -> Starlette:
@@ -71,3 +73,23 @@ def test_conduit_proxy_answers_where_the_agent_looks_for_it():
 
     assert resp.status_code == 403
     assert resp.json()["error_code"] == "ERR-CONDUIT-METHOD-NOT-ALLOWED"
+
+
+def test_bugzilla_is_read_directly_until_a_run_brings_a_token(monkeypatch):
+    # The URL alone changes nothing, and compose passes an unset variable as "".
+    monkeypatch.setenv("BUGZILLA_PROXY_URL", "https://proxy.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "")
+    assert broker._bugzilla_client().api_url == "https://bugzilla.example.com/rest"
+
+
+def test_a_token_sends_reads_to_the_proxy(monkeypatch):
+    monkeypatch.delenv("BUGZILLA_API_KEY")
+    monkeypatch.setenv("BUGZILLA_PROXY_URL", "https://proxy.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "scoped")
+    assert broker._bugzilla_client().api_url == "https://proxy.example.com/rest"
+
+
+def test_a_token_without_a_url_never_uses_the_api_key(monkeypatch):
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "scoped")
+    with pytest.raises(ValidationError, match="proxy_url"):
+        broker._bugzilla_client()

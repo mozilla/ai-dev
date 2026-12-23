@@ -2575,6 +2575,7 @@ requires-dist = [
 name = "hackbot-agent-bug-fix"
 source = { editable = "agents/bug-fix" }
 dependencies = [
+    { name = "bugzilla-client" },
     { name = "claude-agent-sdk" },
     { name = "hackbot-runtime", extra = ["claude-sdk", "phabricator"] },
     { name = "mcp" },
@@ -2597,6 +2598,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "bugzilla-client", editable = "libs/bugzilla-client" },
     { name = "claude-agent-sdk", specifier = ">=0.1.30" },
     { name = "hackbot-runtime", extras = ["claude-sdk", "phabricator"], editable = "libs/hackbot-runtime" },
     { name = "mcp", specifier = ">=1.0.0" },
