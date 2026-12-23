@@ -41,7 +41,7 @@ from .preflight import is_developer_reporter
 BUG_FIELDS = (
     "id,product,component,summary,status,resolution,keywords,whiteboard,groups,assigned_to,"
     f"creator,creator_detail,{TERMS.fields.qa_whiteboard},cc,flags,severity,priority,"
-    "blocks,regressed_by,regressions,see_also,creation_time,last_change_time,last_change_time_non_bot,"
+    "blocks,depends_on,regressed_by,regressions,see_also,creation_time,last_change_time,last_change_time_non_bot,"
     "cf_crash_signature,type"
 )
 # Bugzilla's assignee for a bug that nobody owns.

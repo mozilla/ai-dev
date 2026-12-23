@@ -42,6 +42,7 @@ def test_the_lookup_asks_for_what_the_state_reads():
         "creator",
         "groups",
         "see_also",
+        "depends_on",
         "last_change_time_non_bot",
         "cf_crash_signature",
     ):

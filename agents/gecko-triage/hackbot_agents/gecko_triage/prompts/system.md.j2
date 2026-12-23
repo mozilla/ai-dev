@@ -90,7 +90,7 @@ The `actions` tools record intent; nothing reaches Bugzilla during the run. Reco
    - {%+ if team %}`blocks`: `{"add": [<meta bug id>]}`, only meta bugs from the team's `meta-bugs.md`, and not one the bug already blocks. Add one, or two when `meta-bugs.md` says so.{% else %}`blocks`: never. This run has no team, so no meta bug applies. The recorder refuses it.{% endif +%}
    - `keywords`: `{"add": ["<keyword>"]}`, only one of the keywords above, and not one the bug already has.
    - `regressed_by`: `{"add": [<bug id>]}`, only a known regressor, as step 3 in `workflow.md` says.
-   - `see_also`: `{"add": [<bug id>]}`, only a related bug that is not a duplicate, or a probable regressor or same-cause fixed bug that is not confirmed, as `workflow.md` says. Give the bug id, not a URL, and not a bug the bug's `see_also` already names.
+   - `see_also`: `{"add": [<bug id>]}`, only a related bug that is not a duplicate, or a probable regressor or same-cause fixed bug that is not confirmed, as `workflow.md` says. Give the bug id, not a URL, and not a bug the bug's `see_also`, `depends_on`, `blocks`, `regressed_by` or `regressions` already names.
    - `whiteboard`: `{"add": ["{{ easy_fix_tag }}"]}`, optionally with `"{{ gfb_tag }}"` too, only on an `analyzed` bug that meets "Fix tags" in `workflow.md`. Give only the tags, and no tag the whiteboard already has; the recorder keeps the whiteboard text already there and adds them at its end.
    - `product` and `component`: the **target** component for a wrong-component bug, never the current one.
    - `groups`: `{"add": ["<group>"]}`, only the product's security group ({{ security_groups }}), only for a security vulnerability, as "A security vulnerability" in `workflow.md` says.

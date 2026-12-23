@@ -39,7 +39,8 @@ What they enforce:
 - `blocks` only adds one or two meta bugs from the team's `meta-bugs.md`;
 - `keywords` only adds one of the keywords `shared/bugzilla.toml` allows;
 - `regressed_by` only adds another bug's id;
-- `see_also` only adds the id of another bug that its see_also does not name yet;
+- `see_also` only adds the id of another bug that its see_also, depends_on, blocks,
+  regressed_by and regressions do not name yet, nor the update's regressed_by;
 - `whiteboard` only adds the fix tags of `shared/bugzilla.toml` that the bug lacks, the
   good-first-bug candidate tag only with the easy-fix tag, never on a close or a move.
   The hook records the bug's whiteboard with the tags at its end, since Bugzilla
@@ -931,13 +932,24 @@ def see_also_bug_ids(urls: object) -> set[int]:
     return {int(m.group(1)) for m in found if m}
 
 
-def _check_see_also(value: object, state: TriageState, bug_id: int) -> None:
+def _check_see_also(changes: dict, state: TriageState, bug_id: int) -> None:
     current = see_also_bug_ids(state.bug.get("see_also"))
-    for item in _additions("see_also", value):
+    linked = {
+        field: set(state.bug.get(field) or ())
+        for field in ("depends_on", "blocks", "regressed_by", "regressions")
+    }
+    if "regressed_by" in changes:
+        linked["regressed_by"] |= set(
+            _additions("regressed_by", changes["regressed_by"])
+        )
+    for item in _additions("see_also", changes["see_also"]):
         if not is_bug_id(item) or item == bug_id:
             raise ToolError(f"see_also may only add another bug's id, not {item!r}")
         if item in current:
             raise ToolError(f"the bug already has bug {item} in see_also")
+        for field, ids in linked.items():
+            if item in ids:
+                raise ToolError(f"the bug already has bug {item} in {field}")
 
 
 def with_fix_tags(current: str, tags: list[str]) -> str:
@@ -1187,7 +1199,7 @@ def update_bug_hook(
         if "regressed_by" in changes:
             _check_regressed_by(changes["regressed_by"], state, bug_id)
         if "see_also" in changes:
-            _check_see_also(changes["see_also"], state, bug_id)
+            _check_see_also(changes, state, bug_id)
         if "whiteboard" in changes:
             _check_whiteboard(changes, state)
         if "flags" in changes:

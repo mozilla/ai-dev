@@ -1900,6 +1900,35 @@ def test_a_see_also_bug_already_on_the_bug_is_refused(bug_new, comments_new):
     assert len(rec.actions) == 2
 
 
+@pytest.mark.parametrize(
+    "field", ["depends_on", "blocks", "regressed_by", "regressions"]
+)
+def test_a_see_also_bug_the_bug_already_links_is_refused(bug_new, comments_new, field):
+    state = TriageState(
+        bug=dict(bug_new, **{field: [9000003]}), comments=comments_new, now=NOW
+    )
+    rec = _recorder(state)
+    _comment(rec)
+    with pytest.raises(ToolError, match=f"already has bug 9000003 in {field}"):
+        _update(rec, {"see_also": {"add": [9000005, 9000003]}})
+    assert len(rec.actions) == 1
+    _update(rec, {"see_also": {"add": [9000005]}})
+    assert len(rec.actions) == 2
+
+
+def test_a_see_also_bug_set_as_the_regressor_in_the_same_update_is_refused(new_state):
+    rec = _recorder(new_state)
+    _comment(rec)
+    with pytest.raises(ToolError, match="already has bug 9000003 in regressed_by"):
+        _update(
+            rec,
+            {"regressed_by": {"add": [9000003]}, "see_also": {"add": [9000003]}},
+        )
+    assert len(rec.actions) == 1
+    _update(rec, {"see_also": {"add": [9000003]}})
+    assert len(rec.actions) == 2
+
+
 def test_see_also_bug_ids_reads_only_bugzilla_bug_urls():
     assert hooks.see_also_bug_ids(
         [
