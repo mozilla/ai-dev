@@ -447,9 +447,8 @@ Deliberately deferred out of phase 0: content filtering (a token asking for `rem
 `llm` is refused rather than served unfiltered), full upstream query rewriting (a
 public-only scope asks BMO to leave out bugs in security groups, via `bug_group` `isempty`,
 but anchors are applied after results arrive, so a search can return fewer rows than its
-`limit`; the added condition is an efficiency, never the guard, since a caller's `j_top=OR`
-can neutralize it), and
-tier promotion.
+`limit`; the added condition is an efficiency, never the guard, and a search that would OR
+it with its own conditions is refused), and tier promotion.
 
 **1. Trustworthy requester identity.** Split `X-API-Key` per caller class. Small, and
 phases 3 and 4 rest on it.

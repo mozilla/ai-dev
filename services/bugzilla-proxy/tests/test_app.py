@@ -409,17 +409,38 @@ class TestPublicOnlySearchCondition:
         client.get("/rest/bug", headers=auth(mint(scope)))
         assert "bug_group" not in upstream.last_params("bug").values()
 
-    def test_results_are_still_checked_if_the_caller_neutralizes_it(
-        self, client, mint, public_scope, upstream
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "j_top=OR&f1=keywords&o1=substring&v1=crash",
+            "f1=OP&j1=OR&f2=keywords&o2=substring&v2=crash",
+        ],
+        ids=["top-level", "unclosed-group"],
+    )
+    def test_a_search_that_would_or_it_is_refused(
+        self, client, mint, public_scope, upstream, query
     ):
-        """`j_top=OR` turns it into an OR; the response check still holds."""
+        """ORed with the caller's conditions, it would match every public bug."""
+        response = client.get(f"/rest/bug?{query}", headers=auth(mint(public_scope)))
+        assert response.status_code == 400
+        assert response.json()["code"] == 104
+        assert "CP" in response.json()["message"], "says what to do instead"
+        assert upstream.calls == []
+
+    def test_a_closed_or_group_is_accepted(self, client, mint, public_scope, upstream):
+        client.get(
+            "/rest/bug?f1=OP&j1=OR&f2=keywords&o2=substring&v2=crash&f3=CP",
+            headers=auth(mint(public_scope)),
+        )
+        params = upstream.last_params("bug")
+        assert (params["f4"], params["o4"]) == ("bug_group", "isempty")
+
+    def test_results_are_still_checked(self, client, mint, public_scope, upstream):
+        """The condition is only an efficiency; the response check is the guard."""
         upstream.responses["bug"] = {
             "bugs": [bug(), bug(id=101, groups=["core-security"])]
         }
-        response = client.get(
-            "/rest/bug?j_top=OR&f1=bug_id&o1=greaterthan&v1=0",
-            headers=auth(mint(public_scope)),
-        )
+        response = client.get("/rest/bug", headers=auth(mint(public_scope)))
         assert [b["id"] for b in response.json()["bugs"]] == [100]
 
 

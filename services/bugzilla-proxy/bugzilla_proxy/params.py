@@ -248,13 +248,35 @@ def add_public_only_condition(params: dict[str, Any]) -> None:
 
     An efficiency, not the guard: it lets BMO drop private bugs before the
     limit applies, so a page comes back full instead of thinned out by the
-    proxy's own filtering. The caller controls the rest of the search, and
-    `j_top=OR`, a negated or unclosed group can neutralize this condition
-    (verified on bugzilla.mozilla.org), so every result is still checked
-    against the grants; a caller that does so only loses the efficiency.
+    proxy's own filtering. Every result is still checked against the grants.
     Numbered after the caller's highest condition, so it cannot replace one.
+
+    Refuses a search that would not AND it with the caller's conditions:
+    under a top-level OR, or inside a group left open, it matches every public
+    bug (verified on bugzilla.mozilla.org).
     """
-    used = [int(m.group(1)) for key in params if (m := _CHART_PARAM.match(key))]
+    joins = params.get("j_top", "")
+    if any(
+        str(join).upper() == "OR"
+        for join in (joins if isinstance(joins, list) else [joins])
+    ):
+        raise RequestRejected(
+            "j_top=OR is not supported. Put the conditions in a group instead: "
+            "f1=OP, j1=OR, then the conditions numbered from 2, then a last f "
+            "set to CP."
+        )
+    used = sorted({int(m.group(1)) for key in params if (m := _CHART_PARAM.match(key))})
+    depth = 0
+    for i in used:
+        if params.get(f"f{i}") == "OP":
+            depth += 1
+        elif params.get(f"f{i}") == "CP":
+            depth = max(depth - 1, 0)
+    if depth > 0:
+        raise RequestRejected(
+            "The search leaves a condition group open. Close each f<n>=OP with a "
+            "later f<n>=CP."
+        )
     n = max(used, default=0) + 1
     params[f"f{n}"] = "bug_group"
     params[f"o{n}"] = "isempty"
