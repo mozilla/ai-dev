@@ -15,11 +15,15 @@ from starlette.testclient import TestClient
 VALID_TOKEN = "api-" + "a" * 28
 
 
-def _app(**bugzilla: str) -> Starlette:
+@pytest.fixture(autouse=True)
+def _bugzilla_env(monkeypatch):
+    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
+
+
+def _app() -> Starlette:
     return broker.build_app(
         broker.BrokerInputs(
-            bugzilla_api_url="https://bugzilla.example.com/rest",
-            **(bugzilla or {"bugzilla_api_key": "a" * 40}),
             phabricator=PhabricatorSettings(
                 url="https://phab.example.com", api_key=VALID_TOKEN
             ),
@@ -31,16 +35,12 @@ def test_inputs_embed_phabricator_config_from_flat_env_names(monkeypatch):
     # env_nested_max_split=1 splits only on the first underscore, so
     # PHABRICATOR_API_KEY lands on phabricator.api_key, not phabricator.api.key,
     # and flat fields keep binding to their own exact env names.
-    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
-    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
     monkeypatch.setenv("PHABRICATOR_URL", "https://phab.example.com")
     monkeypatch.setenv("PHABRICATOR_API_KEY", VALID_TOKEN)
     monkeypatch.setenv("PHABRICATOR_TIMEOUT_SECONDS", "15")
 
     inputs = broker.BrokerInputs()
 
-    assert inputs.bugzilla_api_url == "https://bugzilla.example.com/rest"
-    assert inputs.bugzilla_api_key == "bz-key"
     assert inputs.phabricator.url == "https://phab.example.com"
     assert inputs.phabricator.api_key == VALID_TOKEN
     assert inputs.phabricator.timeout_seconds == 15
@@ -48,8 +48,6 @@ def test_inputs_embed_phabricator_config_from_flat_env_names(monkeypatch):
 
 def test_inputs_require_phabricator_config(monkeypatch):
     # Fail at startup rather than serve tools that 401 on every call.
-    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
-    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
     monkeypatch.delenv("PHABRICATOR_URL", raising=False)
     monkeypatch.delenv("PHABRICATOR_API_KEY", raising=False)
 
@@ -73,16 +71,3 @@ def test_conduit_proxy_answers_where_the_agent_looks_for_it():
 
     assert resp.status_code == 403
     assert resp.json()["error_code"] == "ERR-CONDUIT-METHOD-NOT-ALLOWED"
-
-
-def test_a_run_with_a_proxy_token_needs_no_api_key():
-    _app(
-        bugzilla_proxy_url="https://proxy.example.com/rest",
-        bugzilla_proxy_token="a.signed.token",
-    )
-
-
-def test_a_proxy_token_without_a_url_stops_the_broker():
-    # Falling back to the API key would read outside the run's scope.
-    with pytest.raises(ValidationError, match="proxy_url is not"):
-        _app(bugzilla_api_key="a" * 40, bugzilla_proxy_token="a.signed.token")

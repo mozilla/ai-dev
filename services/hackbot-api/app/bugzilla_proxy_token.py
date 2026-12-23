@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app import gcs
 from app.config import settings
 
 log = logging.getLogger(__name__)
@@ -182,7 +183,7 @@ def _iam_client():
     return iam_credentials_v1.IAMCredentialsClient()
 
 
-def _sign_with_service_account(claims: dict[str, Any]) -> str:
+def _sign(claims: dict[str, Any]) -> str:
     """Have IAM sign these claims as this service's own identity.
 
     Needs `iam.serviceAccounts.signJwt` on the account being signed as, granted
@@ -191,20 +192,11 @@ def _sign_with_service_account(claims: dict[str, Any]) -> str:
     """
     response = _iam_client().sign_jwt(
         request={
-            "name": f"projects/-/serviceAccounts/{settings.bugzilla_proxy_token_service_account}",
+            "name": f"projects/-/serviceAccounts/{claims['iss']}",
             "payload": json.dumps(claims, separators=(",", ":")),
         }
     )
     return response.signed_jwt
-
-
-def is_configured() -> bool:
-    """True if this deployment can mint tokens at all.
-
-    False is legitimate during rollout: the broker then falls back to its own
-    Bugzilla credential, which is the way back if the proxy misbehaves.
-    """
-    return bool(settings.bugzilla_proxy_token_service_account)
 
 
 def token_lifetime(timeout_seconds: int) -> int:
@@ -241,9 +233,6 @@ def mint(
     ``timeout_seconds`` is the run's own execution timeout, which agents may
     set individually, so the token lasts as long as this run can.
     """
-    if not is_configured():
-        raise RuntimeError("no signing account configured")
-
     lifetime = token_lifetime(timeout_seconds)
 
     now = datetime.now(timezone.utc)
@@ -253,7 +242,7 @@ def mint(
 
     claims = {
         # The proxy checks this, and it names whose certificates verify it.
-        "iss": settings.bugzilla_proxy_token_service_account,
+        "iss": gcs.signing_account(),
         "aud": TOKEN_AUDIENCE,
         "sub": f"run:{run_id}",
         "jti": uuid4().hex,
@@ -266,7 +255,7 @@ def mint(
         "bugzilla": scope.resolve(inputs),
     }
 
-    return _sign_with_service_account(claims)
+    return _sign(claims)
 
 
 def broker_env_for(
@@ -283,18 +272,18 @@ def broker_env_for(
     The only thing the API sets on `broker`; `jobs.trigger_execution` refuses
     anything outside its allowlist.
 
-    Without a signing account the broker keeps its own credential, which is the
+    Without a proxy URL the broker keeps its own credential, which is the
     rollback path for public scopes. A confidential scope refuses instead:
     falling back would run it without the proxy, and so without the scope
     and containment it was declared with.
     """
     if scope is None:
         return {}
-    if not is_configured():
+    if not settings.bugzilla_proxy_url:
         if scope.confidential:
             raise RuntimeError(
-                f"agent {agent!r} has a confidential Bugzilla scope, but no "
-                "token signing account is configured, so its runs cannot start"
+                f"agent {agent!r} has a confidential Bugzilla scope, but "
+                "bugzilla_proxy_url is not set, so its runs cannot start"
             )
         return {}
     token = mint(
@@ -305,7 +294,10 @@ def broker_env_for(
         requested_by=requested_by,
         timeout_seconds=timeout_seconds,
     )
-    return {"BUGZILLA_PROXY_TOKEN": token}
+    return {
+        "BUGZILLA_PROXY_URL": settings.bugzilla_proxy_url,
+        "BUGZILLA_PROXY_TOKEN": token,
+    }
 
 
 # Convenience for registry entries: the shape phase 0 issues, where the proxy's
@@ -337,7 +329,6 @@ __all__ = [
     "PUBLIC_READ_SCOPE",
     "PUBLIC_READ_WITH_ATTACHMENTS",
     "broker_env_for",
-    "is_configured",
     "mint",
     "token_lifetime",
 ]

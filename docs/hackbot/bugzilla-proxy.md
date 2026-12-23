@@ -183,10 +183,12 @@ hour token lifetimes become uncomfortable.
 
 ### Client side
 
-`bugzilla-client` takes a `proxy_url` and a `proxy_token` beside the usual API key. With a
-token, every request goes to the proxy; links still point at Bugzilla. If the deployed
-service sits behind IAM invoker auth, the client also needs to attach a Google ID token for
-the proxy's audience, which it does not do yet.
+Brokers call `hackbot_runtime.bugzilla.bugzilla_client()`, the one place that knows about the
+proxy. Given a proxy URL and token, it returns the usual client with the proxy's URL as the
+base and the token as the key; links still point at Bugzilla. Over HTTPS it also sends a
+Google ID token for the proxy in `Authorization`, which Cloud Run checks before the proxy
+sees the request. That identity belongs to the job's service account, which the agent
+container shares, so it only lets a request in: the scoped token is what limits it.
 
 `agent_tools/bugzilla.py` already renders proxy codes 101 (endpoint not exposed) and 102
 (access denied) as structured `ToolError`s, so agents already know how to handle a bug
@@ -194,17 +196,16 @@ falling outside scope. No tool or context change is needed.
 
 ### Switching an agent over
 
-The token is the switch, so agents, hackbot-api and the proxy can ship in any order:
+The switch is `BUGZILLA_PROXY_URL` on hackbot-api. While it is unset nothing is minted, and
+every broker reads Bugzilla directly with its own key, so agents, hackbot-api and the proxy
+can ship in any order and an agent can declare its `bugzilla_scope` early.
 
-| Broker has                             | It reads Bugzilla                                  |
-| -------------------------------------- | -------------------------------------------------- |
-| no token (with or without a proxy URL) | directly, with its own key, as before              |
-| a token and `BUGZILLA_PROXY_URL`       | through the proxy, within the token's scope        |
-| a token but no URL                     | not at all: it stops, rather than ignore the scope |
+Once it is set, each run of an agent with a scope gets the URL and its token together, and
+its broker reads through the proxy. Unsetting it switches back. A broker given only one of
+the two stops, rather than read with its own key and ignore the scope.
 
-An agent's `bugzilla_scope` can be declared early too, since hackbot-api mints nothing until
-`BUGZILLA_PROXY_TOKEN_SERVICE_ACCOUNT` is set. To switch, deploy the proxy, give the
-broker `BUGZILLA_PROXY_URL`, then set that variable. Unsetting it switches back.
+Before setting it, deploy the proxy with hackbot-api's account as `TOKEN_ISSUER`, and give
+the agent jobs' service account `roles/run.invoker` on it.
 
 ### Running an agent locally
 
@@ -435,11 +436,10 @@ Not yet done in this phase, in order:
 1. Deploy the Cloud Run service and its IAM, and set `token_issuer` to hackbot-api's
    service account email.
 2. Test it against real BMO traffic with a hand-minted token.
-3. Attach a Google ID token in `bugzilla-client`, if the service requires one.
-4. **Then** [switch `bug-fix` over](#switching-an-agent-over).
+3. **Then** [switch `bug-fix` over](#switching-an-agent-over).
 
-Because onboarding is opt-in per agent and minting is skipped entirely when no signing
-account is configured, the rollback at every step is to stop minting rather than to revert code.
+Because onboarding is opt-in per agent and minting is skipped entirely when
+`BUGZILLA_PROXY_URL` is unset, the rollback at every step is to stop minting rather than to revert code.
 
 Deliberately deferred out of phase 0: content filtering (a token asking for `remove` or
 `llm` is refused rather than served unfiltered), full upstream query rewriting (a

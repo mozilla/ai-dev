@@ -11,7 +11,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from app import bugzilla_proxy_token, jobs
+from app import bugzilla_proxy_token, gcs, jobs
 from app.agents import AgentSpec
 from app.bugzilla_proxy_token import (
     PUBLIC_READ_SCOPE,
@@ -119,20 +119,6 @@ class TestMint:
         # proxy reads the same as an empty one.
         assert all(not g.get("anchor", {}).get("groups") for g in claim["grants"])
 
-    def test_minting_without_an_account_is_an_error(self, monkeypatch):
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", None, raising=False
-        )
-        with pytest.raises(RuntimeError, match="no signing account"):
-            bugzilla_proxy_token.mint(
-                timeout_seconds=TIMEOUT,
-                run_id="abc",
-                agent="a",
-                scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
-                requested_by=None,
-            )
-
 
 class TestScopeTemplates:
     def test_the_run_bug_is_substituted_into_the_anchor(
@@ -223,9 +209,7 @@ class TestBrokerEnv:
         )
 
     def test_an_unconfigured_deployment_falls_back_silently(self, monkeypatch):
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", None, raising=False
-        )
+        monkeypatch.setattr(settings, "bugzilla_proxy_url", None)
         assert (
             bugzilla_proxy_token.broker_env_for(
                 timeout_seconds=TIMEOUT,
@@ -240,9 +224,7 @@ class TestBrokerEnv:
 
     def test_a_confidential_scope_refuses_to_fall_back(self, monkeypatch):
         """Falling back would run it without the proxy's scope and containment."""
-        monkeypatch.setattr(
-            settings, "bugzilla_proxy_token_service_account", None, raising=False
-        )
+        monkeypatch.setattr(settings, "bugzilla_proxy_url", None)
         confidential = BugzillaScope(
             grants=(
                 {
@@ -272,7 +254,10 @@ class TestBrokerEnv:
             inputs=Inputs(),
             requested_by=None,
         )
-        assert set(env) == {"BUGZILLA_PROXY_TOKEN"}
+        assert env["BUGZILLA_PROXY_URL"] == PROXY_URL
+        assert decode(env["BUGZILLA_PROXY_TOKEN"])["sub"] == "run:abc"
+        # Everything it sends must be allowed onto the broker.
+        assert set(env) <= jobs._BROKER_ENV_ALLOWLIST
 
 
 class TestBrokerOverrideAllowlist:
@@ -343,15 +328,15 @@ class TestBrokerOverrideAllowlist:
         assert overrides["broker"] == {"BUGZILLA_PROXY_TOKEN": "tok"}
 
 
+PROXY_URL = "https://proxy.example.run.app/rest"
 SERVICE_ACCOUNT = "hackbot-api@example-project.iam.gserviceaccount.com"
 
 
 @pytest.fixture
 def signing_account(monkeypatch):
     """Deployed mode: sign as the service's own identity, no key material."""
-    monkeypatch.setattr(
-        settings, "bugzilla_proxy_token_service_account", SERVICE_ACCOUNT, raising=False
-    )
+    monkeypatch.setattr(settings, "bugzilla_proxy_url", PROXY_URL)
+    monkeypatch.setattr(gcs, "signing_account", lambda: SERVICE_ACCOUNT)
     return SERVICE_ACCOUNT
 
 
@@ -414,9 +399,6 @@ class TestServiceAccountSigning:
         )
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["iss"] == SERVICE_ACCOUNT
-
-    def test_a_configured_account_is_enough_to_mint(self, signing_account):
-        assert bugzilla_proxy_token.is_configured()
 
 
 class TestLifetimeCeiling:

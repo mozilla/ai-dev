@@ -151,17 +151,11 @@ class Settings(BaseSettings):
     external_api_key: str = ""
     allowed_service_accounts: list[str] = []
 
-    # Per-run Bugzilla capability tokens (see app/bugzilla_proxy_token.py). IAM signs as
-    # `bugzilla_proxy_token_service_account`, this service's own identity, and the proxy
-    # verifies against the certificates Google publishes for it, so no key
-    # material is exchanged. Set the proxy's `token_issuer` to the same value.
-    # Unset, no token is minted and brokers keep their own Bugzilla credential, so this
-    # is also the switch that moves agents with a `bugzilla_scope` onto the proxy. Set
-    # it only once the proxy is deployed and those agents' brokers have its URL.
-    #
-    # The audience is a constant in bugzilla_proxy_token.py, not a setting:
-    # an audience pointing at Google would mint an impersonation credential.
-    bugzilla_proxy_token_service_account: str | None = None
+    # The REST API base of `bugzilla-proxy`. Setting it is what moves agents with a
+    # `bugzilla_scope` onto the proxy: each of their runs then gets this URL and a token
+    # signed as this service's own account (see app/bugzilla_proxy_token.py), which must
+    # be the proxy's `token_issuer`. Unset, their brokers keep their own Bugzilla key.
+    bugzilla_proxy_url: str | None = None
     # How far past the job timeout the token stays valid. A run that outlives
     # its token fails in a way that looks nothing like the cause.
     bugzilla_proxy_token_grace_seconds: int = 15 * 60

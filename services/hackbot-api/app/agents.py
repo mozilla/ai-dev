@@ -50,8 +50,8 @@ class AgentSpec:
     # token for `bugzilla-proxy` and handed to the broker container. None means
     # the broker falls back to its own Bugzilla credential.
     #
-    # Takes effect only where `bugzilla_proxy_token_service_account` is set. Until
-    # then no token is minted, so an agent can declare its scope before the proxy
+    # Takes effect only where `bugzilla_proxy_url` is set. Until then no token is
+    # minted, so an agent can declare its scope before the proxy
     # is deployed. See docs/hackbot/bugzilla-proxy.md.
     bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`

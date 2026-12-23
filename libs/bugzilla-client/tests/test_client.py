@@ -7,7 +7,6 @@ import httpx
 import pytest
 from bugzilla_client import BugzillaClient, BugzillaError, BugzillaSettings
 from bugzilla_client import client as client_module
-from pydantic import ValidationError
 from tenacity import wait_none
 
 
@@ -22,7 +21,7 @@ async def bugzilla(monkeypatch):
     """Build a client whose HTTP calls are answered by ``handler``, not the network."""
     clients: list[BugzillaClient] = []
 
-    def make(handler, **settings) -> BugzillaClient:
+    def make(handler, auth=None, **settings) -> BugzillaClient:
         real_async_client = httpx.AsyncClient
 
         def fake_async_client(**kwargs):
@@ -30,7 +29,7 @@ async def bugzilla(monkeypatch):
 
         monkeypatch.setattr(client_module.httpx, "AsyncClient", fake_async_client)
         settings.setdefault("api_key", VALID_KEY)
-        client = BugzillaClient(BugzillaSettings(**settings))
+        client = BugzillaClient(BugzillaSettings(**settings), auth=auth)
         clients.append(client)
         return client
 
@@ -128,44 +127,26 @@ async def test_sends_auth_headers_and_uses_rest_base(bugzilla):
     assert request.headers["User-Agent"].startswith("Bugbug-BugzillaClient/")
 
 
-async def test_a_proxy_token_sends_requests_to_the_proxy(bugzilla):
-    handler, requests = _recorder(httpx.Response(200, json={"bugs": []}))
+async def test_links_can_point_at_another_site(bugzilla):
+    handler, _ = _recorder()
     client = bugzilla(
         handler,
-        proxy_url="https://proxy.example.com/rest/",
-        proxy_token="a.signed.token",
-        edge_key="edge",
+        api_url="https://api.example.com/rest",
+        site_url="https://bugzilla.example.com/",
     )
 
-    await client.bugs.get([1])
+    assert client.bug_url(1) == "https://bugzilla.example.com/show_bug.cgi?id=1"
+
+
+async def test_auth_is_applied_to_every_request(bugzilla):
+    handler, requests = _recorder(httpx.Response(200, json={"version": "1"}))
+    client = bugzilla(handler, auth=httpx.BasicAuth("user", "password"))
+
+    await client.request("GET", "version")
 
     (request,) = requests
-    assert str(request.url) == "https://proxy.example.com/rest/bug?id=1"
-    assert request.headers["X-Bugzilla-API-Key"] == "a.signed.token"
-    assert "Mozilla-Edge-Key" not in request.headers
-    # Links still go to Bugzilla, not to the proxy.
-    assert client.bug_url(1) == "https://bugzilla.mozilla.org/show_bug.cgi?id=1"
-
-
-async def test_a_proxy_url_alone_changes_nothing(bugzilla):
-    # So the URL can be deployed before any run has a token.
-    handler, requests = _recorder(httpx.Response(200, json={"bugs": []}))
-    client = bugzilla(handler, proxy_url="https://proxy.example.com/rest")
-
-    await client.bugs.get([1])
-
-    (request,) = requests
-    assert request.url.host == "bugzilla.mozilla.org"
+    assert request.headers["Authorization"].startswith("Basic ")
     assert request.headers["X-Bugzilla-API-Key"] == VALID_KEY
-
-
-def test_a_credential_is_required():
-    BugzillaSettings(proxy_url="https://proxy.example.com/rest", proxy_token="t")
-    with pytest.raises(ValidationError, match="api_key or proxy_token"):
-        BugzillaSettings()
-    # Using the key here would ignore the scope the token was meant to impose.
-    with pytest.raises(ValidationError, match="proxy_url is not"):
-        BugzillaSettings(api_key=VALID_KEY, proxy_token="t")
 
 
 async def test_context_manager_closes_client():
