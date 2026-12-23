@@ -168,10 +168,32 @@ class TestDefaultDeny:
         assert response.status_code == 404
         assert response.json()["code"] == 101
 
-    def test_writes_are_refused(self, client, mint, public_scope):
-        response = client.post("/rest/bug", headers=auth(mint(public_scope)))
+    @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+    def test_writes_are_refused_and_audited(
+        self, client, mint, public_scope, upstream, caplog, method
+    ):
+        with caplog.at_level(logging.INFO, "bugzilla_proxy.routers.rest"):
+            response = client.request(
+                method, "/rest/bug/100", headers=auth(mint(public_scope))
+            )
         assert response.status_code == 405
         assert response.json()["code"] == 101
+        assert upstream.calls == []
+        [line] = caplog.messages
+        assert line.startswith("audit deny run=11111111-")
+        assert line.endswith(f" endpoint=bug/100 method={method} reason=read_only")
+
+    def test_a_write_with_a_bad_token_gets_the_same_answer(
+        self, client, mint, public_scope, caplog
+    ):
+        """And no audit line, since the run it names cannot be trusted."""
+        with caplog.at_level(logging.INFO, "bugzilla_proxy.routers.rest"):
+            refused = client.post("/rest/bug", headers=auth("not-a-token"))
+        assert any(m.startswith("Rejected POST to bug") for m in caplog.messages)
+        assert not any(m.startswith("audit") for m in caplog.messages)
+        valid = client.post("/rest/bug", headers=auth(mint(public_scope)))
+        assert refused.status_code == valid.status_code == 405
+        assert refused.json() == valid.json()
 
     def test_nothing_reaches_upstream_when_denied(
         self, client, mint, public_scope, upstream

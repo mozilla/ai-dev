@@ -475,10 +475,23 @@ async def rest(path: str, request: Request) -> Response:
     methods=["POST", "PUT", "PATCH", "DELETE"],
     include_in_schema=False,
 )
-async def rest_write(path: str) -> JSONResponse:
+async def rest_write(path: str, request: Request) -> JSONResponse:
     """Writes never reach upstream.
 
     Agents change the world through recorded actions, applied by hackbot-api
-    after a run is known good.
+    after a run is known good. The answer is the same with or without a valid
+    token, which is read only to log which run tried.
     """
+    try:
+        scope = await _authenticate(request)
+    except TokenError as exc:
+        log.warning("Rejected %s to %s: %s", request.method, path, exc)
+    else:
+        audit(
+            scope,
+            "deny",
+            endpoint=path.strip("/"),
+            method=request.method,
+            reason="read_only",
+        )
     return error(CODE_NOT_EXPOSED, "This proxy is read-only.", status_code=405)
