@@ -375,6 +375,11 @@ async def attachment(request: Request, scope: Scope, attachment_id: int) -> Resp
     # Cleared. Relayed unparsed, so what keeps the body to this one attachment
     # is the parameter allowlist: `ids` and `attachment_ids`, which would add
     # others, are refused above.
+    #
+    # So an attachment made private since the read above is still served.
+    # Accepted: checking this response too would mean holding it in memory, the
+    # gap is far shorter than the time a bug's decision is cached, and without a
+    # private grant the key reads as an account in no groups, which BMO refuses.
     response = await upstream.open_stream(path, params)
     if response.status_code >= 400:
         await response.aclose()
