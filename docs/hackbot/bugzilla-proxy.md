@@ -434,8 +434,9 @@ The proxy's error policy follows from the same review:
 
 Not yet done in this phase, in order:
 
-1. Deploy the Cloud Run service and its IAM, and set `token_issuer` to hackbot-api's
-   service account email.
+1. Deploy the Cloud Run service and its IAM: `hackbot/tf/modules/resources/bugzilla-proxy.tf`
+   in webservices-infra, to dev and stage only until `bugzilla_proxy_in_prod` is set there.
+   The first release to an environment also sets `BUGZILLA_PROXY_URL` on its hackbot-api.
 2. Test it against real BMO traffic with a hand-minted token.
 3. **Then** [switch `bug-fix` over](#switching-an-agent-over).
 

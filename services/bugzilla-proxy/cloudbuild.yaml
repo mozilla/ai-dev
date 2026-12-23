@@ -1,0 +1,112 @@
+# Release bugzilla-proxy: build it and deploy it to one environment.
+#
+# Two triggers (webservices-infra, hackbot/tf/modules/resources/build.tf) run
+# this, telling it which environment in _ENV:
+#   stage-bugzilla-proxy  a push to the default branch touching
+#                         services/bugzilla-proxy/VERSION. Deploys only
+#                         if its version isn't the one stage runs; run by hand, it
+#                         deploys regardless.
+#   dev-bugzilla-proxy    a push to dev/services/bugzilla-proxy or
+#                         dev/services/bugzilla-proxy/<anything>. Deploys to dev,
+#                         always.
+# Prod is a separate promotion: a stage release only asks prod to follow
+# (Promote), and prod's own triggers promote it. Off while the proxy is
+# nonprod only (webservices-infra, bugzilla-proxy.tf).
+#
+# `release-plan` decides whether to release, `release` writes its deployment
+# record and `spacelift-apply` applies the environment's Terraform, which puts
+# the recorded image on, waiting for it.
+#
+# Cloud Build reads every `$NAME` as a substitution, and MUST_MATCH fails the
+# build on unknown ones, so shell variables below are written `$$name`.
+
+steps:
+  # Builds of one trigger deploy to one environment: take turns. The wait
+  # allows for an older build's own work; the timeout is that plus this one's.
+  - id: Wait
+    name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+    entrypoint: bash
+    args:
+      - -c
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy wait-turn "$BUILD_ID" --project "$PROJECT_ID" --location "$LOCATION" --timeout 3600
+
+  # /workspace/plan.txt: "name version previous-commit - -", or empty when
+  # there is nothing to release (every step below then does nothing).
+  - id: Plan
+    name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+    entrypoint: bash
+    # The tool reads these from the environment: in a command, a run by hand's
+    # unresolved pusher ("$(push.pusher.name)") would run as a command.
+    env:
+      - BRANCH_NAME=$BRANCH_NAME
+      - PUSHER=${_PUSHER}
+    args:
+      - -c
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy release-plan services/bugzilla-proxy --env "${_ENV}" --output /workspace/plan.txt
+
+  - id: Build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        read -r _ version _ < /workspace/plan.txt || exit 0
+        image="${_AR_HOSTNAME}/${_AR_PROJECT_ID}/${_AR_REPOSITORY}/bugzilla-proxy:$COMMIT_SHA"
+        docker build --no-cache -f services/bugzilla-proxy/Dockerfile \
+          --label "org.opencontainers.image.version=$$version" \
+          --label "org.opencontainers.image.revision=$COMMIT_SHA" \
+          --label "org.opencontainers.image.created=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          -t "$$image" .
+        docker push "$$image"
+        docker inspect --format='{{index .RepoDigests 0}}' "$$image" > /workspace/bugzilla-proxy.digest
+
+  # Services have no shape gate: their infrastructure is written by hand in
+  # webservices-infra and changes there first.
+  - id: Release
+    name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+    entrypoint: bash
+    # Recorded as deployed_by: whoever pushed, or the build when the trigger
+    # is run by hand. Substitutions aren't in a step's environment otherwise.
+    env:
+      - GITHUB_ACTOR=${_PUSHER}
+      - BUILD_ID=$BUILD_ID
+    args:
+      - -c
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy release --env "${_ENV}" --plan /workspace/plan.txt --digests /workspace
+
+  # Apply the environment's Terraform through Spacelift: this is what deploys,
+  # putting on the images the records just written name.
+  - id: Apply
+    name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+    entrypoint: bash
+    args:
+      - -c
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy spacelift-apply --stack "${_SPACELIFT_STACK_ID}" --api-key-id "${_SPACELIFT_API_KEY_ID}" --plan /workspace/plan.txt
+
+  # A stage release asks prod to promote what it released (prod's own
+  # triggers take it from there; webservices-infra, promotion.tf). Only stage's
+  # trigger passes the topic, and only once the proxy is deployed to prod;
+  # empty, this does nothing.
+  - id: Promote
+    name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+    entrypoint: bash
+    args:
+      - -c
+      - uv run --frozen --package hackbot-deploy python -m hackbot_deploy request-promotions --plan /workspace/plan.txt --topic "${_PROMOTION_TOPIC}" --revision "$COMMIT_SHA"
+
+# _ENV is set by each trigger; _PUSHER from the push event, empty when run
+# any other way. _PROMOTION_TOPIC is empty unless stage's trigger passes
+# it, and Promote then does nothing.
+substitutions:
+  _ENV: stage
+  _PUSHER: ""
+  _PROMOTION_TOPIC: ""
+
+timeout: 5400s
+
+options:
+  substitutionOption: MUST_MATCH
+  logging: CLOUD_LOGGING_ONLY
