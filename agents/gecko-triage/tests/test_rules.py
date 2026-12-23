@@ -605,6 +605,13 @@ KEY_PHRASES = (
         "If that assignee has an @mozilla.com email, needinfo that email in place of "
         "the commit email.",
     ),
+    # Needinfos, from the attribute audit.
+    ("workflow.md", "where the bug data shows it, says that they are away"),
+    (
+        "workflow.md",
+        "When the comment names a change as the probable cause, needinfo the author "
+        "of that change, found as the commit author paragraph below says",
+    ),
 )
 
 

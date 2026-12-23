@@ -269,6 +269,11 @@ Needinfo the reporter and the other people who confirmed the problem in the comm
 Needinfo at most three people, and nobody who already has an open needinfo. The
 `needinfo` flag needs the full email address.
 
+Never needinfo a person whose Bugzilla name, where the bug data shows it, says that they
+are away, for example "away until", "PTO", "on leave" or "not reading bugmail". This
+applies to every needinfo in this section: the reporter, a developer, an expert and a
+commit author. Ask the next person that this section allows, or nobody.
+
 When someone already works on the bug, needinfo nobody to confirm or to take it. A
 developer works on it when they wrote that a fix is in progress, or when they attached a
 patch. A developer or a listed expert also works on it when they lead the analysis, as
@@ -287,7 +292,10 @@ Needinfo a developer only in these cases. On a move, needinfo the target team's
 developer, unless someone already works on the bug. With or without a move, you may
 needinfo a listed expert when the bug is in the expert's area and the condition holds.
 You may needinfo the commit author that the code history names, for a restricted
-regressor (step 3) or under "No matching expert".
+regressor (step 3) or under "No matching expert". When the comment names a change as the
+probable cause, needinfo the author of that change, found as the commit author paragraph
+below says, in place of a listed expert or another developer of the area. On a move, the
+author also takes the place of the target team's developer.
 
 On a move to another component, needinfo a developer of that component, so the team that
 owns the code sees the bug. Skip it when someone already works on the bug. Find them
@@ -295,10 +303,11 @@ from the recent changes to the code at fault or the component's triage owner. Us
 an email you read in Bugzilla data (the bug, its history, a component's triage owner,
 the bug that changed the code): an hg or git author address is often not a Bugzilla
 login, and an unknown requestee makes Bugzilla refuse the whole update. Ask them
-politely in the comment. Two exceptions use a commit author's email from the
-`mozilla_vcs` tools: the author of a restricted regressor (step 3), and the developer
-that the history names when no expert's area matches. Such a run never applies by
-itself: a person checks that the email is a Bugzilla login.
+politely in the comment. Three exceptions use a commit author's email from the
+`mozilla_vcs` tools: the author of a restricted regressor (step 3), the author of the
+probable-cause change, and the developer that the history names when no expert's area
+matches. Such a run never applies by itself: a person checks that the email is a Bugzilla
+login.
 
 When you needinfo a commit author, use their @mozilla.com Bugzilla account when they
 have one. When the commit email is not @mozilla.com, read the bug that the commit message
