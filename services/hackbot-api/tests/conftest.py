@@ -104,6 +104,8 @@ class FakeSession:
         self.existing_account = None
         self.conflict = False
         self.statements: list = []
+        # Rows a handler adds through the ORM, such as a run's attachments.
+        self.rows: list = []
         self.commits = 0
         self.rollbacks = 0
 
@@ -145,6 +147,9 @@ class FakeSession:
         if Run.__table__ in stmt.columns_clause_froms:
             return _Result(self.matches)
         return _Result([])
+
+    def add(self, row):
+        self.rows.append(row)
 
     async def commit(self):
         self.commits += 1

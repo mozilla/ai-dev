@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import Response
 from hackbot_client import HackbotClient
-from pydantic import BeforeValidator, StringConstraints
+from pydantic import BaseModel, BeforeValidator, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,12 +26,13 @@ from app.agents import (
 from app.auth import require_api_key
 from app.config import settings
 from app.database.connection import get_db
-from app.database.models import Account, Run, RunAction
+from app.database.models import Account, Run, RunAction, RunAttachment
 from app.hackbot_client import get_hackbot_client
 from app.jobs import ExecutionStatus
 from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
+    AttachmentInputs,
     BugRun,
     BugRuns,
     Identity,
@@ -256,9 +257,18 @@ async def create_run(
             status_code=status.HTTP_200_OK,
         )
 
-    # Publishes the claim to the other API instances before this request does
-    # anything slow.
-    await db.commit()
+    # Stored before the commit, so a run is never saved without its files.
+    stored = await _store_attachments(inputs, run_id)
+    for attachment in stored:
+        db.add(attachment)
+
+    # Publishes the claim to the other API instances before this request starts
+    # the run.
+    try:
+        await db.commit()
+    except BaseException:
+        await gcs.delete_input_attachments([attachment.key for attachment in stored])
+        raise
 
     try:
         if batch_spec is not None:
@@ -282,6 +292,7 @@ async def create_run(
             "HACKBOT_RUNNER": inputs.runner,
             **input_env,
             **(await _parent_artifacts_env(parent)),
+            **(await _input_attachments_env(stored, timeout)),
         }
         if batch_spec is not None:
             images = await registry.deployed_images(agent.name)
@@ -328,6 +339,50 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
         settings.job_execution_timeout_seconds,
     )
     return {"PARENT_ARTIFACTS": json.dumps(urls)}
+
+
+async def _store_attachments(
+    inputs: BaseModel, run_id: uuid.UUID
+) -> list[RunAttachment]:
+    if not isinstance(inputs, AttachmentInputs):
+        return []
+    stored: list[RunAttachment] = []
+    try:
+        for name, attachment in inputs.attachments.items():
+            key = gcs.input_attachment_key(str(run_id), name)
+            await gcs.upload_input_attachment(
+                key, attachment.content, attachment.content_type
+            )
+            stored.append(
+                RunAttachment(
+                    run_id=run_id,
+                    name=name,
+                    bucket=settings.inputs_bucket,
+                    key=key,
+                    content_type=attachment.content_type,
+                    size=len(attachment.content),
+                )
+            )
+    except Exception as exc:
+        await gcs.delete_input_attachments([attachment.key for attachment in stored])
+        log.exception("Failed to store input attachments for run %s", run_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to store input attachments",
+        ) from exc
+    return stored
+
+
+async def _input_attachments_env(
+    stored: list[RunAttachment], timeout_seconds: int
+) -> dict[str, str]:
+    if not stored:
+        return {}
+    urls = await gcs.generate_input_attachment_download_urls(
+        {attachment.name: attachment.key for attachment in stored},
+        timeout_seconds + settings.signed_policy_grace_seconds,
+    )
+    return {"INPUT_ATTACHMENTS": json.dumps(urls)}
 
 
 @router.get("/runs")

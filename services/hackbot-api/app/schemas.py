@@ -1,3 +1,6 @@
+import base64
+import binascii
+import json
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
@@ -7,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StringConstraints,
     model_validator,
 )
@@ -95,6 +99,55 @@ class AgentInputs(BaseModel):
     runner: str = Field(
         default="default", pattern=r"^[a-z](-?[a-z0-9])*$", max_length=20
     )
+
+
+# Each name becomes a file name in the agent's folder.
+AttachmentName = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?$"
+    ),
+]
+
+MAX_INPUT_ATTACHMENTS = 10
+
+
+class InlineAttachment(BaseModel):
+    """A file sent with the run. Its data is stored in GCS, not with the inputs."""
+
+    source: Literal["inline"]
+    encoding: Literal["text", "json", "base64"]
+    content_type: str
+    data: Any = Field(exclude=True)
+    _content: bytes = PrivateAttr(b"")
+
+    @model_validator(mode="after")
+    def _decode(self) -> "InlineAttachment":
+        if self.encoding == "json":
+            self._content = json.dumps(self.data).encode()
+        elif not isinstance(self.data, str):
+            raise ValueError(f"{self.encoding} data must be a string")
+        elif self.encoding == "text":
+            self._content = self.data.encode()
+        else:
+            try:
+                self._content = base64.b64decode(self.data, validate=True)
+            except binascii.Error as exc:
+                raise ValueError("data is not valid base64") from exc
+        return self
+
+    @property
+    def content(self) -> bytes:
+        return self._content
+
+
+class AttachmentInputs(BaseModel):
+    """Inputs for agents that accept files next to their env var inputs."""
+
+    attachments: Annotated[
+        dict[AttachmentName, InlineAttachment],
+        Field(max_length=MAX_INPUT_ATTACHMENTS),
+    ] = {}
 
 
 class ArtifactRef(BaseModel):
@@ -326,7 +379,7 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
-class TestPlanGeneratorInputs(AgentInputs):
+class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
     feature_description: str
     test_scope: str

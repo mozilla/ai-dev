@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import datetime
 import json
 import logging
@@ -8,6 +9,7 @@ from functools import lru_cache
 from typing import Any
 
 import google.auth
+from google.api_core.exceptions import NotFound
 from google.auth import impersonated_credentials
 from google.auth.transport.requests import Request as AuthRequest
 from google.cloud import storage
@@ -245,4 +247,63 @@ async def generate_artifact_download_url(
         run_id,
         artifact_name,
         expiration_seconds,
+    )
+
+
+def _inputs_bucket() -> storage.Bucket:
+    if not settings.inputs_bucket:
+        raise RuntimeError("inputs_bucket not configured")
+    return _client().bucket(settings.inputs_bucket)
+
+
+def input_attachment_key(run_id: str, name: str) -> str:
+    return f"{run_id}/{name}"
+
+
+def _upload_input_attachment_sync(key: str, content: bytes, content_type: str) -> None:
+    _inputs_bucket().blob(key).upload_from_string(content, content_type=content_type)
+
+
+async def upload_input_attachment(key: str, content: bytes, content_type: str) -> None:
+    await asyncio.to_thread(_upload_input_attachment_sync, key, content, content_type)
+
+
+def _delete_input_attachments_sync(keys: list[str]) -> None:
+    bucket = _inputs_bucket()
+    for key in keys:
+        with contextlib.suppress(NotFound):
+            bucket.delete_blob(key)
+
+
+async def delete_input_attachments(keys: list[str]) -> None:
+    """Delete stored files a run won't use. Logs rather than raises."""
+    if not keys:
+        return
+    try:
+        await asyncio.to_thread(_delete_input_attachments_sync, keys)
+    except Exception:
+        log.warning("Failed to delete input attachments %s", keys, exc_info=True)
+
+
+def _generate_input_attachment_download_urls_sync(
+    keys: dict[str, str], expiration_seconds: int
+) -> dict[str, str]:
+    bucket = _inputs_bucket()
+    return {
+        name: bucket.blob(key).generate_signed_url(
+            version="v4",
+            expiration=datetime.timedelta(seconds=expiration_seconds),
+            method="GET",
+            credentials=_signing_credentials(),
+        )
+        for name, key in keys.items()
+    }
+
+
+async def generate_input_attachment_download_urls(
+    keys: dict[str, str], expiration_seconds: int
+) -> dict[str, str]:
+    """Signed GET URLs for a run's attachments, by name."""
+    return await asyncio.to_thread(
+        _generate_input_attachment_download_urls_sync, keys, expiration_seconds
     )
