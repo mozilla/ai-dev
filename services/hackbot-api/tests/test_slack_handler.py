@@ -74,6 +74,7 @@ async def test_a_reply_is_posted_in_its_thread(monkeypatch):
         {"channel": "C1", "thread_ts": "1700000000.000100", "text": "done"}, _ctx()
     )
     assert client.calls[0]["thread_ts"] == "1700000000.000100"
+    assert client.calls[0]["metadata"]["event_type"] == "reply_posted"
 
 
 async def test_a_slack_error_is_not_a_delivered_message(monkeypatch):
