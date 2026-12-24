@@ -8,12 +8,14 @@ GCS/Cloud Run collaborators are monkeypatched and the DB session is the shared
 `FakeSession`, so no GCP or Postgres is needed.
 """
 
+import dataclasses
 import json
 import uuid
 from types import SimpleNamespace
 
 import pytest
 from app import batch, gcs, jobs, registry
+from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
 from app.database.models import Account
 from app.schemas import IdentityProvider, RunStatus
@@ -299,6 +301,7 @@ def _parent(**fields):
         "agent": "test-repair",
         "status": RunStatus.succeeded.value,
         "artifacts": [],
+        "scope": {},
     }
     return SimpleNamespace(run_id=uuid.uuid4(), **{**defaults, **fields})
 
@@ -605,3 +608,43 @@ def test_a_batch_run_with_no_fitting_images_fails_visibly(
     assert db.added.status == RunStatus.failed.value
     assert "has no deployed images" in db.added.error
     assert submitted == []
+
+
+# --- scope ---
+
+
+def _allow_groups(monkeypatch, agent_name, *groups):
+    spec = dataclasses.replace(
+        AGENT_REGISTRY[agent_name], allowed_bugzilla_groups=frozenset(groups)
+    )
+    monkeypatch.setitem(AGENT_REGISTRY, agent_name, spec)
+
+
+def test_a_run_of_an_agent_allowed_no_groups_has_an_empty_scope(client, db):
+    _create(client)
+
+    assert db.added.scope == {}
+
+
+def test_a_run_saves_its_agents_allowed_groups_as_its_scope(client, db, monkeypatch):
+    _allow_groups(monkeypatch, "bug-fix", "core-security", "a-group")
+
+    _create(client)
+
+    assert db.added.scope == {
+        "bugzilla": {"groups": ["a-group", "core-security"], "bug_ids": []}
+    }
+
+
+def test_a_chained_run_adds_its_parents_scope_to_its_own(client, db, monkeypatch):
+    _allow_groups(monkeypatch, "test-repair-fix", "own-group")
+    parent = _parent(
+        scope={"bugzilla": {"groups": ["parent-group"], "bug_ids": [7, 3]}}
+    )
+
+    resp, _ = _chain(client, db, monkeypatch, parent)
+
+    assert resp.status_code == 201, resp.text
+    assert db.added.scope == {
+        "bugzilla": {"groups": ["own-group", "parent-group"], "bug_ids": [3, 7]}
+    }
