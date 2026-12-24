@@ -546,6 +546,12 @@ class TestTemplateValidation:
 
         assert BugzillaScope(grants=(private,), confidential=True).grants[0].is_private
 
+    def test_a_metadata_grant_may_only_read_bugs(self):
+        """The proxy refuses such a token, so the service must not start with it."""
+        with pytest.raises(ValidationError, match="metadata grant"):
+            Grant(tier="metadata", endpoints=("bug", "bug/*/comment"))
+        assert Grant(tier="metadata", endpoints=("bug",))
+
     @pytest.mark.parametrize(
         "rule",
         [

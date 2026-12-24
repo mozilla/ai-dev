@@ -23,6 +23,7 @@ from bugzilla_proxy.tokens import (
     CERTS_URL_TEMPLATE,
     IMPLEMENTED_FILTER_MODES,
     KNOWN_ENDPOINTS,
+    METADATA_ENDPOINTS,
     SCOPE_KEYS,
     TOKEN_AUDIENCE,
     KeySourceUnavailable,
@@ -91,6 +92,13 @@ class TestParseScope:
     def test_a_grant_needs_at_least_one_endpoint(self):
         grant = {"tier": "full", "anchor": {}, "endpoints": []}
         with pytest.raises(TokenError, match="at least one endpoint"):
+            parse_scope(claims({"grants": [grant]}))
+
+    @pytest.mark.parametrize("endpoint", sorted(KNOWN_ENDPOINTS - {"bug"}))
+    def test_a_metadata_grant_reads_nothing_but_bugs(self, endpoint):
+        """The other endpoints would serve content the tier is meant to hide."""
+        grant = {"tier": "metadata", "anchor": {}, "endpoints": ["bug", endpoint]}
+        with pytest.raises(TokenError, match="metadata grant"):
             parse_scope(claims({"grants": [grant]}))
 
     def test_an_unknown_tier_is_refused(self):
@@ -474,6 +482,7 @@ class TestCrossServiceContract:
             ("Tier", TIERS),
             ("FilterMode", IMPLEMENTED_FILTER_MODES),
             ("STRUCTURAL_RULES", STRUCTURAL_RULES),
+            ("METADATA_ENDPOINTS", METADATA_ENDPOINTS),
         ],
     )
     def test_the_scope_vocabulary_matches(self, name, accepted):

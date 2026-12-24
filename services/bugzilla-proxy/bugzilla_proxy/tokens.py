@@ -22,6 +22,7 @@ import jwt
 from bugzilla_proxy.config import Settings
 from bugzilla_proxy.scope import (
     STRUCTURAL_RULES,
+    TIER_METADATA,
     TIERS,
     Grant,
     Scope,
@@ -41,6 +42,10 @@ KNOWN_ENDPOINTS = frozenset(
         "bug/attachment/*",
     }
 )
+
+# All a metadata grant may name: the others serve comments, attachments and past
+# field values, which that tier exists to keep out.
+METADATA_ENDPOINTS = frozenset({"bug"})
 
 # `remove` and `llm` land with private access. Until then a token asking for
 # one is rejected rather than served unfiltered.
@@ -120,6 +125,11 @@ def _validate_grant(grant: Grant, *, confidential: bool) -> None:
     unknown = set(grant.endpoints) - KNOWN_ENDPOINTS
     if unknown:
         raise TokenError(f"unknown endpoint pattern(s): {sorted(unknown)}")
+    if grant.tier == TIER_METADATA and set(grant.endpoints) - METADATA_ENDPOINTS:
+        raise TokenError(
+            "a metadata grant may only name the endpoint(s) "
+            f"{', '.join(sorted(METADATA_ENDPOINTS))}"
+        )
     if not grant.is_private:
         return
     if not grant.anchor.has_structural_rule():

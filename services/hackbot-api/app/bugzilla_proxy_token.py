@@ -52,6 +52,8 @@ FilterMode = Literal["off"]
 # Anchor rules that can carry a private grant, because they say where it applies.
 # The others match bugs in every product, so they may only narrow one of these.
 STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
+# All a metadata grant may name: the others serve more than a bug's basic fields.
+METADATA_ENDPOINTS = frozenset({"bug"})
 
 _STRICT = ConfigDict(extra="forbid", frozen=True)
 
@@ -108,6 +110,16 @@ class Grant(BaseModel):
     @property
     def is_private(self) -> bool:
         return bool(self.anchor.groups)
+
+    @model_validator(mode="after")
+    def _metadata_grants_only_read_bugs(self) -> "Grant":
+        """Mirror the invariant the proxy enforces, so we cannot mint against it."""
+        if self.tier == "metadata" and set(self.endpoints) - METADATA_ENDPOINTS:
+            raise ValueError(
+                "a metadata grant may only name the endpoint(s) "
+                f"{', '.join(sorted(METADATA_ENDPOINTS))}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _private_grants_have_a_structural_rule(self) -> "Grant":
