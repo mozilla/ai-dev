@@ -39,11 +39,13 @@ class Upstream:
     Exposes GETs and nothing else, so no code path here can write to BMO even
     by mistake. One instance per credential, each handed only to the code path
     it serves, so a request without a private grant cannot reach the
-    privileged key.
+    privileged key. Without a key it reads what Bugzilla shows anyone.
     """
 
-    def __init__(self, settings: Settings, api_key: str) -> None:
-        headers = {"X-Bugzilla-API-Key": api_key, "User-Agent": "bugzilla-proxy"}
+    def __init__(self, settings: Settings, api_key: str | None) -> None:
+        headers = {"User-Agent": "bugzilla-proxy"}
+        if api_key:
+            headers["X-Bugzilla-API-Key"] = api_key
         if settings.bugzilla_edge_key:
             headers["Mozilla-Edge-Key"] = settings.bugzilla_edge_key
         self._client = httpx.AsyncClient(
@@ -107,7 +109,8 @@ def key_for(scope: Scope) -> str:
     A scope that cannot reach private bugs reads with a key from an account in
     no groups, so BMO refuses anything private even if a check here were
     wrong. Only a scope with a private grant needs, and gets, the privileged
-    key, and stays behind every check the proxy applies.
+    key, and stays behind every check the proxy applies. A search can still ask
+    for the unprivileged one, with `public_only`.
     """
     return PRIVILEGED if scope.is_private else UNPRIVILEGED
 

@@ -704,6 +704,82 @@ class TestMetadataTierFields:
         assert response.json()["code"] == 101
 
 
+class TestPrivateCommentSearch:
+    """The privileged key matches private comments, so comment search needs the flag.
+
+    A public scope does not need it: its key belongs to an account in no groups.
+    """
+
+    @pytest.fixture
+    def private_scope(self) -> dict:
+        return {
+            "confidential": True,
+            "grants": [
+                {
+                    "tier": "metadata",
+                    "anchor": {"groups": ["core-security"], "product": ["Core"]},
+                    "endpoints": ["bug"],
+                }
+            ],
+        }
+
+    @pytest.fixture(autouse=True)
+    def found(self, upstream):
+        upstream.responses["bug"] = {"bugs": [bug(groups=["core-security"])]}
+
+    TEXT_SEARCHES = [
+        ("f1=longdesc&o1=substring&v1=guess", "longdesc"),
+        ("f1=product&f1=longdesc&o1=substring&v1=guess", "longdesc"),
+        ("f1=OP&j1=OR&f2=content&o2=matches&v2=guess&f3=CP", "content"),
+        ("f1=anything&o1=substring&v1=guess", "anything"),
+        ("f1=attachments.description&o1=substring&v1=x", "attachments.description"),
+        ("f1=attach_data.thedata&o1=substring&v1=x", "attach_data.thedata"),
+        ("field0-0-0=longdesc&type0-0-0=substring&value0-0-0=x", "field0-0-0"),
+        ("quicksearch=guess", "quicksearch"),
+        ("longdesc=guess", "longdesc"),
+        ("content=guess", "content"),
+        ("order=longdescs.count", "order"),
+    ]
+
+    @pytest.mark.parametrize(("query", "named"), TEXT_SEARCHES)
+    def test_a_private_scope_cannot_search_text(
+        self, client, mint, upstream, private_scope, query, named
+    ):
+        response = client.get(f"/rest/bug?{query}", headers=auth(mint(private_scope)))
+        assert response.status_code == 400
+        message = response.json()["message"]
+        assert named in message.partition(", because")[0]
+        assert "public_only=1" in message
+        assert not upstream.calls
+
+    @pytest.mark.parametrize(("query", "named"), TEXT_SEARCHES)
+    def test_the_flag_allows_it(self, client, mint, private_scope, query, named):
+        scope = {**private_scope, "private_comment_search": True}
+        response = client.get(f"/rest/bug?{query}", headers=auth(mint(scope)))
+        assert [b["id"] for b in response.json()["bugs"]] == [100]
+
+    @pytest.mark.parametrize(("query", "named"), TEXT_SEARCHES)
+    def test_a_public_scope_does_not_need_it(
+        self, client, mint, public_scope, upstream, query, named
+    ):
+        response = client.get(f"/rest/bug?{query}", headers=auth(mint(public_scope)))
+        assert response.status_code == 200
+        assert upstream.calls
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "id=100&include_fields=id,summary&limit=5&offset=0",
+            "product=Core&component=DOM&status=NEW",
+            "summary=crash",
+            "f1=OP&j1=OR&f2=short_desc&o2=substring&v2=x&f3=cf_rank&o3=equals&v3=1&f4=CP",
+        ],
+    )
+    def test_plain_filters_work_without_it(self, client, mint, private_scope, query):
+        response = client.get(f"/rest/bug?{query}", headers=auth(mint(private_scope)))
+        assert [b["id"] for b in response.json()["bugs"]] == [100]
+
+
 class TestComments:
     def test_comments_are_served_for_an_in_scope_bug(
         self, client, mint, public_scope, upstream

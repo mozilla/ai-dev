@@ -148,6 +148,10 @@ class BugzillaScope(BaseModel):
 
     grants: tuple[Grant, ...] = Field(min_length=1)
     attachments: bool = False
+    # Lets a scope with a private grant search the text of comments and attachments.
+    # A match can come from a private one, even on a public bug, so it is granted
+    # on its own. Searching by a bug's own fields does not need it.
+    private_comment_search: bool = False
     filter_content: FilterMode = "off"
     confidential: bool = False
     promotions_max: int = Field(default=0, ge=0)
@@ -169,6 +173,7 @@ class BugzillaScope(BaseModel):
             "read_only": True,
             "confidential": self.confidential,
             "attachments": self.attachments,
+            "private_comment_search": self.private_comment_search,
             "filter_content": self.filter_content,
             "promotions_max": self.promotions_max,
             # `exclude_defaults` keeps the claim small, which matters because

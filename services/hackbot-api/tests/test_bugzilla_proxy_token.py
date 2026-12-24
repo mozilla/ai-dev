@@ -115,6 +115,7 @@ class TestMint:
         assert claim["read_only"] is True
         assert claim["confidential"] is False
         assert claim["attachments"] is False
+        assert claim["private_comment_search"] is False
         # An all-default anchor is omitted from the claim entirely, which the
         # proxy reads the same as an empty one.
         assert all(not g.get("anchor", {}).get("groups") for g in claim["grants"])

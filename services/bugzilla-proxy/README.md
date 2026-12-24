@@ -19,8 +19,11 @@ The unprivileged key belongs to an account in no groups, so for every
 public-only scope BMO refuses anything private even if a check in the proxy
 were wrong. The proxy's checks apply either way, so a security bug the
 unprivileged account happens to see, say because it was cc'd, is still denied.
-The key never changes what a request may look like: switching an agent between
-public and private scopes is a change to its template, nothing on its side.
+The key changes one thing about what a request may look like: searching comments
+under a private scope, below.
+
+A search can add `public_only=1` to read with the unprivileged key whatever the
+scope, and so find public bugs only. It is the proxy's own parameter.
 
 Both keys send `BUGZILLA_EDGE_KEY` as `Mozilla-Edge-Key`, which exempts the
 proxy from BMO's edge rate limiting. The proxy does not yet apply a limit of
@@ -45,6 +48,12 @@ its own.
   request's `ids` is still supported: each bug in it is authorized first.
 - Refuses `comments`, `attachments`, `history` and `description` in search;
   their own endpoints are the only way to read them.
+- Refuses to search comments and attachments (`longdesc`, `content`,
+  `quicksearch` and similar) with the privileged key, unless the scope has
+  `private_comment_search`: a match can reveal what a private comment says, even
+  on a public bug. The search then needs `public_only=1`, so that leaving out
+  private bugs is the caller's choice. Searching by a bug's own fields needs
+  neither.
 - Drops comments and attachments marked `is_private` (or missing the field)
   unless the grant serving the bug is cleared for private data, and changes to
   such attachments from a bug's history.
@@ -154,9 +163,9 @@ The proxy prints its scope when it starts, then every bug it allows or denies:
 
 Two things differ from production:
 
-- Your one key reads everything, so the proxy's checks are all that keeps
-  private bugs from the agent. Deployed, a public-only scope also reads with a
-  key that cannot see them.
+- Your key takes the place of the privileged one, so it is used only when the
+  scope opens private bugs. Everything else is read without a key, which sees
+  what the unprivileged account would.
 - There are no tokens to check. That is why the port is not published, and why
   this is a separate entry point (`bugzilla_proxy.dev`), not a setting.
 

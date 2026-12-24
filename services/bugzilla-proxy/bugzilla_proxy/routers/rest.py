@@ -29,6 +29,7 @@ from bugzilla_proxy.params import (
     COMMENT_PARAMS,
     HISTORY_PARAMS,
     INLINE_EXTRAS,
+    PUBLIC_ONLY,
     RequestRejected,
     add_public_only_condition,
     all_params,
@@ -38,16 +39,24 @@ from bugzilla_proxy.params import (
     comment_bug_ids,
     field_names,
     only_keys,
+    reject_comment_search,
     reject_credentials,
     reject_too_many_ids,
     requested_fields,
     requiring_is_private,
     search_limit,
     visible_records,
+    wants_public_only,
 )
 from bugzilla_proxy.scope import AUTH_FIELDS, Grant, Scope
 from bugzilla_proxy.tokens import KeySourceUnavailable, TokenError
-from bugzilla_proxy.upstream import PRIVILEGED, Backend, UpstreamError, key_for
+from bugzilla_proxy.upstream import (
+    PRIVILEGED,
+    UNPRIVILEGED,
+    Backend,
+    UpstreamError,
+    key_for,
+)
 
 log = logging.getLogger(__name__)
 
@@ -171,6 +180,8 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
         return error(CODE_NOT_EXPOSED, "This proxy does not expose bug search.")
 
     params = all_params(request)
+    params.pop(PUBLIC_ONLY, None)
+    privileged = request.state.key_name == PRIVILEGED
     if params.get("count_only") not in (None, "", "0"):
         # BMO answers with a number alone, which cannot be checked against the
         # grants.
@@ -178,6 +189,8 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
             "count_only is not supported. Search with include_fields=id and count "
             "the bugs returned, using 'limit' and 'offset' to page through them."
         )
+    if privileged and not scope.private_comment_search:
+        reject_comment_search(params)
     requested = requested_fields(params, scope.exposed_fields(ENDPOINT_BUG))
 
     # The caller's own list is kept: next to `_default` it can name fields that
@@ -208,7 +221,7 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
     settings = request.app.state.settings
     reject_too_many_ids(params, settings.max_search_limit)
     params["limit"] = str(search_limit(params.get("limit"), settings.max_search_limit))
-    if not scope.is_private:
+    if not privileged:
         add_public_only_condition(params)
 
     payload = await _backend(request).upstream.get("bug", params)
@@ -471,21 +484,21 @@ async def rest(path: str, request: Request) -> Response:
         return error(CODE_ACCESS_DENIED, f"This run is not authorized: {exc}.", 401)
 
     route = path.strip("/")
-    key_name = key_for(scope)
-    backend = request.app.state.backends.get(key_name)
-    if backend is None:
-        log.error("No %s Bugzilla API key configured", key_name)
-        reach = "with" if key_name == PRIVILEGED else "without"
-        return error(
-            CODE_UPSTREAM,
-            f"This proxy has no {key_name} Bugzilla key configured, so it "
-            f"cannot serve tokens {reach} private grants.",
-            503,
-        )
-    request.state.backend = backend
-
     try:
         reject_credentials(request)
+        public_only = route == ENDPOINT_BUG and wants_public_only(request)
+        key_name = UNPRIVILEGED if public_only else key_for(scope)
+        backend = request.app.state.backends.get(key_name)
+        if backend is None:
+            log.error("No %s Bugzilla API key configured", key_name)
+            return error(
+                CODE_UPSTREAM,
+                f"This proxy has no {key_name} Bugzilla key configured, so it "
+                "cannot serve this request.",
+                503,
+            )
+        request.state.key_name = key_name
+        request.state.backend = backend
         response = await _route(request, scope, route)
     except RequestRejected as exc:
         audit(scope, "reject", endpoint=route, code=exc.code)

@@ -310,6 +310,7 @@ class Scope:
     read_only: bool = True
     confidential: bool = False
     attachments: bool = False
+    private_comment_search: bool = False
     filter_content: str = "off"
     promotions_max: int = 0
     grants: tuple[Grant, ...] = field(default_factory=tuple)

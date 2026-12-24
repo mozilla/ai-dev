@@ -67,6 +67,14 @@ def test_a_scope_that_makes_no_sense_stops_the_start(scope_for, env, error):
         scope_for(**env)
 
 
+def test_the_developers_key_reads_only_for_private_scopes(monkeypatch):
+    monkeypatch.setenv("BUGZILLA_API_KEY", "k" * 40)
+    backends = create_dev_app(DevSettings(), Settings()).state.backends
+    header = "X-Bugzilla-API-Key"
+    assert backends["privileged"].upstream._client.headers[header] == "k" * 40
+    assert header not in backends["unprivileged"].upstream._client.headers
+
+
 def test_it_refuses_to_run_on_cloud_run(scope_for):
     with pytest.raises(RuntimeError, match="not deployed"):
         scope_for(K_SERVICE="bugzilla-proxy")

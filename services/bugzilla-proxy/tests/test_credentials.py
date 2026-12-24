@@ -80,14 +80,14 @@ PRIVATE_SCOPE = {
 
 
 @pytest.mark.parametrize(
-    ("missing", "scope_fixture", "reach"),
+    ("missing", "scope_fixture"),
     [
-        ("bugzilla_unprivileged_api_key", "public", "without"),
-        ("bugzilla_privileged_api_key", "private", "with"),
+        ("bugzilla_unprivileged_api_key", "public"),
+        ("bugzilla_privileged_api_key", "private"),
     ],
 )
 def test_a_missing_key_is_a_clear_503(
-    settings, mint, public_scope, missing, scope_fixture, reach
+    settings, mint, public_scope, missing, scope_fixture
 ):
     setattr(settings, missing, "")
     scope = public_scope if scope_fixture == "public" else PRIVATE_SCOPE
@@ -96,4 +96,3 @@ def test_a_missing_key_is_a_clear_503(
     assert response.status_code == 503
     message = response.json()["message"]
     assert missing.removeprefix("bugzilla_").removesuffix("_api_key") in message
-    assert f"{reach} private grants" in message

@@ -93,6 +93,67 @@ _LIST_PARAMS = frozenset({"include_fields", "exclude_fields", "ids"})
 _CHART_PARAM = re.compile(r"^[fovnj](\d+)$")
 
 
+# What a search may filter on under a key that reads private bugs, unless the
+# scope has `private_comment_search`: a bug's own fields, and `cf_*`. The others can
+# match text in private comments and attachments (`longdesc`, `content`,
+# `quicksearch`, `attachments.*`), which a run could then guess at. An
+# allowlist, as BMO has many ways to ask for those.
+PLAIN_SEARCH_FIELDS = frozenset(
+    {
+        "alias",
+        "assigned_to",
+        "blocked",
+        "blocks",
+        "bug_file_loc",
+        "bug_id",
+        "bug_severity",
+        "bug_status",
+        "bug_type",
+        "cc",
+        "classification",
+        "component",
+        "creation_time",
+        "creation_ts",
+        "creator",
+        "delta_ts",
+        "depends_on",
+        "dependson",
+        "id",
+        "keywords",
+        "last_change_time",
+        "op_sys",
+        "platform",
+        "priority",
+        "product",
+        "qa_contact",
+        "regressed_by",
+        "regresses",
+        "rep_platform",
+        "reporter",
+        "resolution",
+        "see_also",
+        "severity",
+        "short_desc",
+        "status",
+        "status_whiteboard",
+        "summary",
+        "target_milestone",
+        "triage_owner",
+        "type",
+        "url",
+        "version",
+        "whiteboard",
+    }
+)
+
+PUBLIC_ONLY = "public_only"
+
+# Parameters that shape a search without filtering on anything.
+_SEARCH_CONTROLS = frozenset(
+    {"count_only", "exclude_fields", "include_fields", "j_top", "limit", "offset"}
+)
+
+
 def field_names(raw: Any) -> set[str]:
     return {name.strip() for name in str(raw or "").split(",") if name.strip()}
 
@@ -237,6 +298,42 @@ def requested_fields(
     if not names or "_default" in names:
         return None
     return frozenset(names)
+
+
+def wants_public_only(request: Request) -> bool:
+    """Whether a search asks for public bugs only, with `public_only=1`.
+
+    The proxy's own parameter, not one of BMO's: it has the search read with
+    the unprivileged key, whatever the scope.
+    """
+    values = {v.lower() for v in request.query_params.getlist(PUBLIC_ONLY)}
+    if not values <= {"1", "true", "0", "false"} or len(values) > 1:
+        raise RequestRejected(f"The '{PUBLIC_ONLY}' parameter must be 1 or 0.")
+    return bool(values & {"1", "true"})
+
+
+def reject_comment_search(params: dict[str, Any]) -> None:
+    """Refuse a search that could match text in private comments or attachments."""
+    filters: set[str] = set()
+    for key, value in params.items():
+        if _CHART_PARAM.match(key):
+            if key.startswith("f"):
+                filters.update(value if isinstance(value, list) else [value])
+        elif key not in _SEARCH_CONTROLS:
+            filters.add(key)
+    # OP and CP open and close a group of conditions.
+    refused = sorted(
+        name
+        for name in filters - PLAIN_SEARCH_FIELDS - {"", "OP", "CP"}
+        if not name.startswith("cf_")
+    )
+    if refused:
+        raise RequestRejected(
+            f"This token may not search private bugs by {', '.join(refused)}, "
+            "because that could match private comments or attachments. Add "
+            f"{PUBLIC_ONLY}=1 to search public bugs only, or search by cf_* fields "
+            f"and {', '.join(sorted(PLAIN_SEARCH_FIELDS))}."
+        )
 
 
 def reject_too_many_ids(params: dict[str, Any], ceiling: int) -> None:

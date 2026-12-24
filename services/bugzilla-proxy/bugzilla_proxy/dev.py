@@ -4,13 +4,13 @@ Run by `services/bugzilla-proxy/compose.yml`, never deployed. There is no token,
 since there is no hackbot-api to sign one: every request gets one fixed scope,
 read from the environment at startup.
 
-- By default, every public bug, even though your key may see more.
+- By default, every public bug, and nothing private.
 - `BUGZILLA_GROUPS=core-security` also opens the private bug in `BUG_ID`, if it is
   in no security group other than those listed.
 - `BUGZILLA_SCOPE` is a whole scope instead, as JSON in the token's format.
 
-Your one key reads everything, so unlike in production these checks are all that
-keeps private bugs from the agent.
+Your key takes the place of the privileged one, so it is used only when the scope
+opens private bugs. Everything else is read without a key, as anyone could.
 """
 
 from __future__ import annotations
@@ -83,8 +83,12 @@ def create_dev_app(dev: DevSettings, settings: Settings) -> FastAPI:
     log.info("Serving every request with this scope: %s", json.dumps(claim["grants"]))
     if scope.is_private:
         log.warning("This scope opens private bugs to the agent and its model provider")
-    upstream = Upstream(settings, dev.bugzilla_api_key)
-    return create_app(settings, upstream, upstream, verifier=FixedScope(scope))
+    return create_app(
+        settings,
+        privileged_upstream=Upstream(settings, dev.bugzilla_api_key),
+        unprivileged_upstream=Upstream(settings, None),
+        verifier=FixedScope(scope),
+    )
 
 
 def main() -> None:

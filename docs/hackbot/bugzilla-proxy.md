@@ -116,6 +116,7 @@ The proxy verifies and holds no per-run state: the token is the entire policy.
     ],
     "promotions_max": 10,
     "attachments": false,
+    "private_comment_search": true,
     "filter_content": "llm"
   }
 }
@@ -287,6 +288,15 @@ results is correct but not sufficient: the proxy must **inject the scope predica
 upstream query**, or it pages through BMO to discard most of what it fetches. Post-filtering
 remains the authority; query rewriting is what makes it usable.
 
+A scope with a private grant searches with the privileged key, so searching comment text can
+match private comments and attachments, including on public bugs. The run never receives that
+text, but a match tells it the text is there. That is a permission of its own: without
+`private_comment_search` such a scope may search private bugs only by their own fields, such
+as the summary. A comment search is refused unless it says `public_only=1`, which runs it
+with the unprivileged key: the agent then knows that private bugs are left out, rather than
+taking an empty result to mean there is no duplicate. Public scopes need neither, because
+the unprivileged account sees nothing private.
+
 Search is also where existence is disclosed, so the audit log records the query and the
 returned ids, not only per-bug fetches.
 
@@ -361,8 +371,10 @@ everything with the privileged key, its public lookups included, behind the same
 
 Each key has its own upstream client and its own decision cache, since the two see
 different bugs, and the proxy refuses to start if the keys are the same. Which key reads
-never changes what a request may look like, so moving an agent between public and private
-scopes is a change to its template, nothing on the agent side.
+changes one thing about what a request may look like: a comment search under a private scope
+needs `private_comment_search` or `public_only=1` (see "Search is the primary path").
+Otherwise moving an agent between public and private scopes is a change to its template,
+nothing on the agent side.
 
 An earlier design had a separate passthrough mode that relayed requests to BMO as-is with
 the unprivileged key. It was dropped: it accepted requests the scoped path refuses, relayed

@@ -72,7 +72,9 @@ class TestParseScope:
         with pytest.raises(TokenError, match="reads only"):
             parse_scope(claims({"read_only": False, "grants": [PUBLIC_GRANT]}))
 
-    @pytest.mark.parametrize("name", ["read_only", "confidential", "attachments"])
+    @pytest.mark.parametrize(
+        "name", ["read_only", "confidential", "attachments", "private_comment_search"]
+    )
     @pytest.mark.parametrize("value", ["false", "true", 0, None])
     def test_a_flag_must_be_a_boolean(self, name, value):
         """The string "false" is truthy, so it would turn attachments on."""
