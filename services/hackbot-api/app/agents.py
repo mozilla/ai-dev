@@ -66,6 +66,8 @@ class AgentSpec:
     # be the repository of the agent's `[source].repo_url`, since its commit is
     # built on that checkout.
     github_repository: str | None = None
+    # Private Bugzilla groups this agent may read, saved as each run's scope.
+    allowed_bugzilla_groups: frozenset[str] = frozenset()
 
 
 DEFAULT_RUNNER = "default"
