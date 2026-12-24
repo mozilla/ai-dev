@@ -123,9 +123,10 @@ name:
 
 Only `inline` files are supported for now. The API decodes each file, stores it in
 `INPUTS_BUCKET` under `<run_id>/<name>`, and records it in the `run_attachments` table.
-The run's inputs keep each attachment without its `data`. If the request fails or is
-deduplicated, the stored files are deleted. There is no size limit of its own: Cloud Run
-refuses requests over 32 MiB. The agent gets a signed download URL per file in
+The run's inputs keep each attachment without its `data`. Files are stored after the
+run is claimed and before it is saved, so a deduplicated request stores nothing, and a
+run that can't be saved has its files deleted. There is no size limit of its own: Cloud
+Run refuses requests over 32 MiB. The agent gets a signed download URL per file in
 `INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an hour.
 
 A run with attachments can't be retriggered yet: its saved inputs have no `data`, so the

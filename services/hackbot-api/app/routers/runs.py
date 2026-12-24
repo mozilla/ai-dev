@@ -197,79 +197,77 @@ async def create_run(
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
 
-    # Made before the run is saved, so its files can be stored under it.
-    run_id = uuid.uuid7()
-    stored = await _store_attachments(inputs, run_id)
-    keys = [attachment.key for attachment in stored]
-
-    try:
-        # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
-        # the UI's email to a google account, as the migration did for past runs.
-        if account_id is None and on_behalf_of:
-            account_id = await find_or_create_account(
-                db,
-                Identity(
-                    provider=IdentityProvider.google,
-                    id=on_behalf_of,
-                    nick=on_behalf_of.split("@")[0],
-                    email=on_behalf_of,
-                ),
-            )
-            source = Source.ui
-
-        results_prefix = gcs.run_prefix(str(run_id))
-        dumped_inputs = inputs.model_dump(mode="json")
-
-        claim = (
-            pg_insert(Run)
-            .values(
-                run_id=run_id,
-                agent=agent.name,
-                status=RunStatus.pending.value,
-                inputs=dumped_inputs,
-                bug_id=dumped_inputs.get("bug_id"),
-                requested_by=on_behalf_of,
-                requested_via=requested_via,
-                source=source,
-                account_id=account_id,
-                dedupe_key=dedupe_key,
-                results_prefix=results_prefix,
-                artifacts=[],
-            )
-            .on_conflict_do_nothing(index_elements=["dedupe_key", "agent"])
-            .returning(Run)
+    # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
+    # the UI's email to a google account, as the migration did for past runs.
+    if account_id is None and on_behalf_of:
+        account_id = await find_or_create_account(
+            db,
+            Identity(
+                provider=IdentityProvider.google,
+                id=on_behalf_of,
+                nick=on_behalf_of.split("@")[0],
+                email=on_behalf_of,
+            ),
         )
-        run = await db.scalar(claim)
+        source = Source.ui
 
-        if run is None:
-            # RETURNING only yields rows it inserted, so nothing came back: the
-            # index turned this insert away, which only a supplied key can cause.
-            result = await db.execute(
-                select(Run).where(Run.agent == agent.name, Run.dedupe_key == dedupe_key)
-            )
-            run = result.scalar_one()
-            log.info(
-                "Deduplicated %s request for key %r onto run %s (%s)",
-                run.agent,
-                run.dedupe_key,
-                run.run_id,
-                run.status,
-            )
+    run_id = uuid.uuid7()
+    results_prefix = gcs.run_prefix(str(run_id))
+    dumped_inputs = inputs.model_dump(mode="json")
 
-            await gcs.delete_input_attachments(keys)
-            return Response(
-                content=RunRef.model_validate(run).model_dump_json(),
-                media_type="application/json",
-                status_code=status.HTTP_200_OK,
-            )
+    claim = (
+        pg_insert(Run)
+        .values(
+            run_id=run_id,
+            agent=agent.name,
+            status=RunStatus.pending.value,
+            inputs=dumped_inputs,
+            bug_id=dumped_inputs.get("bug_id"),
+            requested_by=on_behalf_of,
+            requested_via=requested_via,
+            source=source,
+            account_id=account_id,
+            dedupe_key=dedupe_key,
+            results_prefix=results_prefix,
+            artifacts=[],
+        )
+        .on_conflict_do_nothing(index_elements=["dedupe_key", "agent"])
+        .returning(Run)
+    )
+    run = await db.scalar(claim)
 
-        for attachment in stored:
-            db.add(attachment)
-        # Publishes the claim to the other API instances before this request does
-        # anything slow.
+    if run is None:
+        # RETURNING only yields rows it inserted, so nothing came back: the
+        # index turned this insert away, which only a supplied key can cause.
+        result = await db.execute(
+            select(Run).where(Run.agent == agent.name, Run.dedupe_key == dedupe_key)
+        )
+        run = result.scalar_one()
+        log.info(
+            "Deduplicated %s request for key %r onto run %s (%s)",
+            run.agent,
+            run.dedupe_key,
+            run.run_id,
+            run.status,
+        )
+
+        return Response(
+            content=RunRef.model_validate(run).model_dump_json(),
+            media_type="application/json",
+            status_code=status.HTTP_200_OK,
+        )
+
+    # Stored before the commit, so a run is never saved without its files.
+    stored = await _store_attachments(inputs, run_id)
+    for attachment in stored:
+        db.add(attachment)
+
+    # Publishes the claim to the other API instances before this request starts
+    # the run.
+    try:
         await db.commit()
     except BaseException:
-        await gcs.delete_input_attachments(keys)
+        await gcs.delete_input_attachments([attachment.key for attachment in stored])
         raise
 
     try:

@@ -765,27 +765,24 @@ def test_a_failed_upload_leaves_nothing_behind(client, db, inputs_bucket):
 
     assert resp.status_code == 502
     assert inputs_bucket.objects == {}
-    assert db.added is None
+    assert db.commits == 0
 
 
 def test_files_are_deleted_when_the_run_cannot_be_saved(
     client, db, inputs_bucket, monkeypatch
 ):
-    async def fail(*args):
+    async def fail():
         raise RuntimeError("database is down")
 
-    monkeypatch.setattr("app.routers.runs.find_or_create_account", fail)
+    monkeypatch.setattr(db, "commit", fail)
 
     with pytest.raises(RuntimeError, match="database is down"):
-        _start(
-            client,
-            {"a.txt": _inline("text", "a", "text/plain")},
-            headers={"X-On-Behalf-Of": "someone@mozilla.com"},
-        )
+        _start(client, {"a.txt": _inline("text", "a", "text/plain")})
     assert inputs_bucket.objects == {}
+    assert len(inputs_bucket.deleted) == 1
 
 
-def test_a_deduplicated_request_deletes_its_files(client, db, inputs_bucket):
+def test_a_deduplicated_request_stores_no_files(client, db, inputs_bucket):
     _lose_the_key(db, _holding_run())
 
     resp = _start(
@@ -796,4 +793,5 @@ def test_a_deduplicated_request_deletes_its_files(client, db, inputs_bucket):
 
     assert resp.status_code == 200
     assert inputs_bucket.objects == {}
+    assert inputs_bucket.deleted == []
     assert db.rows == []
