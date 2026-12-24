@@ -68,8 +68,11 @@ With `ANTHROPIC_API_KEY`, `BUGZILLA_API_URL`, `BUGZILLA_API_KEY`, `PHABRICATOR_U
 and `PHABRICATOR_API_KEY` in a repo-root `.env`, from the repo root:
 
 ```sh
-BUG_ID=1234567 docker compose up bug-fix-agent --build
+BUG_ID=1234567 docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
 ```
+
+It isn't in the root `docker-compose.yml`, which would then need a Bugzilla key
+to run any other agent.
 
 It reads Bugzilla through a local [bugzilla-proxy](../../services/bugzilla-proxy/README.md#running-an-agent-locally),
 so your key stays out of the agent and only public bugs are readable. To work on a

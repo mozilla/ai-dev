@@ -135,20 +135,22 @@ proxy only, and the proxy limits what the agent can read with it:
 
 ```sh
 # Every public bug, and nothing private, whatever your key can see.
-BUG_ID=1234567 docker compose up bug-fix-agent --build
+BUG_ID=1234567 docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
 
 # This private bug too, if it is in no security group other than those listed.
-BUG_ID=1899123 BUGZILLA_GROUPS=core-security docker compose up bug-fix-agent --build
+BUG_ID=1899123 BUGZILLA_GROUPS=core-security \
+  docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
 
 # Your own scope, in the token's format.
 BUGZILLA_SCOPE='{"grants": [{"tier": "full",
   "anchor": {"groups": ["core-security"], "component": ["Core::DOM"]},
   "endpoints": ["bug", "bug/*/comment"]}]}' \
-  BUG_ID=1899123 docker compose up bug-fix-agent --build
+  BUG_ID=1899123 \
+  docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
 ```
 
 The proxy prints its scope when it starts, then every bug it allows or denies:
-`docker compose logs bugzilla-proxy`.
+`docker compose -p bug-fix logs bugzilla-proxy`.
 
 Two things differ from production:
 
