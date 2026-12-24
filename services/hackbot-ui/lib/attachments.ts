@@ -1,39 +1,16 @@
 // The same limits as hackbot-api, which checks them again.
 
-export const MAX_FIELD_CHARS = 8000;
-export const MAX_OTHER_DETAILS_CHARS = 50000;
 export const MAX_ATTACHMENTS = 10;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 // Base64 adds a third, and Cloud Run refuses requests over 32 MiB.
 export const MAX_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
-export const OTHER_DETAILS_NAME = "other-details.txt";
+export const DETAILS_NAME = "details.md";
 
 const NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?$/;
 
-// Counts characters as the API does, so an emoji counts once.
-export function charCount(text: string): number {
-  return [...text].length;
-}
-
-export function formatCount(n: number): string {
-  return n.toLocaleString("en-US");
-}
-
-export function overLimitMessage(label: string, text: string): string | null {
-  const count = charCount(text);
-  if (count <= MAX_FIELD_CHARS) return null;
-  return (
-    `${label} is ${formatCount(count)} characters, over the ` +
-    `${formatCount(MAX_FIELD_CHARS)} character limit. ` +
-    "Put the rest in Other details."
-  );
-}
-
-export function attachmentFiles(otherDetails: string, picked: File[]): File[] {
-  const text = otherDetails.trim();
-  if (!text) return picked;
-  const details = new File([text], OTHER_DETAILS_NAME, { type: "text/plain" });
-  return [details, ...picked];
+export function attachmentFiles(details: string, picked: File[]): File[] {
+  const file = new File([details.trim()], DETAILS_NAME, { type: "text/markdown" });
+  return [file, ...picked];
 }
 
 export function checkAttachments(
@@ -41,7 +18,7 @@ export function checkAttachments(
 ): string | null {
   if (files.length > MAX_ATTACHMENTS) {
     return (
-      `Attach at most ${MAX_ATTACHMENTS} files, counting Other details as one.`
+      `Attach at most ${MAX_ATTACHMENTS - 1} files, since Details is sent as one.`
     );
   }
   const seen = new Set<string>();
@@ -53,8 +30,8 @@ export function checkAttachments(
       );
     }
     if (seen.has(file.name)) {
-      return file.name === OTHER_DETAILS_NAME
-        ? `Rename your "${OTHER_DETAILS_NAME}" file: that name is used for Other details.`
+      return file.name === DETAILS_NAME
+        ? `Rename your "${DETAILS_NAME}" file: that name is used for Details.`
         : `Two files are named "${file.name}". Rename one of them.`;
     }
     seen.add(file.name);
@@ -84,7 +61,7 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-// Other details is sent as text, and picked files as base64.
+// Details is sent as text, and picked files as base64.
 export async function inlineAttachments(
   files: File[]
 ): Promise<Record<string, InlineAttachment>> {
@@ -92,7 +69,7 @@ export async function inlineAttachments(
   for (const file of files) {
     const content_type = file.type || "application/octet-stream";
     attachments[file.name] =
-      file.name === OTHER_DETAILS_NAME
+      file.name === DETAILS_NAME
         ? { source: "inline", encoding: "text", content_type, data: await file.text() }
         : {
             source: "inline",

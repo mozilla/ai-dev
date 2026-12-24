@@ -169,9 +169,6 @@ input[type="checkbox"] {
   font-size: 12px;
   margin: 4px 0 0;
 }
-.field-hint.over {
-  color: #f3b0ac;
-}
 .row {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;

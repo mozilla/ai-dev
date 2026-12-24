@@ -608,11 +608,7 @@ def test_a_batch_run_with_no_fitting_images_fails_visibly(
     assert submitted == []
 
 
-QA_INPUTS = {
-    "feature_name": "Sidebar",
-    "feature_description": "A new sidebar",
-    "test_scope": "Opening and closing it",
-}
+QA_INPUTS = {"feature_name": "Sidebar"}
 PNG = b"\x89PNG\r\n"
 
 
@@ -656,10 +652,13 @@ def inputs_bucket(monkeypatch):
     return bucket
 
 
+DETAILS = _inline("text", "A new sidebar", "text/markdown")
+
+
 def _start(client, attachments, **kwargs):
     return client.post(
         "/agents/test-plan-generator/runs",
-        json={**QA_INPUTS, "attachments": attachments},
+        json={**QA_INPUTS, "attachments": {"details.md": DETAILS, **attachments}},
         **kwargs,
     )
 
@@ -677,6 +676,7 @@ def test_inline_files_are_stored_under_the_run(client, db, inputs_bucket, trigge
     assert resp.status_code == 201, resp.text
     run_id = str(db.added.run_id)
     assert inputs_bucket.objects == {
+        f"{run_id}/details.md": (b"A new sidebar", "text/markdown"),
         f"{run_id}/notes.txt": (b"Some notes", "text/plain"),
         f"{run_id}/config.json": (b'{"a": 1}', "application/json"),
         f"{run_id}/shot.png": (PNG, "image/png"),
@@ -690,6 +690,7 @@ def test_inline_files_are_stored_under_the_run(client, db, inputs_bucket, trigge
     assert [
         (row.name, row.bucket, row.key, row.content_type, row.size) for row in db.rows
     ] == [
+        ("details.md", "hackbot-inputs", f"{run_id}/details.md", "text/markdown", 13),
         ("notes.txt", "hackbot-inputs", f"{run_id}/notes.txt", "text/plain", 10),
         (
             "config.json",
@@ -703,19 +704,18 @@ def test_inline_files_are_stored_under_the_run(client, db, inputs_bucket, trigge
     [(_, env)] = triggered
     assert json.loads(env["INPUT_ATTACHMENTS"]) == {
         name: f"https://get.example/{run_id}/{name}"
-        for name in ["notes.txt", "config.json", "shot.png"]
+        for name in ["details.md", "notes.txt", "config.json", "shot.png"]
     }
     assert "attachments" not in {name.lower() for name in env}
 
 
-def test_a_run_without_attachments_stores_nothing(client, db, inputs_bucket, triggered):
+def test_a_test_plan_run_without_details_is_refused(client, db, inputs_bucket):
     resp = client.post("/agents/test-plan-generator/runs", json=QA_INPUTS)
 
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 422
+    assert "details.md" in resp.text
     assert inputs_bucket.objects == {}
-    assert db.rows == []
-    [(_, env)] = triggered
-    assert "INPUT_ATTACHMENTS" not in env
+    assert db.added is None
 
 
 def test_a_retrigger_of_a_run_with_attachments_is_refused(client, db, inputs_bucket):
@@ -739,7 +739,7 @@ def test_a_retrigger_of_a_run_with_attachments_is_refused(client, db, inputs_buc
         {".hidden": _inline("text", "x", "text/plain")},
         {"a/b.txt": _inline("text", "x", "text/plain")},
         {"../b.txt": _inline("text", "x", "text/plain")},
-        {f"{i}.txt": _inline("text", "x", "text/plain") for i in range(11)},
+        {f"{i}.txt": _inline("text", "x", "text/plain") for i in range(10)},
     ],
 )
 def test_invalid_attachments_are_refused_before_anything_is_stored(
@@ -779,7 +779,7 @@ def test_files_are_deleted_when_the_run_cannot_be_saved(
     with pytest.raises(RuntimeError, match="database is down"):
         _start(client, {"a.txt": _inline("text", "a", "text/plain")})
     assert inputs_bucket.objects == {}
-    assert len(inputs_bucket.deleted) == 1
+    assert len(inputs_bucket.deleted) == 2
 
 
 def test_a_deduplicated_request_stores_no_files(client, db, inputs_bucket):

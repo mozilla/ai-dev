@@ -30,14 +30,16 @@ local `.env`.
 ## Input
 
 - `FEATURE_NAME` - the feature under test; also names the TestRail suite.
-- `FEATURE_DESCRIPTION` - what the feature does, up to 8,000 characters.
-- `TEST_SCOPE` - what the generated cases must stay within, up to 8,000 characters.
 - `CHANNEL` (optional) - the Firefox build to test: `nightly` (default), `beta`,
   `release` or `esr` (the newest ESR).
 - `MODEL`, `MAX_TURNS`, `EFFORT` (optional) - Claude settings.
-- Attachments (optional) - files such as screenshots or documents. The agent
-  downloads all of them before it starts and lists them in its prompt. Locally,
-  put them in a folder and set `LOCAL_INPUT_ATTACHMENTS_DIR` (see below).
+- Attachments - files the run was started with. The agent downloads all of them
+  before it starts. Locally, put them in a folder and set
+  `LOCAL_INPUT_ATTACHMENTS_DIR` (see below).
+  - `details.md` (required) - the feature description, what the generated cases
+    must stay within, and any other notes. Its text goes into the prompt.
+  - Any other files (optional), such as screenshots or documents, are listed in
+    the prompt for Claude to open.
 
 The same fields are the agent's input schema in hackbot-api
 (`TestPlanGeneratorInputs` in
@@ -64,14 +66,13 @@ Hackbot UI.
 
 ## Test the agent
 
+Write the details to `~/hackbot/inputs/details.md`, along with any other
+files, then run:
+
 ```sh
 FEATURE_NAME='Reader View' \
-FEATURE_DESCRIPTION='Shows articles in a simplified, readable layout.' \
-TEST_SCOPE='Entering and leaving Reader View on an article page.' \
+LOCAL_INPUT_ATTACHMENTS_DIR=/inputs \
   docker compose up test-plan-generator-agent --build
 ```
 
 Artifacts are written to `~/hackbot/artifacts/`.
-
-To test with attachments, put the files in `~/hackbot/inputs/` and add
-`LOCAL_INPUT_ATTACHMENTS_DIR=/inputs` before `docker compose`.

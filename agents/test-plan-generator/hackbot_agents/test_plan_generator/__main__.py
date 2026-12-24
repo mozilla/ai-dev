@@ -1,14 +1,15 @@
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import AgentError, HackbotContext, run_async
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agent import TestPlanGeneratorResult, run_test_plan_generator
 from .firefox_install import Channel, install_firefox
 
+# The feature description, test scope and any other notes, written by the caller.
+DETAILS_NAME = "details.md"
+
 
 class AgentInputs(BaseSettings):
     feature_name: str
-    feature_description: str
-    test_scope: str
     channel: Channel = "nightly"
     model: str | None = None
     max_turns: int | None = None
@@ -20,15 +21,17 @@ class AgentInputs(BaseSettings):
 async def main(ctx: HackbotContext) -> TestPlanGeneratorResult:
     inputs = AgentInputs()
 
-    attachments = ctx.download_input_attachments()
+    files = {path.name: path for path in ctx.download_input_attachments()}
+    details = files.pop(DETAILS_NAME, None)
+    if details is None:
+        raise AgentError(f"the run has no {DETAILS_NAME} attachment")
 
     firefox = install_firefox(inputs.channel)
 
     result = await run_test_plan_generator(
         feature_name=inputs.feature_name,
-        feature_description=inputs.feature_description,
-        test_scope=inputs.test_scope,
-        attachments=attachments,
+        details=details.read_text(),
+        attachments=list(files.values()),
         model=inputs.model,
         max_turns=inputs.max_turns,
         effort=inputs.effort,

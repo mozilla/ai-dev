@@ -1,4 +1,10 @@
-from hackbot_agents.test_plan_generator.agent import add_build, build_label
+from pathlib import Path
+
+from hackbot_agents.test_plan_generator.agent import (
+    add_build,
+    build_label,
+    build_user_prompt,
+)
 
 BUILD = {
     "channel": "beta",
@@ -50,3 +56,12 @@ def test_add_build_without_build_details_or_summary():
     add_build({"channel": "nightly", "version": "164.0a1"})(action)
 
     assert action["params"]["run_description"] == "Tested on Firefox Nightly 164.0a1"
+
+
+def test_user_prompt_has_the_details_and_lists_other_files():
+    prompt = build_user_prompt(
+        "Sidebar", "Opening and closing the sidebar.", [Path("/in/shot.png")]
+    )
+
+    assert "Details:\nOpening and closing the sidebar." in prompt
+    assert "- /in/shot.png" in prompt

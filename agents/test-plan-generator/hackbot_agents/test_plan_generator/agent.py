@@ -77,18 +77,16 @@ def load_system_prompt() -> str:
 
 def build_user_prompt(
     feature_name: str,
-    feature_description: str,
-    test_scope: str,
+    details: str,
     attachments: list[Path] | None = None,
 ) -> str:
     return (
         "Generate and run a Firefox QA test plan from these inputs.\n\n"
         f"Feature name:\n{feature_name}\n\n"
-        f"Feature description:\n{feature_description}\n\n"
-        f"Test scope:\n{test_scope}\n\n"
+        f"Details:\n{details}\n\n"
         f"{input_attachments_prompt(attachments or [])}"
         "Use the provided feature name as the TestRail action feature. "
-        "Keep all generated test cases within the provided test scope.\n\n"
+        "Keep all generated test cases within the test scope given in the details.\n\n"
         "Follow the required workflow exactly: before execution, generate no more than 30 "
         "test cases to cover all distinct behaviors, meaningful variations, and "
         "negative scenarios. Run the cases in order, stop each case after its first "
@@ -99,8 +97,7 @@ def build_user_prompt(
 async def run_test_plan_generator(
     *,
     feature_name: str,
-    feature_description: str,
-    test_scope: str,
+    details: str,
     attachments: list[Path] | None = None,
     model: str | None = None,
     max_turns: int | None = None,
@@ -152,11 +149,7 @@ async def run_test_plan_generator(
     with Reporter(verbose=verbose, log_path=log) as reporter:
         reporter.header(subject)
         async with ClaudeSDKClient(options=options) as client:
-            await client.query(
-                build_user_prompt(
-                    feature_name, feature_description, test_scope, attachments
-                )
-            )
+            await client.query(build_user_prompt(feature_name, details, attachments))
             async for msg in client.receive_response():
                 reporter.message(msg)
                 if isinstance(msg, ResultMessage):
