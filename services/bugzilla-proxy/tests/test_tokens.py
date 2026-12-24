@@ -2,6 +2,8 @@
 
 import ast
 import pathlib
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import jwt
@@ -260,6 +262,43 @@ class TestServiceAccountVerification:
 
         scope = verifier.verify(mint(public_scope, kid="rotated"))
         assert scope.agent == "frontend-triage"
+        assert len(served_certs["calls"]) == 2
+
+    def test_a_request_during_the_refetch_waits_for_it(
+        self,
+        settings,
+        mint,
+        public_scope,
+        served_certs,
+        keypair,
+        make_jwk,
+        monkeypatch,
+    ):
+        """Refused instead, a valid token would fail just after a rotation."""
+        verifier = TokenVerifier(settings)
+        verifier.verify(mint(public_scope))
+        _private, public_pem = keypair
+        served_certs["keys"] = [make_jwk(public_pem, "rotated")]
+        token = mint(public_scope, kid="rotated")
+
+        started, finish = threading.Event(), threading.Event()
+        fetch = jwt.PyJWKClient.fetch_data
+
+        def slow_fetch(client):
+            started.set()
+            assert finish.wait(5)
+            return fetch(client)
+
+        monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", slow_fetch)
+        with ThreadPoolExecutor() as pool:
+            first = pool.submit(verifier.verify, token)
+            assert started.wait(5)
+            second = pool.submit(verifier.verify, token)
+            # Long enough for the second to have been refused, were it not waiting.
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.2)
+            finish.set()
+            assert first.result(5) == second.result(5)
         assert len(served_certs["calls"]) == 2
 
     def test_a_key_id_that_is_still_unknown_after_refetch_is_refused(

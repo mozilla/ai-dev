@@ -202,13 +202,22 @@ class TokenVerifier:
                 return key.key
         return None
 
-    def _may_force_refetch(self) -> bool:
+    def _refetched_key(self, kid: str) -> Any | None:
+        """Look up a key id we do not have, refetching the keys if it is time to.
+
+        The lock is held while fetching, so a request that arrives meanwhile
+        waits and then finds the new key, rather than being refused because
+        the fetch was not its own. Only requests with an unknown key id wait.
+        """
         with self._refetch_lock:
+            key = self._cached_key(kid, refresh=False)
+            if key is not None:
+                return key
             now = time.monotonic()
             if now - self._last_forced_refetch < MIN_FORCED_REFETCH_SECONDS:
-                return False
+                return None
             self._last_forced_refetch = now
-            return True
+            return self._cached_key(kid, refresh=True)
 
     def _key_for(self, token: str) -> Any:
         try:
@@ -220,8 +229,8 @@ class TokenVerifier:
             raise TokenError("token is not signed by a key we trust")
         try:
             key = self._cached_key(kid, refresh=False)
-            if key is None and self._may_force_refetch():
-                key = self._cached_key(kid, refresh=True)
+            if key is None:
+                key = self._refetched_key(kid)
         except jwt.PyJWKClientConnectionError as exc:
             log.warning("Could not fetch the issuer's signing keys: %s", exc)
             raise KeySourceUnavailable(
