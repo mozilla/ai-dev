@@ -4,6 +4,11 @@ const nextConfig = {
   // Emit a self-contained server bundle so the Docker image stays small.
   output: "standalone",
   reactStrictMode: true,
+  experimental: {
+    // The middleware sees request bodies up to this size, 10 MB by default.
+    // Runs can carry attachments, and Cloud Run allows up to 32 MiB.
+    proxyClientMaxBodySize: "32mb",
+  },
 };
 
 export default withSentryConfig(nextConfig, {

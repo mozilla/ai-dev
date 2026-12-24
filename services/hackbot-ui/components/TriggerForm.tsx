@@ -10,6 +10,14 @@ import {
   labelWithRunner,
   runnersFor,
 } from "@/lib/agents";
+import {
+  attachmentFiles,
+  checkAttachments,
+  inlineAttachments,
+  MAX_ATTACHMENTS,
+  MAX_OTHER_DETAILS_CHARS,
+  overLimitMessage,
+} from "@/lib/attachments";
 import { parseBugId } from "@/lib/bugzilla";
 import { saveRun } from "@/lib/store";
 import type { RunRef } from "@/lib/types";
@@ -69,6 +77,10 @@ export function TriggerForm() {
   const [channel, setChannel] = useState(() =>
     parseChannel(params.get("channel"))
   );
+  const [otherDetails, setOtherDetails] = useState(
+    () => params.get("other_details") ?? ""
+  );
+  const [pickedFiles, setPickedFiles] = useState<File[]>([]);
   const [targetBranch, setTargetBranch] = useState(
     () => params.get("target_branch") ?? ""
   );
@@ -132,6 +144,12 @@ export function TriggerForm() {
     maxTurns.trim() && `max turns ${maxTurns.trim()}`,
     showsEffort && effort.trim() && `effort ${effort.trim()}`,
   ].filter(Boolean);
+  const descriptionOverLimit = overLimitMessage(
+    "Feature description",
+    featureDescription.trim()
+  );
+  const scopeOverLimit = overLimitMessage("Test scope", testScope.trim());
+  let attachments: File[] = [];
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -194,6 +212,16 @@ export function TriggerForm() {
       }
       if (!testScope.trim()) {
         setError("Enter a test scope.");
+        return;
+      }
+      if (descriptionOverLimit || scopeOverLimit) {
+        setError(descriptionOverLimit ?? scopeOverLimit);
+        return;
+      }
+      attachments = attachmentFiles(otherDetails, pickedFiles);
+      const attachmentError = checkAttachments(attachments);
+      if (attachmentError) {
+        setError(attachmentError);
         return;
       }
       inputs.feature_name = featureName.trim();
@@ -265,6 +293,9 @@ export function TriggerForm() {
 
     setSubmitting(true);
     try {
+      if (attachments.length) {
+        inputs.attachments = await inlineAttachments(attachments);
+      }
       const res = await fetch("/api/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -623,6 +654,9 @@ export function TriggerForm() {
               onChange={(e) => setFeatureDescription(e.target.value)}
               required
             />
+            {descriptionOverLimit && (
+              <p className="field-hint over">{descriptionOverLimit}</p>
+            )}
           </div>
 
           <div className="field">
@@ -635,6 +669,40 @@ export function TriggerForm() {
               onChange={(e) => setTestScope(e.target.value)}
               required
             />
+            {scopeOverLimit && (
+              <p className="field-hint over">{scopeOverLimit}</p>
+            )}
+          </div>
+
+          <div className="field">
+            <label htmlFor="otherDetails">Other details (optional)</label>
+            <textarea
+              id="otherDetails"
+              placeholder="Type or paste extra description, scope or supporting information…"
+              rows={5}
+              maxLength={MAX_OTHER_DETAILS_CHARS}
+              value={otherDetails}
+              onChange={(e) => setOtherDetails(e.target.value)}
+            />
+            <p className="field-hint">
+              Add any extra information that does not fit in Feature description
+              or Test scope.
+            </p>
+          </div>
+
+          <div className="field">
+            <label htmlFor="attachments">Attachments (optional)</label>
+            <input
+              id="attachments"
+              type="file"
+              multiple
+              onChange={(e) => setPickedFiles(Array.from(e.target.files ?? []))}
+            />
+            <p className="field-hint">
+              Upload supporting files for the agent, such as screenshots or
+              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each and 20 MB in
+              total.
+            </p>
           </div>
         </>
       )}
