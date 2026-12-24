@@ -5,6 +5,7 @@ import {
   attachmentFiles,
   charCount,
   checkAttachments,
+  inlineAttachments,
   MAX_ATTACHMENT_BYTES,
   MAX_FIELD_CHARS,
   OTHER_DETAILS_NAME,
@@ -69,13 +70,51 @@ test("files over 10 MB are refused", () => {
   );
 });
 
-test("files over 30 MB together are refused", () => {
-  const files = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"].map((name) => ({
+test("files over 20 MB together are refused", () => {
+  const files = ["a.pdf", "b.pdf", "c.pdf"].map((name) => ({
     name,
     size: MAX_ATTACHMENT_BYTES,
   }));
-  assert.equal(checkAttachments(files.slice(0, 3)), null);
-  assert.match(checkAttachments(files) ?? "", /30 MB limit in total/);
+  assert.equal(checkAttachments(files.slice(0, 2)), null);
+  assert.match(checkAttachments(files) ?? "", /20 MB limit in total/);
+});
+
+test("other details go as text and picked files as base64", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]);
+  const files = attachmentFiles("More context", [
+    new File([png], "shot.png", { type: "image/png" }),
+    new File(["raw"], "notes.bin"),
+  ]);
+
+  assert.deepEqual(await inlineAttachments(files), {
+    [OTHER_DETAILS_NAME]: {
+      source: "inline",
+      encoding: "text",
+      content_type: "text/plain",
+      data: "More context",
+    },
+    "shot.png": {
+      source: "inline",
+      encoding: "base64",
+      content_type: "image/png",
+      data: Buffer.from(png).toString("base64"),
+    },
+    "notes.bin": {
+      source: "inline",
+      encoding: "base64",
+      content_type: "application/octet-stream",
+      data: Buffer.from("raw").toString("base64"),
+    },
+  });
+});
+
+test("large files are encoded without overflowing the stack", async () => {
+  const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => i % 256);
+  const files = [new File([bytes], "big.bin")];
+
+  const { "big.bin": big } = await inlineAttachments(files);
+
+  assert.equal(big.data, Buffer.from(bytes).toString("base64"));
 });
 
 test("unsafe names are refused", () => {

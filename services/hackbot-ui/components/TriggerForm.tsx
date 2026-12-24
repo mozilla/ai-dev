@@ -13,6 +13,7 @@ import {
 import {
   attachmentFiles,
   checkAttachments,
+  inlineAttachments,
   MAX_ATTACHMENTS,
   MAX_OTHER_DETAILS_CHARS,
   overLimitMessage,
@@ -39,28 +40,6 @@ function parseChannel(value: string | null): string {
   return CHANNELS.some((c) => c.value === value)
     ? (value as string)
     : "nightly";
-}
-
-// The API wants the inputs before the files, so they are appended first.
-function runRequest(
-  agent: string,
-  inputs: Record<string, unknown>,
-  files: File[]
-): Promise<Response> {
-  if (!files.length) {
-    return fetch("/api/runs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent, inputs }),
-    });
-  }
-  const form = new FormData();
-  form.append("inputs", JSON.stringify(inputs));
-  for (const file of files) form.append("files", file, file.name);
-  return fetch(`/api/upload-run/${encodeURIComponent(agent)}`, {
-    method: "POST",
-    body: form,
-  });
 }
 
 export function TriggerForm() {
@@ -314,7 +293,14 @@ export function TriggerForm() {
 
     setSubmitting(true);
     try {
-      const res = await runRequest(agent, inputs, attachments);
+      if (attachments.length) {
+        inputs.attachments = await inlineAttachments(attachments);
+      }
+      const res = await fetch("/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agent, inputs }),
+      });
       const body = await res.json();
       if (!res.ok) {
         throw new Error(body?.error ?? `Request failed (${res.status})`);
@@ -714,7 +700,7 @@ export function TriggerForm() {
             />
             <p className="field-hint">
               Upload supporting files for the agent, such as screenshots or
-              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each and 30 MB in
+              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each and 20 MB in
               total.
             </p>
           </div>

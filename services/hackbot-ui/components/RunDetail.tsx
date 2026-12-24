@@ -226,14 +226,18 @@ export function RunDetail({
 
   const hasPatch = run.artifacts.some((a) => a.name === PATCH_ARTIFACT);
 
-  const canRetrigger = isFailed(run.status);
+  // The saved inputs don't keep the attachments' content, so they can't be resent.
+  const hasAttachments = Object.keys(run.inputs.attachments ?? {}).length > 0;
+  const canRetrigger = isFailed(run.status) && !hasAttachments;
   const retriggerLabel = retriggering
     ? "Currently retriggering"
     : canRetrigger
       ? "Retrigger with same inputs"
-      : run.status === "succeeded"
-        ? "Run succeeded, cannot retrigger"
-        : "Run in progress, cannot retrigger";
+      : hasAttachments
+        ? "Run has attachments, cannot retrigger yet"
+        : run.status === "succeeded"
+          ? "Run succeeded, cannot retrigger"
+          : "Run in progress, cannot retrigger";
 
   return (
     <>

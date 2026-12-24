@@ -109,21 +109,6 @@ export function createRun(
   });
 }
 
-// Sends a multipart body (`inputs`, then files) on as it arrives.
-export function createRunWithFiles(
-  agentName: string,
-  body: ReadableStream<Uint8Array>,
-  contentType: string,
-  requestedBy: string
-): Promise<RunRef> {
-  return request<RunRef>(`/agents/${encodeURIComponent(agentName)}/runs`, {
-    method: "POST",
-    body,
-    headers: { "Content-Type": contentType, "X-On-Behalf-Of": requestedBy },
-    duplex: "half",
-  } as RequestInit);
-}
-
 export function getRun(runId: string): Promise<RunDoc> {
   return request<RunDoc>(`/runs/${encodeURIComponent(runId)}`);
 }

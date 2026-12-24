@@ -4,7 +4,8 @@ export const MAX_FIELD_CHARS = 8000;
 export const MAX_OTHER_DETAILS_CHARS = 50000;
 export const MAX_ATTACHMENTS = 10;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-export const MAX_ATTACHMENTS_TOTAL_BYTES = 30 * 1024 * 1024;
+// Base64 adds a third, and Cloud Run refuses requests over 32 MiB.
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
 export const OTHER_DETAILS_NAME = "other-details.txt";
 
 const NAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._ -]*[A-Za-z0-9._-])?$/;
@@ -63,7 +64,42 @@ export function checkAttachments(
   }
   const total = files.reduce((sum, file) => sum + file.size, 0);
   if (total > MAX_ATTACHMENTS_TOTAL_BYTES) {
-    return "The attachments are over the 30 MB limit in total.";
+    return "The attachments are over the 20 MB limit in total.";
   }
   return null;
+}
+
+export interface InlineAttachment {
+  source: "inline";
+  encoding: "text" | "base64";
+  content_type: string;
+  data: string;
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+// Other details is sent as text, and picked files as base64.
+export async function inlineAttachments(
+  files: File[]
+): Promise<Record<string, InlineAttachment>> {
+  const attachments: Record<string, InlineAttachment> = {};
+  for (const file of files) {
+    const content_type = file.type || "application/octet-stream";
+    attachments[file.name] =
+      file.name === OTHER_DETAILS_NAME
+        ? { source: "inline", encoding: "text", content_type, data: await file.text() }
+        : {
+            source: "inline",
+            encoding: "base64",
+            content_type,
+            data: base64(new Uint8Array(await file.arrayBuffer())),
+          };
+  }
+  return attachments;
 }
