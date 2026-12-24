@@ -29,8 +29,25 @@ def _client() -> WebClient:
     return WebClient(token=token, timeout=_TIMEOUT_SECONDS)
 
 
-def _post_message(params: dict[str, Any], metadata: dict[str, Any]) -> ActionResult:
+def _post_notification_message(
+    params: dict[str, Any], ctx: ApplyContext
+) -> ActionResult:
     channel = params["channel"]
+    metadata = {
+        "event_type": "notification",
+        "event_payload": {
+            "notification_type": "info",
+            "source": {
+                "ref_id": ctx.run_id,
+                "ref_url": f"{settings.hackbot_ui_url}/runs/{ctx.run_id}",
+            },
+            "context": {
+                "agent": ctx.agent,
+                "run_id": ctx.run_id,
+            },
+        },
+    }
+
     try:
         # Slack reports application errors in a 200 body; the SDK raises
         # ``SlackApiError`` on them, so "channel_not_found" cannot read as a
@@ -53,33 +70,11 @@ def _post_message(params: dict[str, Any], metadata: dict[str, Any]) -> ActionRes
 
 class PostMessageHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        metadata = {
-            "event_type": "notification",
-            "event_payload": {
-                "notification_type": "info",
-                "source": {
-                    "ref_id": ctx.run_id,
-                    "ref_url": f"{settings.hackbot_ui_url}/runs/{ctx.run_id}",
-                },
-                "context": {
-                    "agent": ctx.agent,
-                    "run_id": ctx.run_id,
-                },
-            },
-        }
-        return _post_message(params, metadata)
+        return _post_notification_message(params, ctx)
 
 
 class ReplyHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
         if not params.get("channel") or not params.get("thread_ts"):
             return ActionResult.failed("No Slack thread was set for this reply")
-        metadata = {
-            "event_type": "reply_posted",
-            "event_payload": {
-                "agent": ctx.agent,
-                "run_id": ctx.run_id,
-                "run_url": f"{settings.hackbot_ui_url}/runs/{ctx.run_id}",
-            },
-        }
-        return _post_message(params, metadata)
+        return _post_notification_message(params, ctx)
