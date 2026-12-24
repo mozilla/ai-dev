@@ -20,7 +20,6 @@ from .comment import render_comment
 from .hooks import (
     REVIEW_FLAGS,
     add_comment_hook,
-    feedback_tags_hook,
     update_bug_hook,
 )
 from .preflight import WriteMode
@@ -59,7 +58,6 @@ async def run_perf_triage(
     mode = preflight.write_mode(bug)
     existing = bug.get("cf_performance_impact")
     recorder.add_hook("bugzilla.add_comment", add_comment_hook(recorder, bug_id))
-    recorder.add_hook("bugzilla.add_comment", feedback_tags_hook)
     recorder.add_hook("bugzilla.update_bug", update_bug_hook(recorder, bug_id, mode))
 
     attachments = await fetch_attachments(bugzilla_mcp_server, bug_id)

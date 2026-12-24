@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 
 from hackbot_agents.perf_triage.agent import run_perf_triage
-from hackbot_agents.perf_triage.hooks import FEEDBACK_TAGS
+from hackbot_agents.perf_triage.hooks import REVIEWER
 from hackbot_agents.perf_triage.triage import TriageResult
 from hackbot_runtime.actions import ActionsRecorder
 
@@ -98,11 +98,10 @@ async def test_full_mode_confident_records_both_and_auto_applies():
     assert f.write_mode == "full"
 
 
-async def test_comment_ends_with_the_tags_below_a_rule():
+async def test_comment_carries_no_feedback_footer():
     _, r, _ = await run(triage())
     text = r.actions[0]["params"]["text"]
-    assert text.endswith(f"\n\n---\n\n{FEEDBACK_TAGS}")
-    assert "👍" not in text
+    assert text.endswith(f"Disagree with this assessment? Needinfo {REVIEWER}.")
 
 
 async def test_no_keywords_omits_the_keywords_change():

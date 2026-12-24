@@ -27,27 +27,6 @@ REVIEWER = "bas@basschouten.com"
 REVIEW_FLAGS = [{"name": "needinfo", "status": "?", "requestee": REVIEWER, "new": True}]
 
 
-FEEDBACK_TAGS = (
-    "If you want to categorize your feedback you can add one of the following "
-    "tags: perf-triage-{wrong-impact, wrong-component, wrong-cause, "
-    "hallucination, not-perf}."
-)
-
-
-def feedback_tags_hook(action: dict) -> None:
-    """Offer the feedback tags below a horizontal rule at the end of the comment.
-
-    Bugzilla's feedback buttons carry no categories for this agent yet, so the tags
-    stay until they do.
-    """
-    params = action.get("params")
-    if not isinstance(params, dict):
-        return
-    text = params.get("text")
-    if isinstance(text, str):
-        params["text"] = f"{text.rstrip()}\n\n---\n\n{FEEDBACK_TAGS}"
-
-
 def _once(recorder: ActionsRecorder, action_type: str) -> None:
     if any(a["type"] == action_type for a in recorder.actions):
         raise ToolError(
