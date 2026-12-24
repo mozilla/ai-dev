@@ -20,9 +20,12 @@ from app.slack.listeners.actions.start_agent_run import (
 from app.slack.listeners.events.app_mention import app_mention_callback
 from hackbot_client import (
     ApplyActionsResponse,
+    HackbotAPIError,
     Identity,
     IdentityProvider,
     RunAction,
+    RunNotFoundError,
+    RunPermissionError,
     RunStatus,
     Source,
     TriggeredRun,
@@ -302,6 +305,27 @@ class TestStartAgentRun:
         self.fake_client.apply_actions.side_effect = RuntimeError("Bugzilla said no")
 
         with pytest.raises(RuntimeError):
+            await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
+
+        self.fake_client.trigger_run.assert_not_awaited()
+        self.fake_ack.assert_not_awaited()
+
+    async def test_approving_a_run_without_permission_starts_nothing(self):
+        self.fake_client.apply_actions.side_effect = RunPermissionError("HTTP 403")
+
+        await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
+
+        self.fake_client.trigger_run.assert_not_awaited()
+        told = self.fake_respond.await_args.kwargs["text"]
+        assert "don't have permission" in told
+        assert "No new agent run was started" in told
+        self.fake_ack.assert_awaited_once()
+
+    @pytest.mark.parametrize("error_type", [RunNotFoundError, HackbotAPIError])
+    async def test_any_other_api_error_on_approving_is_raised(self, error_type):
+        self.fake_client.apply_actions.side_effect = error_type("Hackbot API failed")
+
+        with pytest.raises(error_type):
             await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
 
         self.fake_client.trigger_run.assert_not_awaited()

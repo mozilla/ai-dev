@@ -366,6 +366,21 @@ async def _parent_artifacts_env(parent: Run | None) -> dict[str, str]:
     return {"PARENT_ARTIFACTS": json.dumps(urls)}
 
 
+# Scoped runs may contain private information, so hide them from
+# everyone for now.
+async def _get_visible_run(db: AsyncSession, run_id: uuid.UUID) -> Run:
+    """Return the run, or answer 404 if it doesn't exist and 403 if it has a scope."""
+    run = await db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.scope != {}:
+        raise HTTPException(
+            status_code=403,
+            detail="You don't have permission to access this run",
+        )
+    return run
+
+
 @router.get("/runs")
 async def list_runs(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -383,7 +398,7 @@ async def list_runs(
         Query(description="Only return runs carrying this dedupe key."),
     ] = None,
 ) -> list[RunDoc]:
-    stmt = select(Run)
+    stmt = select(Run).where(Run.scope == {})
     if agent is not None:
         stmt = stmt.where(Run.agent == agent)
     if status_filter is not None:
@@ -473,9 +488,7 @@ async def get_run(
     # A plain DB read: completion is detected out-of-band by finalize_run,
     # invoked from the Eventarc-triggered /internal/events/agent-run-finished
     # route (see app/routers/events.py), not from this request.
-    run = await db.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+    run = await _get_visible_run(db, run_id)
     return RunDoc.model_validate(run)
 
 
@@ -491,9 +504,7 @@ async def get_artifact_download_url(
     download to this run's results prefix and prevents path traversal / probing
     of unrelated objects.
     """
-    run = await db.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+    run = await _get_visible_run(db, run_id)
 
     known = {a.get("name") for a in (run.artifacts or [])}
     if artifact_path not in known:
@@ -517,9 +528,7 @@ async def _list_actions(db: AsyncSession, run_id: uuid.UUID) -> list[RunActionDo
 async def list_run_actions(
     run_id: uuid.UUID, db: Annotated[AsyncSession, Depends(get_db)]
 ) -> list[RunActionDoc]:
-    run = await db.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+    await _get_visible_run(db, run_id)
     return await _list_actions(db, run_id)
 
 
@@ -535,9 +544,7 @@ async def apply_run_actions(
     Idempotent — already-applied actions are skipped — so this is safe to
     click again after a partial failure. Returns the actions' updated state.
     """
-    run = await db.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+    run = await _get_visible_run(db, run_id)
     await apply_all_pending(db, run, hackbot_client, phabricator_client)
     return await _list_actions(db, run_id)
 

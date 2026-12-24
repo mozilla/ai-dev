@@ -39,7 +39,9 @@ async def test_list_run_actions_returns_rows(monkeypatch):
         return _ACTIONS
 
     monkeypatch.setattr(runs_router, "_list_actions", fake_list)
-    out = await runs_router.list_run_actions(uuid.uuid4(), _FakeDB(SimpleNamespace()))
+    out = await runs_router.list_run_actions(
+        uuid.uuid4(), _FakeDB(SimpleNamespace(scope={}))
+    )
     assert out is _ACTIONS
 
 
@@ -64,7 +66,7 @@ async def test_apply_run_actions_applies_then_returns(monkeypatch):
     monkeypatch.setattr(runs_router, "_list_actions", fake_list)
 
     out = await runs_router.apply_run_actions(
-        uuid.uuid4(), _FakeDB(SimpleNamespace()), object(), object()
+        uuid.uuid4(), _FakeDB(SimpleNamespace(scope={})), object(), object()
     )
     assert applied["called"] is True
     assert out is _ACTIONS
