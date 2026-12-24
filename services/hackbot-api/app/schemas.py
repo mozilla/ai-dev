@@ -55,6 +55,27 @@ class Identity(BaseModel):
     email: str | None = None
 
 
+class FeedbackRating(str, Enum):
+    helpful = "helpful"
+    not_helpful = "not_helpful"
+
+
+class FeedbackRequest(BaseModel):
+    """A person's feedback on a run, or on one of its actions."""
+
+    run_id: UUID
+    action_id: int | None = None
+    identity: Identity
+
+
+class RatingRequest(FeedbackRequest):
+    rating: FeedbackRating
+
+
+class CommentRequest(FeedbackRequest):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class AgentInputs(BaseModel):
     """Run-level inputs shared by every agent."""
 
@@ -282,6 +303,13 @@ class GeckoTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+class PerfFixScoutInputs(AgentInputs):
+    bug_id: int
+    model: str | None = None
+    max_turns: int | None = None
+    effort: str | None = None
+
+
 class PerfTriageInputs(AgentInputs):
     bug_id: int
     model: str | None = None
@@ -293,6 +321,7 @@ class TestPlanGeneratorInputs(AgentInputs):
     feature_name: str
     feature_description: str
     test_scope: str
+    channel: Literal["nightly", "beta", "release", "esr"] = "nightly"
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None

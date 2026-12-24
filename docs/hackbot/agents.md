@@ -35,6 +35,9 @@ Only capabilities the platform must **prepare** on the agent's behalf. Everythin
 optional; an agent that needs nothing prepared ships a file with only comments.
 
 ```toml
+[[llm_provider]]                                # optional; Anthropic if none are listed
+name = "openai"                                 # one entry per provider: anthropic, openai
+
 [source]                                        # shallow checkout, prepared on request
 repo_url = "https://github.com/mozilla-firefox/firefox.git"
 checkout_path = "/workspace/firefox"
@@ -61,6 +64,7 @@ or code.
 | `build-repair`            | Analyze a Firefox build failure at a specific commit and produce a candidate fix.                                                                                                                                                               |  yes   |      yes      |          no          |
 | `frontend-triage`         | Read-only root-cause analysis and fix plan for a desktop frontend bug.                                                                                                                                                                          |  yes   |      no       |          no          |
 | `gecko-triage`            | Triage a Gecko bug. Each team can add its own rules. With no team, the run uses the shared rules for the bug's component. It asks for missing information, reads profiles and logs, sets severity and priority, and keeps its state on the bug. |  yes   |      no       |          no          |
+| `perf-fix-scout`          | Decide whether a bug is simple enough to solve unattended; if so, post the analysis on the bug and start `bug-fix` on it.                                                                                                                       |   no   |      no       |       **yes**        |
 | `perf-triage`             | Rate a performance bug's Performance Impact with the triage calculator; comment, and set the field on an unrated bug.                                                                                                                           |   no   |      no       |       **yes**        |
 | `autowebcompat-repro`     | Reproduce a web-compatibility report in headless Firefox via DevTools MCP.                                                                                                                                                                      |   no   |      no       |          no          |
 | `autowebcompat-diagnosis` | Diagnose the root cause of a reproduced web-compatibility issue by comparing Firefox and Chrome via DevTools MCP, and produce a reduced HTML testcase.                                                                                          |   no   |      no       |          no          |

@@ -34,7 +34,7 @@ recorded-actions path instead. **Per-execution env overrides target the `agent` 
 name**, which is what stops a run's inputs from reaching or altering the broker's
 environment.
 
-Today `bug-fix`, `build-repair`, `frontend-triage`, `gecko-triage`, `autowebcompat-repro`,
+Today `bug-fix`, `build-repair`, `frontend-triage`, `gecko-triage`, `perf-fix-scout`, `autowebcompat-repro`,
 `autowebcompat-diagnosis`, `autowebcompat-etp` and `uplift-resolve` run a broker.
 `test-repair` reaches an MCP server via an injected `BUGZILLA_MCP_URL` instead, and
 `test-plan-generator` needs no credentialed reads at all. The invariant holds in every case:
@@ -43,7 +43,9 @@ Today `bug-fix`, `build-repair`, `frontend-triage`, `gecko-triage`, `autowebcomp
 ## Workload Identity Federation
 
 Anthropic, OpenAI and W&B all accept a Google-signed OIDC identity token exchanged for a
-short-lived access token, so none needs a static key in the container.
+short-lived access token, so none needs a static key in the container. The runtime sets up
+federation only for the model providers in the agent's `[[llm_provider]]` (Anthropic by
+default), and for W&B in every agent.
 
 The runtime fetches that token from the GCP metadata server, writes it to a private file the
 SDK reads, and keeps refreshing it in the background — Google tokens outlive neither a long

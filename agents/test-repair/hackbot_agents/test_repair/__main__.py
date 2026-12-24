@@ -1,4 +1,6 @@
 import logging
+import posixpath
+import re
 import tempfile
 from pathlib import Path
 
@@ -19,11 +21,15 @@ from .notify import (
 from .resolve import (
     INVESTIGATION_ARTIFACT,
     Investigation,
+    push_commits,
     resolve_investigation,
     sheriff_classification,
 )
 
 logger = logging.getLogger(__name__)
+
+_LANDO_TASK_TYPE_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_\-() ]*[A-Za-z0-9)])?")
+_LANDO_TEST_PATH_RE = re.compile(r"/?[A-Za-z0-9_][A-Za-z0-9_\-./]*")
 
 
 class AgentInputs(BaseSettings):
@@ -111,7 +117,7 @@ async def main(ctx: HackbotContext) -> TestRepairResult:
 def _record_backout(
     ctx: HackbotContext, result: TestRepairResult, investigation: Investigation
 ) -> None:
-    """Propose backing out the culprit; it lands only once a human applies it."""
+    """Propose backing out the culprit's push; it lands only once a human applies it."""
     if result.recommendation != "backout" or not result.culprit_commit:
         return
     repo_name = LANDO_REPOS.get(investigation.project)
@@ -120,12 +126,38 @@ def _record_backout(
             "No Lando repo for %s; not proposing a backout", investigation.project
         )
         return
+    task_type = investigation.harness
+    test_path = _failing_test(investigation)
+    if not _LANDO_TASK_TYPE_RE.fullmatch(task_type):
+        task_type = test_path = None
+    elif test_path and not _valid_test_path(test_path):
+        test_path = None
     record_backout(
         ctx.actions,
         repo_name=repo_name,
-        commit=result.culprit_commit,
+        commits=push_commits(investigation.project, result.culprit_commit),
+        failed_task_type=task_type,
+        failed_test_path=test_path,
         reasoning=result.summary or None,
     )
+
+
+def _valid_test_path(path: str) -> bool:
+    return (
+        bool(_LANDO_TEST_PATH_RE.fullmatch(path))
+        and posixpath.normpath(path) == path
+        and ".." not in path.split("/")
+    )
+
+
+def _failing_test(investigation: Investigation) -> str | None:
+    """The first failing test, or its manifest when mozci names no test.
+
+    A reftest is named by its comparison, ``test.html == ref.html``; keep the test.
+    """
+    for group in investigation.failing_groups:
+        return next(iter(group.tests), group.group).split(" ")[0]
+    return None
 
 
 def _record_verdict_email(

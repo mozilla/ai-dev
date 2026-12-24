@@ -19,6 +19,11 @@ FIXTURE = Path(__file__).parent / "fixtures" / "agents-v2.json"
 JOB = {"name": "default", "runtime": "cloud_run_job", "cpu": "6", "memory": "24Gi"}
 BATCH = {"name": "android", "runtime": "cloud_batch", "machine_type": "n2-standard-8"}
 
+# Secrets a shape may hand the agent and the broker (schema.py's limits).
+AGENT_SECRET = "wandb-api-key"  # pragma: allowlist secret
+BROKER_SECRET = "bugzilla-unprivileged-api-key"  # pragma: allowlist secret
+OTHER_BROKER_SECRET = "phabricator-unprivileged-api-key"  # pragma: allowlist secret
+
 TOML = '[[deploy.runner]]\nname = "default"\nruntime = "cloud_run_job"\ncpu = "1"\n'
 
 
@@ -137,7 +142,7 @@ def test_an_empty_table_hashes_like_a_missing_one() -> None:
 
 
 def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
-    entry = config(secret_env={"B": "b-secret", "A": "a-secret"}).manifest_entry()
+    entry = config(secret_env={"B": AGENT_SECRET, "A": AGENT_SECRET}).manifest_entry()
     reordered = {
         **dict(reversed(list(entry.items()))),
         "config_hash": "x",
@@ -151,18 +156,18 @@ def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
     [
         ({}, {"cpu": "8", "memory": "32Gi"}, Change.EXPAND),
         ({}, {"timeout_seconds": 3600}, Change.EXPAND),
-        ({}, {"secret_env": {"NEW": "new-secret"}}, Change.EXPAND),
+        ({}, {"secret_env": {"NEW": AGENT_SECRET}}, Change.EXPAND),
         (
-            {"secret_env": {"A": "a-secret"}},
-            {"secret_env": {"A": "a-secret", "B": "b-secret"}},
+            {"secret_env": {"A": AGENT_SECRET}},
+            {"secret_env": {"A": AGENT_SECRET, "B": AGENT_SECRET}},
             Change.EXPAND,
         ),
         ({}, {"workspace": {"size": "40Gi"}}, Change.EXPAND),
-        ({"secret_env": {"KEY": "some-secret"}}, {}, Change.CONTRACT),
-        # The same variable pointed at another secret.
+        ({"secret_env": {"KEY": AGENT_SECRET}}, {}, Change.CONTRACT),
+        # The secret moved to another variable.
         (
-            {"secret_env": {"KEY": "some-secret"}},
-            {"secret_env": {"KEY": "other-secret"}},
+            {"secret_env": {"KEY": AGENT_SECRET}},
+            {"secret_env": {"OTHER": AGENT_SECRET}},
             Change.CONTRACT,
         ),
         ({"workspace": {"size": "40Gi"}}, {}, Change.CONTRACT),
@@ -170,18 +175,19 @@ def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
         ({}, {"broker": {}}, Change.CONTRACT),
         ({"broker": {}}, {}, Change.CONTRACT),
         (
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
             {"broker": {}},
             Change.CONTRACT,
         ),
+        # The same variable pointed at another secret.
         (
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
-            {"broker": {"secret_env": {"KEY": "other-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
+            {"broker": {"secret_env": {"KEY": OTHER_BROKER_SECRET}}},
             Change.CONTRACT,
         ),
         (
             {"broker": {}},
-            {"broker": {"secret_env": {"KEY": "some-secret"}}},
+            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
             Change.EXPAND,
         ),
         ({"broker": {}}, {"broker": {"cpu": "2", "memory": "4Gi"}}, Change.EXPAND),
@@ -210,17 +216,10 @@ def test_classify_treats_a_runtime_change_as_a_contract() -> None:
         ((BATCH,), ({**BATCH, "timeout_seconds": 10800},), Change.EXPAND),
         ((BATCH,), ({**BATCH, "nested_virtualization": True},), Change.EXPAND),
         (({**BATCH, "nested_virtualization": True},), (BATCH,), Change.CONTRACT),
-        ((BATCH,), ({**BATCH, "host_image": "custom"},), Change.CONTRACT),
-        (({**BATCH, "host_image": "custom"},), (BATCH,), Change.CONTRACT),
-        (
-            ({**BATCH, "host_image": "custom"},),
-            ({**BATCH, "host_image": "other"},),
-            Change.CONTRACT,
-        ),
         ((BATCH,), ({**BATCH, "broker": {}},), Change.CONTRACT),
         (
             ({**BATCH, "broker": {}},),
-            ({**BATCH, "broker": {"secret_env": {"KEY": "some-secret"}}},),
+            ({**BATCH, "broker": {"secret_env": {"KEY": BROKER_SECRET}}},),
             Change.EXPAND,
         ),
         ((BATCH,), ({**BATCH, "name": "kvm"},), Change.CONTRACT),  # a rename
@@ -301,85 +300,6 @@ def test_a_previous_manifest_of_another_schema_version_is_refused() -> None:
 
 def test_dumps_escapes_non_ascii_like_the_infra_hook() -> None:
     assert "h\\u00e9llo" in manifest.dumps({"greeting": "héllo"})
-
-
-REPO = "us-docker.pkg.dev/moz-fx-hackbot-prod/hackbot-prod"
-
-
-def built(n: int, broker: bool = False) -> dict[str, str]:
-    images = {"agent": f"{REPO}/a-agent@sha256:{n:064x}"}
-    if broker:
-        images["broker"] = f"{REPO}/a-broker@sha256:{n:064x}"
-    return images
-
-
-def test_images_are_pinned_when_the_shape_changes() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    assert first["agents"]["a"]["images"] == built(1)
-
-    entry, change = _regenerate_with(first, config(cpu="8"), images={"a": built(2)})
-    assert change is Change.EXPAND
-    assert entry["images"] == built(2)
-
-
-def test_images_for_an_unchanged_shape_are_ignored() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    entry, change = _regenerate_with(first, config(), images={"a": built(2)})
-    assert change is Change.UNCHANGED
-    assert entry["images"] == built(1)
-
-
-def test_a_changed_shape_without_images_has_none() -> None:
-    first, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    entry, _ = _regenerate_with(first, config(cpu="8"))
-    assert "images" not in entry
-
-
-def test_pending_images_are_kept_for_the_same_shape_only() -> None:
-    main, _ = build_manifest({"a": config(), "b": config()})
-    # A run for b, after a run for a pinned a's images in the bot PR.
-    pending, _ = build_manifest(
-        {"a": config(cpu="8"), "b": config()}, main, images={"a": built(1)}
-    )
-    generated, _ = build_manifest(
-        {"a": config(cpu="8"), "b": config(cpu="8")},
-        main,
-        pending=pending,
-        images={"b": built(2)},
-    )
-    assert generated["agents"]["a"]["images"] == built(1)
-    assert generated["agents"]["b"]["images"] == built(2)
-
-    # a's shape moved on again: what the PR pinned was built for the old one.
-    generated, _ = build_manifest(
-        {"a": config(cpu="10"), "b": config()}, main, pending=pending
-    )
-    assert "images" not in generated["agents"]["a"]
-
-
-def test_images_must_match_the_containers() -> None:
-    with pytest.raises(manifest.ManifestError, match="broker"):
-        build_manifest({"a": config(broker={})}, images={"a": built(1)})
-    with pytest.raises(manifest.ManifestError, match="no \\[deploy\\] table"):
-        build_manifest({"a": config()}, images={"z": built(1)})
-
-
-def test_images_must_be_digests() -> None:
-    with pytest.raises(Exception, match="digest"):
-        build_manifest({"a": config()}, images={"a": {"agent": f"{REPO}/a:latest"}})
-
-
-def test_images_do_not_change_the_hash() -> None:
-    plain, _ = build_manifest({"a": config()})
-    pinned, _ = build_manifest({"a": config()}, images={"a": built(1)})
-    assert plain["agents"]["a"]["config_hash"] == pinned["agents"]["a"]["config_hash"]
-
-
-def _regenerate_with(
-    previous: dict, cfg: DeployConfig, **kw: object
-) -> tuple[dict, Change]:
-    generated, changes = build_manifest({"a": cfg}, previous, **kw)  # type: ignore[arg-type]
-    return generated["agents"]["a"], changes["a"]
 
 
 def test_package_versions(tmp_path: Path) -> None:

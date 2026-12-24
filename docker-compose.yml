@@ -13,6 +13,7 @@ include:
   - path: agents/test-repair-fix/compose.yml
   - path: agents/frontend-triage/compose.yml
   - path: agents/gecko-triage/compose.yml
+  - path: agents/perf-fix-scout/compose.yml
   - path: agents/test-plan-generator/compose.yml
   - path: agents/uplift-resolve/compose.yml
   - path: agents/autowebcompat-intervention/compose.yml
@@ -37,11 +38,11 @@ services:
         volume:
           nocopy: true
 
-  bugbug-perf-commit-risk:
+  bugbug-nn:
     build:
       context: .
-      dockerfile: infra/bugbug/dockerfile.perf_commit_risk
-    image: mozilla/bugbug-perf-commit-risk
+      dockerfile: infra/bugbug/dockerfile.nn
+    image: mozilla/bugbug-nn
     volumes:
       - type: bind
         source: ./cache/

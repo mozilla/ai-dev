@@ -7,11 +7,11 @@
     "build": "next build",
     "start": "next start -p 3000",
     "lint": "next lint",
-    "test": "node --import tsx --test \"lib/**/*.test.ts\""
+    "test": "node --conditions=react-server --import tsx --test \"lib/**/*.test.ts\""
   },
   "dependencies": {
     "@sentry/nextjs": "^11.16.0",
-    "better-auth": "^1.7.29",
+    "better-auth": "^1.7.31",
     "diff2html": "^3.4.67",
     "next": "^16.4.6",
     "react": "^19.0.0",
@@ -22,9 +22,9 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "overrides": {

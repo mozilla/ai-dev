@@ -50,6 +50,11 @@ tasks:
       touches_bug_fix_image:
         $eval: '" agents/bug-fix/" in (" " + join(changed_paths, " ")) || " libs/agent-tools/" in (" " + join(changed_paths, " ")) || " libs/hackbot-runtime/" in (" " + join(changed_paths, " ")) || " libs/phabricator-client/" in (" " + join(changed_paths, " ")) || " libs/phabricator-proxy/" in (" " + join(changed_paths, " ")) || "uv.lock" in changed_paths || "pyproject.toml" in changed_paths || ".taskcluster.yml" in changed_paths'
 
+      # Whether a PR asks to train models using text embeddings. A $switch can
+      # only have one true condition, but a PR can name several models.
+      trains_embedding_model:
+        $eval: 'tasks_for[:19] == "github-pull-request" && ("Train on Taskcluster: performancebug" in pr_description || "Train on Taskcluster: component" in pr_description || "Train on Taskcluster: fenixcomponent" in pr_description)'
+
       default_task_definition:
         created: { $fromNow: "" }
         deadline: { $fromNow: "1 hour" }
@@ -163,19 +168,19 @@ tasks:
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd libs/agent-tools &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra bugzilla --extra firefox --extra claude-sdk --extra mcp-server pytest --cov=agent_tools --cov-append tests/ &&
+                    uv run --locked --extra dev --extra bugzilla --extra firefox --extra claude-sdk --extra mcp-server pytest --cov=agent_tools --cov-append tests/ &&
                     cd ../hackbot-runtime &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra claude-sdk --extra codex-sdk --extra phabricator pytest --cov=hackbot_runtime --cov-append tests/ &&
+                    uv run --locked --extra dev --extra claude-sdk --extra codex-sdk --extra phabricator pytest --cov=hackbot_runtime --cov-append tests/ &&
                     cd ../phabricator-client &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=phabricator_client --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=phabricator_client --cov-append tests/ &&
                     cd ../phabricator-proxy &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=phabricator_proxy --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=phabricator_proxy --cov-append tests/ &&
                     cd ../lando-client &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=lando_client --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=lando_client --cov-append tests/ &&
                     cd ../hackbot-client &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_client --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_client --cov-append tests/ &&
                     cd ../testrail-client &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=testrail_client --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=testrail_client --cov-append tests/ &&
                     cd ../.. &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
@@ -197,11 +202,11 @@ tasks:
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd services/hackbot-api &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --extra dev pytest --cov=app --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../hackbot-pulse-listener &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=app --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../mcp &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 --with pytest-mock==3.15.1 pytest --cov=bugbug_mcp --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=bugbug_mcp --cov-append tests/ &&
                     cd ../.. &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
@@ -223,21 +228,25 @@ tasks:
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd agents/bug-fix &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../build-repair &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../frontend-triage &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../gecko-triage &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../perf-fix-scout &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../perf-triage &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../test-plan-generator &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../test-repair &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../test-repair-fix &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../uplift-resolve &&
-                    uv run --locked --with pytest==9.1.0 --with pytest-cov==7.1.0 --with pytest-asyncio==1.4.0 pytest --cov=hackbot_agents --cov-append tests/ &&
+                    uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../.. &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
@@ -312,12 +321,18 @@ tasks:
                 workerType: compute-large
                 payload:
                   maxRunTime:
-                    $switch:
-                      '"Train on Taskcluster: regression" in pr_description': 2700
-                      $default: 10800
+                    $if: trains_embedding_model
+                    then: 25200
+                    else:
+                      $if: '"Train on Taskcluster: regression" in pr_description'
+                      then: 2700
+                      else: 10800
                   image:
                     type: task-image
-                    path: public/bugbug/bugbug-base.tar.zst
+                    path:
+                      $if: trains_embedding_model
+                      then: public/bugbug/bugbug-nn.tar.zst
+                      else: public/bugbug/bugbug-base.tar.zst
                     taskId: { $eval: as_slugid("docker_build") }
                   env:
                     PR_DESCRIPTION: "${pr_description}"

@@ -13,6 +13,7 @@ export const AGENTS = [
   { value: "build-repair", label: "build-repair" },
   { value: "frontend-triage", label: "frontend-triage" },
   { value: "gecko-triage", label: "gecko-triage" },
+  { value: "perf-fix-scout", label: "perf-fix-scout" },
   { value: "perf-triage", label: "perf-triage" },
   { value: "test-repair", label: "test-repair" },
   { value: "test-repair-fix", label: "test-repair-fix" },
@@ -36,6 +37,7 @@ export const DEFAULT_RUNNER = "default";
 // refuses one that isn't applied in its environment.
 export const AGENT_RUNNERS: Partial<Record<AgentValue, readonly string[]>> = {
   "autowebcompat-repro": ["android"],
+  "autowebcompat-diagnosis": ["android"],
 };
 
 export function runnersFor(agent: string): string[] {

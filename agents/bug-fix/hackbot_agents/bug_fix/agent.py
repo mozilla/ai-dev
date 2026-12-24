@@ -217,6 +217,7 @@ async def run_bug_fix(
         model=model,
         max_turns=max_turns,
         **({"effort": effort} if effort else {}),
+        thinking={"type": "adaptive", "display": "summarized"},
         # Loads the Firefox tree's CLAUDE.md, which imports its AGENTS.md.
         setting_sources=["project"],
         # Ignores the tree's .mcp.json; only mcp_servers are available.

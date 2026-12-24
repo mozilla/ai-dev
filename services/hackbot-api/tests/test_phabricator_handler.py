@@ -1,9 +1,9 @@
 """Tests for the apply-side Phabricator action handler.
 
-Mocks the Conduit API calls (`_conduit_request`) so these exercise the
-handler's own logic — payload relay, create-vs-update transaction building,
-result parsing — without a network call. The handler itself does no git/
-subprocess work at all; that happens agent-side (see test_changes.py's
+Mocks the Conduit API calls (`PhabricatorClient.conduit_request`) so these
+exercise the handler's own logic — payload relay, create-vs-update transaction
+building, result parsing — without a network call. The handler itself does no
+git/subprocess work at all; that happens agent-side (see test_changes.py's
 `build_phabricator_diff` tests).
 """
 
@@ -13,6 +13,9 @@ from unittest.mock import AsyncMock
 import pytest
 from app.action_handlers import ApplyContext, ArtifactTooLargeError, phabricator_handler
 from app.action_handlers.registry import PATCH_ACTION_TYPES, get_handler
+from phabricator_client import PhabricatorClient, PhabricatorSettings
+
+_CLIENT = PhabricatorClient(PhabricatorSettings(api_key="api-" + "a" * 28))
 
 
 @pytest.fixture(autouse=True)
@@ -21,14 +24,13 @@ def _phabricator_env(monkeypatch):
 
     The handler builds a PhabricatorClient, whose settings now require an API
     key (Conduit calls themselves are mocked, so the value is irrelevant beyond
-    matching the required format). Reset the cached client and the resolved
-    repository PHID (alru_cache) so each test starts clean.
+    matching the required format). Forget any repository PHID looked up by an
+    earlier test so each test starts clean.
     """
     monkeypatch.setenv("PHABRICATOR_API_KEY", "api-" + "a" * 28)
-    phabricator_handler._client.cache_clear()
-    phabricator_handler._repository_phid.cache_clear()
+    phabricator_handler._repository_phids.clear()
     yield
-    phabricator_handler._client.cache_clear()
+    phabricator_handler._repository_phids.clear()
 
 
 _DIFF_PAYLOAD = {
@@ -66,7 +68,7 @@ def _ctx(diff=_DIFF_PAYLOAD, local_commits=None, agent="test-agent"):
 def _fake_conduit(responses):
     calls = []
 
-    async def fake(method, **payload):
+    async def fake(client, method, **payload):
         calls.append((method, payload))
         return responses.get(method, {})
 
@@ -97,7 +99,7 @@ async def test_submit_patch_creates_planned_changes_revision(monkeypatch):
             "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -144,7 +146,7 @@ async def test_submit_patch_stacks_on_the_parent_revision(monkeypatch):
             "differential.revision.search": {"data": [{"phid": "PHID-REV-PARENT"}]},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -178,7 +180,7 @@ async def test_submit_patch_sets_requested_reviewers(monkeypatch):
             },
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -206,7 +208,7 @@ async def test_submit_patch_files_unstacked_when_the_parent_is_unknown(monkeypat
             "differential.revision.search": {"data": []},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -228,7 +230,7 @@ async def test_submit_patch_accepts_legacy_action_without_test_plan(monkeypatch)
             "differential.setdiffproperty": {},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -252,7 +254,7 @@ async def test_submit_patch_sets_local_commits_property(monkeypatch):
             "differential.setdiffproperty": {},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -317,7 +319,7 @@ async def test_update_patch_only_updates_the_diff(monkeypatch):
             "differential.revision.edit": {"object": {"id": 12345}},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -361,7 +363,7 @@ async def test_update_patch_local_commits_use_the_revisions_own_fields(monkeypat
             "differential.setdiffproperty": {},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -407,7 +409,7 @@ async def test_update_patch_edits_the_given_fields_with_the_diff(monkeypatch):
             "differential.setdiffproperty": {},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -475,7 +477,7 @@ async def test_update_patch_preserves_previous_diff_commit_author(monkeypatch):
             "differential.setdiffproperty": {},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -535,7 +537,7 @@ async def test_oversized_artifact_is_not_submitted(monkeypatch, handler, params)
         raise ArtifactTooLargeError(key, 100 * 1024 * 1024, 50 * 1024 * 1024)
 
     conduit = AsyncMock()
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", conduit)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", conduit)
 
     ctx = ApplyContext(
         run_id="run-1",
@@ -552,7 +554,7 @@ async def test_oversized_artifact_is_not_submitted(monkeypatch, handler, params)
 
 async def test_submit_patch_unresolved_bug_id_reference_fails(monkeypatch):
     fake, calls = _fake_conduit({})
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
 
     result = await phabricator_handler.SubmitPatchHandler().apply(
         {"bug_id": "{{actions.bug.bug_id}}", "title": "Fix"}, _ctx()
@@ -564,10 +566,10 @@ async def test_submit_patch_unresolved_bug_id_reference_fails(monkeypatch):
 
 
 async def test_submit_patch_conduit_error_fails(monkeypatch):
-    async def fake(method, **payload):
+    async def fake(client, method, **payload):
         raise RuntimeError("Conduit error ERR-CONDUIT-CORE: bad request")
 
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -581,7 +583,7 @@ async def test_submit_patch_conduit_error_fails(monkeypatch):
 
 async def test_add_comment_posts_comment_transaction(monkeypatch):
     fake, calls = _fake_conduit({"differential.revision.edit": {"object": {"id": 42}}})
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
 
     result = await phabricator_handler.AddCommentHandler().apply(
         {"revision_id": 42, "text": "Answering your question."},
@@ -603,7 +605,7 @@ async def test_add_comment_posts_comment_transaction(monkeypatch):
 
 async def test_mark_inline_comment_done_edits_the_revision(monkeypatch):
     fake, calls = _fake_conduit({"differential.revision.edit": {"object": {"id": 42}}})
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
 
     result = await phabricator_handler.MarkInlineCommentDoneHandler().apply(
         {"revision_id": 42, "comment_phid": "PHID-XCMT-1"},
@@ -632,11 +634,52 @@ async def test_mark_inline_comment_done_edits_the_revision(monkeypatch):
     ]
 
 
+async def test_add_inline_comment_edits_the_revision(monkeypatch):
+    fake, calls = _fake_conduit({"differential.revision.edit": {"object": {"id": 42}}})
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+
+    result = await phabricator_handler.AddInlineCommentHandler().apply(
+        {
+            "revision_id": 42,
+            "diff_id": 100,
+            "file_path": "dom/base/Foo.cpp",
+            "on_new_side": True,
+            "line": 10,
+            "line_length": 2,
+            "content": "This can overflow.",
+        },
+        _ctx(),
+    )
+
+    assert result.status == "applied"
+    assert calls == [
+        (
+            "differential.revision.edit",
+            {
+                "objectIdentifier": 42,
+                "transactions": [
+                    {
+                        "type": "inline",
+                        "value": {
+                            "diff": 100,
+                            "path": "dom/base/Foo.cpp",
+                            "isNewFile": True,
+                            "line": 10,
+                            "length": 3,
+                            "content": "This can overflow.",
+                        },
+                    }
+                ],
+            },
+        )
+    ]
+
+
 async def test_grouped_actions_ride_the_patch_update_edit(monkeypatch):
     fake, calls = _fake_conduit(
         {"differential.creatediff": {"phid": "PHID-DIFF-2", "diffid": 2}}
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -671,10 +714,10 @@ async def test_grouped_actions_ride_the_patch_update_edit(monkeypatch):
 
 
 async def test_add_comment_conduit_error_fails(monkeypatch):
-    async def fake(method, **payload):
+    async def fake(client, method, **payload):
         raise RuntimeError("Conduit error ERR-CONDUIT-CORE: nope")
 
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
 
     result = await phabricator_handler.AddCommentHandler().apply(
         {"revision_id": 42, "text": "x"},
@@ -691,13 +734,13 @@ async def test_add_comment_conduit_error_fails(monkeypatch):
 
 async def test_repository_phid_prefers_env_var(monkeypatch):
     monkeypatch.setenv("PHABRICATOR_REPOSITORY_PHID", "PHID-FROM-ENV")
-    assert await phabricator_handler._repository_phid() == "PHID-FROM-ENV"
+    assert await phabricator_handler._repository_phid(object()) == "PHID-FROM-ENV"
 
 
 async def test_repository_phid_looks_up_by_short_name(monkeypatch):
     monkeypatch.delenv("PHABRICATOR_REPOSITORY_PHID", raising=False)
 
-    async def fake(method, **payload):
+    async def fake(client, method, **payload):
         assert method == "diffusion.repository.search"
         return {
             "data": [
@@ -706,8 +749,8 @@ async def test_repository_phid_looks_up_by_short_name(monkeypatch):
             ]
         }
 
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
-    assert await phabricator_handler._repository_phid() == "PHID-MC"
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+    assert await phabricator_handler._repository_phid(_CLIENT) == "PHID-MC"
 
 
 @pytest.mark.parametrize(
@@ -728,7 +771,7 @@ async def test_submit_patch_files_a_draft_unless_the_agent_opted_in(
             "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
         }
     )
-    monkeypatch.setattr(phabricator_handler, "_conduit_request", fake)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
     monkeypatch.setattr(
         phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
     )
@@ -741,3 +784,82 @@ async def test_submit_patch_files_a_draft_unless_the_agent_opted_in(
     edit_call = next(c for c in calls if c[0] == "differential.revision.edit")
     types = [t["type"] for t in edit_call[1]["transactions"]]
     assert ("plan-changes" in types) is draft
+
+
+async def test_repository_phid_lookup_is_reused(monkeypatch):
+    monkeypatch.delenv("PHABRICATOR_REPOSITORY_PHID", raising=False)
+    fake, calls = _fake_conduit(
+        {
+            "diffusion.repository.search": {
+                "data": [
+                    {"phid": "PHID-MC", "fields": {"shortName": "mozilla-central"}}
+                ]
+            }
+        }
+    )
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+
+    assert await phabricator_handler._repository_phid(_CLIENT) == "PHID-MC"
+    assert await phabricator_handler._repository_phid(_CLIENT) == "PHID-MC"
+    assert len(calls) == 1
+
+
+class _ClosingClient(PhabricatorClient):
+    """Stands in for the handler's PhabricatorClient, recording that it was closed."""
+
+    def __init__(self):
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
+
+    def revision_url(self, revision_id):
+        return f"https://phabricator.example/D{revision_id}"
+
+
+async def test_submit_patch_closes_its_client(monkeypatch):
+    client = _ClosingClient()
+    fake, _ = _fake_conduit(
+        {
+            "differential.creatediff": {"phid": "PHID-DIFF-1", "diffid": 1},
+            "differential.revision.edit": {"object": {"id": 555, "phid": "PHID-REV-1"}},
+        }
+    )
+    monkeypatch.setattr(phabricator_handler, "_client", lambda: client)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+    monkeypatch.setattr(
+        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
+    )
+
+    result = await phabricator_handler.SubmitPatchHandler().apply(
+        {"bug_id": 1, "title": "Fix"}, _ctx()
+    )
+
+    assert result.status == "applied"
+    assert client.closed
+
+
+async def test_add_comment_closes_its_client_when_conduit_fails(monkeypatch):
+    client = _ClosingClient()
+
+    async def fake(client, method, **payload):
+        raise RuntimeError("Conduit error ERR-CONDUIT-CORE: nope")
+
+    monkeypatch.setattr(phabricator_handler, "_client", lambda: client)
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+
+    result = await phabricator_handler.AddCommentHandler().apply(
+        {"revision_id": 42, "text": "x"},
+        ApplyContext(
+            run_id="run-1",
+            agent="test-agent",
+            download_artifact=None,
+            hackbot_client=object(),
+        ),
+    )
+
+    assert result.status == "failed"
+    assert client.closed
