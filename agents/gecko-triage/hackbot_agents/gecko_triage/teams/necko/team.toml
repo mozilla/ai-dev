@@ -1,0 +1,182 @@
+# The necko team: the components it triages and the capture steps its comments quote.
+# Another team copies this directory to `teams/<team>/` and changes the values and its
+# `rules/`. What every team shares is in `shared/`.
+
+label = "Firefox Networking (Necko)"
+
+# Automation may start the team's runs. Each run waits for a person to apply it.
+auto_run = true
+auto_apply = false
+
+# Ask one of these, never more, when an analyzed bug needs a developer decision, no
+# expert's area matches, and the code's history names nobody.
+needinfo_fallback = [
+  "valentin.gosu@gmail.com",
+  "kershaw@mozilla.com",
+  "rjesup@jesup.org",
+  "smayya@mozilla.com",
+]
+
+# The in-tree necko pages: how to file and capture a networking bug, the HTTP log, and
+# the DNS-over-HTTPS behavior and skip reasons. The tree owns these facts, so the team's
+# rules keep only the triage decisions.
+tree_docs = [
+  "netwerk/docs/submitting_networking_bugs.md",
+  "netwerk/docs/http/logging.md",
+  "netwerk/docs/dns/dns-over-https-trr.md",
+  "netwerk/docs/dns/trr-skip-reasons.md",
+]
+
+[comment]
+# A request that names this word must carry `capture_block` verbatim. The agent writes a
+# placeholder and a hook expands it, so the steps stay exact.
+capture_marker = "about:logging"
+capture_block = """Please capture a networking log:
+
+0. The log can contain the URLs you visited and their cookies. If possible, capture it in a new Firefox profile (see about:profiles).
+1. Open a new tab and go to `about:logging`.
+2. In the **Logging preset:** drop-down, choose **"Networking"**.
+3. Under **Logging output**, select **"Logging to the Firefox Profiler"**.
+4. Click **Start Logging**.
+5. In another tab, do the steps that show the problem.
+6. Click **Stop Logging**. The profile opens in the Firefox Profiler.
+7. Click **Upload Local Profile**. This is the share button.
+8. Copy the share URL.
+9. If the logs were captured in a fresh profile or do not contain any private information, paste the URL in a comment.
+10. If the logs might have private information, email them to necko@mozilla.com and state that you did in a comment.
+
+"""
+# The block's UI labels. Two of them outside the block mean the steps were retyped. The
+# preset names are not here: `rules/comment.md` asks for a sentence that names them.
+capture_labels = [
+  "Logging preset:",
+  "Logging output",
+  "Logging to the Firefox Profiler",
+  "Start Logging",
+  "Stop Logging",
+  "Upload Local Profile",
+]
+
+[[components]]
+product = "Core"
+component = "Networking"
+trees = [
+  "netwerk/base/",
+  "netwerk/ipc/",
+  "netwerk/socket/",
+  "netwerk/system/",
+  "netwerk/streamconv/",
+  "netwerk/mime/",
+]
+doc_trees = ["netwerk/"]
+notes = "General necko: channels, URL parsing, the socket transport, IPC, the socket process, network change and captive portal detection, preload and prefetch."
+
+[[components]]
+product = "Core"
+component = "Networking: Cache"
+trees = ["netwerk/cache2/"]
+doc_trees = ["netwerk/"]
+notes = "The HTTP cache (cache2): storage, revalidation, the back-forward and offline reads of cached responses."
+
+[[components]]
+product = "Core"
+component = "Networking: DNS"
+trees = ["netwerk/dns/"]
+doc_trees = ["netwerk/"]
+notes = "Host resolution: the native resolver, DNS-over-HTTPS (TRR), HTTPS records, the DNS cache, the effective TLD service."
+
+[[components]]
+product = "Core"
+component = "Networking: File"
+trees = ["netwerk/protocol/file/"]
+doc_trees = ["netwerk/"]
+notes = "file:// URLs."
+
+[[components]]
+product = "Core"
+component = "Networking: HTTP"
+trees = ["netwerk/protocol/http/", "netwerk/socket/neqo_glue/"]
+doc_trees = ["netwerk/"]
+notes = "HTTP/1.1, HTTP/2 and HTTP/3 (QUIC, neqo): channels, the connection manager, Alt-Svc, authentication, compression, Early Hints, WebTransport."
+
+[[components]]
+product = "Core"
+component = "Networking: JAR"
+trees = ["modules/libjar/"]
+doc_trees = ["netwerk/"]
+notes = "jar: URLs and the omni.ja reader."
+
+[[components]]
+product = "Core"
+component = "Networking: Proxy"
+trees = [
+  "netwerk/base/nsProtocolProxyService.cpp",
+  "netwerk/base/ProxyAutoConfig.cpp",
+  "netwerk/socket/nsSOCKSIOLayer.cpp",
+]
+doc_trees = ["netwerk/"]
+notes = "HTTP, HTTPS and SOCKS proxies, PAC and WPAD, the system proxy settings, proxy authentication."
+
+[[components]]
+product = "Core"
+component = "Networking: WebSockets"
+trees = ["netwerk/protocol/websocket/", "dom/websocket/"]
+doc_trees = ["netwerk/"]
+notes = "The WebSocket protocol and API, also WebSockets over HTTP/2 and HTTP/3."
+
+[[components]]
+product = "Core"
+component = "DOM: Networking"
+trees = ["dom/fetch/", "dom/xhr/"]
+doc_trees = ["netwerk/"]
+notes = "The Fetch and XMLHttpRequest APIs, keepalive, Local Network Access."
+
+# The developers the agent may needinfo without moving the bug, one entry per person. The
+# agent asks one only when the bug is in one of the areas and the `when` condition holds.
+# None yet: add `[[needinfo_experts]]` entries with `email` and `areas` here.
+
+# The values for the run's `issue_type`, the bug's main symptom, in this order. `other` is
+# always allowed and is not listed.
+[[issue_types]]
+value = "load-failure"
+meaning = "a page or resource does not load, a connection error page, an NS_ERROR code"
+
+[[issue_types]]
+value = "slow-load"
+meaning = "slow page loads, slow downloads or uploads, stalled requests"
+
+[[issue_types]]
+value = "dns"
+meaning = "name resolution, DNS-over-HTTPS (TRR), HTTPS records"
+
+[[issue_types]]
+value = "proxy"
+meaning = "HTTP or SOCKS proxy, PAC, WPAD, system proxy settings, proxy authentication"
+
+[[issue_types]]
+value = "http3-quic"
+meaning = "HTTP/3, QUIC, Alt-Svc, a site that fails only over HTTP/3"
+
+[[issue_types]]
+value = "cache"
+meaning = "a stale or missing cached response, revalidation, cache corruption"
+
+[[issue_types]]
+value = "authentication"
+meaning = "HTTP authentication: Basic, Digest, NTLM, Negotiate, Kerberos, SSO"
+
+[[issue_types]]
+value = "websocket"
+meaning = "WebSocket connections that fail, drop or misbehave"
+
+[[issue_types]]
+value = "web-api"
+meaning = "Fetch, XMLHttpRequest, WebSocket or URL spec behavior"
+
+[[issue_types]]
+value = "connectivity"
+meaning = "offline detection, network changes, captive portals, VPN, IPv6"
+
+[[issue_types]]
+value = "crash-hang"
+meaning = "a crash or a hang with networking frames, a shutdown hang"
