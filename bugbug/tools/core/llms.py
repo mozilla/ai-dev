@@ -4,4 +4,4 @@
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
 DEFAULT_OPENAI_MODEL = "gpt-5.6-sol"
-DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
+DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-6"

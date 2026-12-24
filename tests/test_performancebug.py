@@ -33,6 +33,7 @@ def test_get_performancebug_labels(monkeypatch):
         bug(5, cf_performance_impact="none"),
         bug(6, cf_performance_impact="?"),
         bug(7, keywords=["perf-alert"]),
+        bug(19, keywords=["regression", "telemetry-alert"]),
         bug(8, type="task", keywords=["perf"]),
         bug(
             9,
@@ -113,3 +114,18 @@ def test_performancebug_overwrite_classes():
         [0.9, 0.1],
     ]
     assert model.overwrite_classes(bugs, [0, 0], False) == [1, 0]
+
+
+def test_performancebug_tests_on_the_most_recent_bugs():
+    model = PerformanceBugModel()
+    model.creation_times = [f"2026-0{month}-01T00:00:00Z" for month in (5, 1, 9, 3)]
+    X = np.arange(8).reshape(4, 2)
+    y = np.array([0, 1, 1, 0])
+    # The limit cuts the most recent item out.
+    model.creation_times.append("2026-12-01T00:00:00Z")
+
+    X_train, X_test, y_train, y_test = model.train_test_split(X, y)
+
+    np.testing.assert_array_equal(X_train, X[[1, 3, 0]])
+    np.testing.assert_array_equal(y_test, [1])
+    np.testing.assert_array_equal(X_test, X[[2]])

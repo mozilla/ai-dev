@@ -8,3 +8,8 @@ RUN --mount=type=bind,source=pyproject.toml,target=/tmp/bugbug/pyproject.toml \
 
 RUN --mount=type=bind,target=/tmp/bugbug,rw \
 	cd /tmp/bugbug && uv sync --locked --package bugbug --no-dev --extra nn --no-editable
+
+# The encoders of the models using text embeddings, which are not pickled with
+# the models, so that they load without network access.
+ENV HF_HOME=/opt/huggingface
+RUN python -c "from bugbug.text_embedding import download_encoders; download_encoders()" && chmod -R a+rX $HF_HOME

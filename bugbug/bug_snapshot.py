@@ -601,9 +601,6 @@ def rollback(bug, when=None, do_assert=False, before=None):
     ret = False
 
     for history in reversed(bug["history"]):
-        # TODO: Handle changes to product and component.
-        # TODO: This code might be removed when https://bugzilla.mozilla.org/show_bug.cgi?id=1513952 is fixed.
-
         if ret:
             break
 
@@ -617,8 +614,12 @@ def rollback(bug, when=None, do_assert=False, before=None):
 
             field = change["field_name"]
 
-            if field in "component":
-                # TODO: Ignore this for now, not so easy to make it work https://bugzilla.mozilla.org/show_bug.cgi?id=1513952.
+            if field == "component":
+                # The previous value isn't checked against the current one: the
+                # history keeps the old names of renamed components, and old moves
+                # to another product don't record the change of component (see
+                # https://bugzilla.mozilla.org/show_bug.cgi?id=1513952).
+                bug["component"] = change["removed"]
                 continue
 
             if field == "qa_contact":
