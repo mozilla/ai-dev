@@ -10,6 +10,7 @@ import os
 import pickle
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -227,6 +228,59 @@ def test_get_stack_hgmo(fake_hg_repo, monkeypatch):
     ]
     # Revisions which aren't full nodes are not evaluated as revsets.
     assert repository.get_stack(local, "try", "tip") == [b"hgmo try tip"]
+
+
+def test_get_stack_pulled_push(fake_hg_repo, monkeypatch):
+    hg, local, remote = fake_hg_repo
+
+    add_file(hg, local, "file1", "1\n")
+    revision1 = commit(hg)
+    add_file(hg, local, "file2", "1\n")
+    revision2 = commit(hg)
+    add_file(hg, local, "file3", "1\n")
+    revision3 = commit(hg)
+
+    with sqlite3.connect(os.path.join(local, ".hg", "changetracker.db")) as db:
+        db.execute("CREATE TABLE trees (id INTEGER PRIMARY KEY, name TEXT, url TEXT)")
+        db.execute(
+            "CREATE TABLE changeset_pushes "
+            "(changeset BLOB, head_changeset BLOB, push_id INTEGER, tree_id INTEGER)"
+        )
+        db.executemany(
+            "INSERT INTO trees VALUES (?, ?, ?)",
+            [(1, b"autoland", None), (2, b"mozilla-central", None)],
+        )
+        db.executemany(
+            "INSERT INTO changeset_pushes VALUES (?, ?, ?, ?)",
+            [
+                (bytes.fromhex(revision1), bytes.fromhex(revision2), 1, 1),
+                (bytes.fromhex(revision2), bytes.fromhex(revision2), 1, 1),
+                (bytes.fromhex(revision3), bytes.fromhex(revision3), 2, 1),
+                (bytes.fromhex(revision3), bytes.fromhex(revision3), 1, 2),
+            ],
+        )
+
+    monkeypatch.setattr(
+        repository.utils,
+        "get_hgmo_stack",
+        lambda branch, rev: [f"hgmo {branch} {rev}".encode("ascii")],
+    )
+
+    assert repository.get_stack(local, "integration/autoland", revision2) == [
+        revision1.encode("ascii"),
+        revision2.encode("ascii"),
+    ]
+    assert repository.get_stack(local, "integration/autoland", revision1) == [
+        revision1.encode("ascii")
+    ]
+    assert repository.get_stack(local, "integration/autoland", revision3) == [
+        revision3.encode("ascii")
+    ]
+    # The pushes which weren't recorded are retrieved from hg.mozilla.org.
+    branch = "integration/mozilla-inbound"
+    assert repository.get_stack(local, branch, revision1) == [
+        f"hgmo {branch} {revision1}".encode("ascii")
+    ]
 
 
 def test_get_revs(fake_hg_repo):
