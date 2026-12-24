@@ -34,6 +34,7 @@ from bugzilla_proxy.params import (
     all_params,
     allowed_params,
     as_requested,
+    attachment_fields,
     comment_bug_ids,
     field_names,
     only_keys,
@@ -181,17 +182,28 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
 
     # The caller's own list is kept: next to `_default` it can name fields that
     # are not in it, such as `triage_owner`.
-    upstream_fields = scope.upstream_fields(requested) | field_names(
-        params.get("include_fields")
-    )
+    names = field_names(params.get("include_fields"))
+    upstream_fields = scope.upstream_fields(requested) | names
+    wanted_of_attachments = attachment_fields(names)
+    if wanted_of_attachments:
+        if not scope.attachments or not any(
+            g.allows_endpoint(ENDPOINT_ATTACHMENTS) for g in scope.grants
+        ):
+            raise RequestRejected(
+                "This run may not read Bugzilla attachments, so leave the "
+                "attachments fields out of include_fields."
+            )
+        upstream_fields |= {"attachments.is_private"}
     params["include_fields"] = ",".join(sorted(upstream_fields))
 
     # The caller may exclude fields the decision needs. Those are still
     # fetched, and only taken off the response, so excluding `groups` hides
     # the field rather than quietly denying every bug.
     excluded = field_names(params.pop("exclude_fields", None))
-    if excluded - AUTH_FIELDS:
-        params["exclude_fields"] = ",".join(sorted(excluded - AUTH_FIELDS))
+    wanted_of_attachments -= attachment_fields(excluded)
+    excluded_upstream = excluded - AUTH_FIELDS - {"attachments.is_private"}
+    if excluded_upstream:
+        params["exclude_fields"] = ",".join(sorted(excluded_upstream))
 
     settings = request.app.state.settings
     reject_too_many_ids(params, settings.max_search_limit)
@@ -213,6 +225,15 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
             # Refused up front; dropped again in case upstream sends them.
             for name in (*INLINE_EXTRAS, *excluded):
                 served.pop(name, None)
+            if wanted_of_attachments and "attachments" in bug:
+                # Reading a bug does not imply reading its attachments, and a
+                # public bug can carry private ones.
+                over = scope.grant_for_endpoint(bug, ENDPOINT_ATTACHMENTS)
+                if over is not None:
+                    served["attachments"] = [
+                        {k: v for k, v in record.items() if k in wanted_of_attachments}
+                        for record in visible_records(bug["attachments"], over)
+                    ]
             visible.append(served)
 
     audit(

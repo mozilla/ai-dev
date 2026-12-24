@@ -72,7 +72,8 @@ ATTACHMENT_PARAMS = frozenset({"include_fields", "exclude_fields"})
 INLINE_EXTRAS = {
     "comments": "read comments from /rest/bug/{id}/comment",
     "description": "it is the first comment, so read it from /rest/bug/{id}/comment",
-    "attachments": "read attachments from /rest/bug/{id}/attachment",
+    "attachments": "name the attachment fields you need, such as attachments.id, "
+    "or read attachments from /rest/bug/{id}/attachment",
     "history": "read the history from /rest/bug/{id}/history",
 }
 
@@ -94,6 +95,15 @@ _CHART_PARAM = re.compile(r"^[fovnj](\d+)$")
 
 def field_names(raw: Any) -> set[str]:
     return {name.strip() for name in str(raw or "").split(",") if name.strip()}
+
+
+def attachment_fields(names: set[str]) -> set[str]:
+    """The attachment fields among ``names``: `id` for `attachments.id`."""
+    return {
+        name.removeprefix("attachments.")
+        for name in names
+        if name.startswith("attachments.")
+    }
 
 
 def _collect(request: Request, keep: Callable[[str], bool]) -> dict[str, Any]:
@@ -181,7 +191,19 @@ def requested_fields(
     """
     names = field_names(params.get("include_fields"))
 
-    extras = sorted(names & set(INLINE_EXTRAS))
+    if "data" in attachment_fields(names):
+        raise RequestRejected(
+            "Search does not return the contents of attachments. Read each one from "
+            "/rest/bug/attachment/{id}."
+        )
+    extras = sorted(
+        {
+            name.partition(".")[0]
+            for name in names
+            if not name.startswith("attachments.")
+        }
+        & set(INLINE_EXTRAS)
+    )
     if extras:
         raise RequestRejected(
             "Search does not return "

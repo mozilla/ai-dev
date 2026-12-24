@@ -140,6 +140,121 @@ class TestVersion:
         assert upstream.calls == []
 
 
+class TestAttachmentFieldsInSearch:
+    """`attachments.id` and the like, under the attachment endpoints' own rules."""
+
+    @pytest.fixture
+    def attachment_scope(self) -> dict:
+        return {
+            "attachments": True,
+            "grants": [
+                {"tier": "full", "anchor": {}, "endpoints": ["bug", "bug/*/attachment"]}
+            ],
+        }
+
+    @pytest.fixture
+    def bug_with_attachments(self, upstream) -> None:
+        records = [
+            {"id": 1, "is_private": False, "data": "x"},
+            {"id": 2, "is_private": True, "data": "x"},
+            {"id": 3, "data": "x"},
+        ]
+        upstream.responses["bug"] = {"bugs": [bug(attachments=records)]}
+
+    @pytest.mark.parametrize(
+        ("query", "served"),
+        [
+            ("include_fields=id,attachments.id", [{"id": 1}]),
+            ("include_fields=_default,attachments.id", [{"id": 1}]),
+            (
+                "include_fields=attachments.id,attachments.is_private",
+                [{"id": 1, "is_private": False}],
+            ),
+            (
+                "include_fields=attachments.id&exclude_fields=attachments.is_private",
+                [{"id": 1}],
+            ),
+        ],
+    )
+    def test_only_the_requested_fields_of_public_ones_are_served(
+        self,
+        client,
+        mint,
+        attachment_scope,
+        upstream,
+        bug_with_attachments,
+        query,
+        served,
+    ):
+        response = client.get(
+            f"/rest/bug?{query}", headers=auth(mint(attachment_scope))
+        )
+        assert response.json()["bugs"][0]["attachments"] == served
+        sent = upstream.last_params("bug")
+        assert "attachments.is_private" in sent["include_fields"].split(",")
+        assert "exclude_fields" not in sent
+
+    @pytest.mark.parametrize("fields", ["attachments.data", "id,attachments.data"])
+    def test_contents_are_refused(
+        self, client, mint, attachment_scope, upstream, fields
+    ):
+        response = client.get(
+            f"/rest/bug?include_fields={fields}", headers=auth(mint(attachment_scope))
+        )
+        assert response.status_code == 400
+        assert "/rest/bug/attachment/{id}" in response.json()["message"]
+        assert upstream.calls == []
+
+    @pytest.mark.parametrize(
+        "lacking",
+        [
+            {"attachments": False},
+            {"grants": [{"tier": "full", "anchor": {}, "endpoints": ["bug"]}]},
+        ],
+        ids=["flag", "endpoint"],
+    )
+    def test_a_run_without_attachment_access_is_refused(
+        self, client, mint, attachment_scope, upstream, lacking
+    ):
+        response = client.get(
+            "/rest/bug?include_fields=attachments.id",
+            headers=auth(mint({**attachment_scope, **lacking})),
+        )
+        assert response.status_code == 400
+        assert "attachments" in response.json()["message"]
+        assert upstream.calls == []
+
+    def test_a_bug_whose_attachments_are_out_of_scope_comes_without_them(
+        self, client, mint, attachment_scope, bug_with_attachments
+    ):
+        """Some grant allows attachments, but not one covering this bug."""
+        attachment_scope["grants"] = [
+            {"tier": "full", "anchor": {}, "endpoints": ["bug"]},
+            {
+                "tier": "full",
+                "anchor": {"static_bugs": [999]},
+                "endpoints": ["bug/*/attachment"],
+            },
+        ]
+        response = client.get(
+            "/rest/bug?include_fields=id,attachments.id",
+            headers=auth(mint(attachment_scope)),
+        )
+        assert response.json()["bugs"] == [{"id": 100}]
+
+    @pytest.mark.parametrize("field", ["comments.text", "history.when"])
+    def test_other_nested_extras_are_refused(
+        self, client, mint, attachment_scope, upstream, field
+    ):
+        response = client.get(
+            f"/rest/bug?include_fields=id,{field}",
+            headers=auth(mint(attachment_scope)),
+        )
+        assert response.status_code == 400
+        assert "/rest/bug/{id}/" in response.json()["message"]
+        assert upstream.calls == []
+
+
 class TestSearchAudit:
     """One line per search, saying what was asked and which bugs were decided."""
 
@@ -385,6 +500,16 @@ class TestSearch:
                 f"/rest/bug?{query}", headers=auth(mint(public_scope))
             )
             assert response.status_code == 200
+
+    def test_a_field_of_a_person_is_served(self, client, mint, public_scope, upstream):
+        """As BMO answers it: the person, and a detail with only that field."""
+        person = {"assigned_to": "a@example.com", "assigned_to_detail": {"nick": "a"}}
+        upstream.responses["bug"] = {"bugs": [bug(**person)]}
+        response = client.get(
+            "/rest/bug?include_fields=assigned_to.nick",
+            headers=auth(mint(public_scope)),
+        )
+        assert response.json()["bugs"] == [person]
 
     def test_a_count_only_search_is_refused(self, client, mint, public_scope, upstream):
         """BMO answers it without `bugs`, which would read as no matches."""

@@ -285,7 +285,14 @@ class Grant:
         visible = self.visible_fields()
         keys = set(bug) if visible is None else (set(bug) & visible)
         if requested:
-            narrowed = keys & requested
+            wanted = set(requested)
+            for name in requested:
+                # BMO answers `assigned_to.nick` with both `assigned_to` and an
+                # `assigned_to_detail` holding only the nick.
+                field, dot, _ = name.partition(".")
+                if dot:
+                    wanted |= {field, f"{field}_detail"}
+            narrowed = keys & wanted
             if "_custom" in requested:
                 narrowed |= {key for key in keys if key.startswith("cf_")}
             keys = narrowed
