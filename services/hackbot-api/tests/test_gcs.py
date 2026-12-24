@@ -3,7 +3,7 @@
 import pytest
 from app import gcs
 from app.action_handlers import ArtifactTooLargeError
-from app.schemas import InputAttachment
+from google.api_core.exceptions import NotFound
 
 
 class _FakeBlob:
@@ -56,11 +56,13 @@ async def test_a_custom_limit_overrides_the_default(blob, monkeypatch):
 
 
 class _FakeInputBlob:
-    def __init__(self, name, size=None, content_type=None):
+    def __init__(self, bucket, name):
+        self.bucket = bucket
         self.name = name
-        self.size = size
-        self.content_type = content_type
         self.signed = []
+
+    def upload_from_string(self, content, content_type):
+        self.bucket.stored[self.name] = (content, content_type)
 
     def generate_signed_url(self, **kwargs):
         self.signed.append(kwargs)
@@ -69,16 +71,18 @@ class _FakeInputBlob:
 
 class _FakeInputsBucket:
     def __init__(self):
-        self.stored: dict[str, _FakeInputBlob] = {}
+        self.stored: dict[str, tuple[bytes, str]] = {}
         self.blobs: list[_FakeInputBlob] = []
 
     def blob(self, name):
-        blob = _FakeInputBlob(name)
+        blob = _FakeInputBlob(self, name)
         self.blobs.append(blob)
         return blob
 
-    def get_blob(self, name):
-        return self.stored.get(name)
+    def delete_blob(self, name):
+        if name not in self.stored:
+            raise NotFound(name)
+        del self.stored[name]
 
 
 @pytest.fixture
@@ -88,40 +92,40 @@ def inputs_bucket(monkeypatch):
     monkeypatch.setattr(gcs, "_client", lambda: client)
     monkeypatch.setattr(gcs, "_signing_credentials", lambda: "creds")
     monkeypatch.setattr(gcs.settings, "inputs_bucket", "hackbot-inputs")
-    monkeypatch.setattr(gcs.settings, "input_attachment_max_bytes", 1024 * 1024)
     return bucket
 
 
-KEY = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e/shot.png"
+RUN_ID = "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e"
+KEY = f"{RUN_ID}/shot.png"
 
 
-async def test_describing_attachments_fills_in_their_metadata(inputs_bucket):
-    inputs_bucket.stored[KEY] = _FakeInputBlob(KEY, size=3, content_type="image/png")
-
-    [described] = await gcs.describe_input_attachments([InputAttachment(key=KEY)])
-
-    assert described == InputAttachment(
-        key=KEY, name="shot.png", content_type="image/png", size=3
-    )
+def test_keys_group_files_under_their_run():
+    assert gcs.input_attachment_key(RUN_ID, "shot.png") == KEY
 
 
-async def test_an_attachment_that_was_not_uploaded_is_invalid(inputs_bucket):
-    with pytest.raises(gcs.InvalidInputAttachmentError, match="was not uploaded"):
-        await gcs.describe_input_attachments([InputAttachment(key=KEY)])
+async def test_uploads_keep_the_content_type(inputs_bucket):
+    await gcs.upload_input_attachment(KEY, b"png", "image/png")
+
+    assert inputs_bucket.stored == {KEY: (b"png", "image/png")}
 
 
-async def test_an_attachment_over_the_size_limit_is_invalid(inputs_bucket):
-    inputs_bucket.stored[KEY] = _FakeInputBlob(KEY, size=2 * 1024 * 1024)
+async def test_deleting_skips_files_that_are_already_gone(inputs_bucket):
+    inputs_bucket.stored[KEY] = (b"png", "image/png")
 
-    with pytest.raises(
-        gcs.InvalidInputAttachmentError, match=r"is 2\.0 MiB, over the 1\.0 MiB"
-    ):
-        await gcs.describe_input_attachments([InputAttachment(key=KEY)])
+    await gcs.delete_input_attachments([KEY, f"{RUN_ID}/gone.txt"])
+
+    assert inputs_bucket.stored == {}
+
+
+async def test_a_failed_delete_is_logged_not_raised(inputs_bucket, monkeypatch):
+    monkeypatch.setattr(gcs.settings, "inputs_bucket", "")
+
+    await gcs.delete_input_attachments([KEY])
 
 
 async def test_download_urls_are_signed_gets_by_name(inputs_bucket):
     urls = await gcs.generate_input_attachment_download_urls(
-        [InputAttachment(key=KEY)], expiration_seconds=120
+        {"shot.png": KEY}, expiration_seconds=120
     )
 
     assert urls == {"shot.png": f"https://signed.example/{KEY}"}
@@ -134,4 +138,4 @@ async def test_attachments_need_the_inputs_bucket(inputs_bucket, monkeypatch):
     monkeypatch.setattr(gcs.settings, "inputs_bucket", "")
 
     with pytest.raises(RuntimeError, match="inputs_bucket"):
-        await gcs.describe_input_attachments([InputAttachment(key=KEY)])
+        await gcs.upload_input_attachment(KEY, b"png", "image/png")

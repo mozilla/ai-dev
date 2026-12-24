@@ -109,16 +109,27 @@ needs the same support as cancelling, or to give the agent a fresh policy when i
 
 ## Attachments
 
-Agents that accept attachments take `"attachments": [{"key": ...}]` in their inputs, at
-most 10. Each key names a file in `INPUTS_BUCKET`, stored under `<run_id>/<name>`, and the
-name becomes the file's name in the agent's folder, so it must be unique and safe to use
-as a file name.
+Agents that accept attachments take up to 10 files in their inputs, keyed by name. The
+name becomes the file's name in the agent's folder, so it must be safe to use as a file
+name:
 
-The API checks each key exists and is under `INPUT_ATTACHMENT_MAX_BYTES` (10 MiB), and
-answers 422 if not. It then saves only each file's `name`, `content_type`, `key` and
-`size` with the run's inputs. The agent gets a signed download URL per file in
-`INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an hour. A retrigger sends
-the saved inputs back, so it reuses the same files with fresh URLs.
+```json
+"attachments": {
+  "notes.txt": {"source": "inline", "encoding": "text", "content_type": "text/plain", "data": "Some notes"},
+  "config.json": {"source": "inline", "encoding": "json", "content_type": "application/json", "data": {"a": 1}},
+  "shot.png": {"source": "inline", "encoding": "base64", "content_type": "image/png", "data": "iVBORw0..."}
+}
+```
+
+Only `inline` files are supported for now. The API decodes each file, stores it in
+`INPUTS_BUCKET` under `<run_id>/<name>`, and records it in the `run_attachments` table.
+The run's inputs keep each attachment without its `data`. If the request fails or is
+deduplicated, the stored files are deleted. There is no size limit of its own: Cloud Run
+refuses requests over 32 MiB. The agent gets a signed download URL per file in
+`INPUT_ATTACHMENTS`, by name, valid for the run's timeout plus an hour.
+
+A run with attachments can't be retriggered yet: its saved inputs have no `data`, so the
+API refuses them with a 422.
 
 ## Deduplication
 

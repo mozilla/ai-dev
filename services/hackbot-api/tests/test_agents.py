@@ -29,7 +29,14 @@ def test_model_to_env_skips_attachments():
         feature_name="Sidebar",
         feature_description="A new sidebar",
         test_scope="Opening it",
-        attachments=[{"key": "0193a6f2-7c1e-7b4a-9d2e-3f5a6b7c8d9e/shot.png"}],
+        attachments={
+            "notes.txt": {
+                "source": "inline",
+                "encoding": "text",
+                "content_type": "text/plain",
+                "data": "Some notes",
+            }
+        },
     )
     env = model_to_env(inputs)
     assert "ATTACHMENTS" not in env

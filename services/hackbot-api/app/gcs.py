@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import binascii
+import contextlib
 import datetime
 import json
 import logging
@@ -8,19 +9,16 @@ from functools import lru_cache
 from typing import Any
 
 import google.auth
+from google.api_core.exceptions import NotFound
 from google.auth import impersonated_credentials
 from google.auth.transport.requests import Request as AuthRequest
 from google.cloud import storage
 
 from app.action_handlers.base import ArtifactTooLargeError
 from app.config import settings
-from app.schemas import ArtifactRef, InputAttachment, RunSummary
+from app.schemas import ArtifactRef, RunSummary
 
 log = logging.getLogger(__name__)
-
-
-class InvalidInputAttachmentError(Exception):
-    """A run refers to an attachment it can't be started with."""
 
 
 def run_prefix(run_id: str) -> str:
@@ -258,62 +256,54 @@ def _inputs_bucket() -> storage.Bucket:
     return _client().bucket(settings.inputs_bucket)
 
 
-def _mib(size: int) -> str:
-    return f"{size / 1024 / 1024:.1f}"
+def input_attachment_key(run_id: str, name: str) -> str:
+    return f"{run_id}/{name}"
 
 
-def _describe_input_attachments_sync(
-    attachments: list[InputAttachment],
-) -> list[InputAttachment]:
+def _upload_input_attachment_sync(key: str, content: bytes, content_type: str) -> None:
+    _inputs_bucket().blob(key).upload_from_string(content, content_type=content_type)
+
+
+async def upload_input_attachment(key: str, content: bytes, content_type: str) -> None:
+    await asyncio.to_thread(_upload_input_attachment_sync, key, content, content_type)
+
+
+def _delete_input_attachments_sync(keys: list[str]) -> None:
     bucket = _inputs_bucket()
-    described: list[InputAttachment] = []
-    for attachment in attachments:
-        blob = bucket.get_blob(attachment.key)
-        if blob is None:
-            raise InvalidInputAttachmentError(
-                f"Attachment {attachment.name!r} ({attachment.key}) was not uploaded "
-                "or is no longer available"
-            )
-        size = blob.size or 0
-        if size > settings.input_attachment_max_bytes:
-            raise InvalidInputAttachmentError(
-                f"Attachment {attachment.name!r} is {_mib(size)} MiB, over the "
-                f"{_mib(settings.input_attachment_max_bytes)} MiB limit"
-            )
-        described.append(
-            InputAttachment(
-                key=attachment.key, content_type=blob.content_type, size=size
-            )
-        )
-    return described
+    for key in keys:
+        with contextlib.suppress(NotFound):
+            bucket.delete_blob(key)
 
 
-async def describe_input_attachments(
-    attachments: list[InputAttachment],
-) -> list[InputAttachment]:
-    """Check each attachment was uploaded, and fill in its type and size."""
-    return await asyncio.to_thread(_describe_input_attachments_sync, attachments)
+async def delete_input_attachments(keys: list[str]) -> None:
+    """Delete stored files a run won't use. Logs rather than raises."""
+    if not keys:
+        return
+    try:
+        await asyncio.to_thread(_delete_input_attachments_sync, keys)
+    except Exception:
+        log.warning("Failed to delete input attachments %s", keys, exc_info=True)
 
 
 def _generate_input_attachment_download_urls_sync(
-    attachments: list[InputAttachment], expiration_seconds: int
+    keys: dict[str, str], expiration_seconds: int
 ) -> dict[str, str]:
     bucket = _inputs_bucket()
     return {
-        attachment.name: bucket.blob(attachment.key).generate_signed_url(
+        name: bucket.blob(key).generate_signed_url(
             version="v4",
             expiration=datetime.timedelta(seconds=expiration_seconds),
             method="GET",
             credentials=_signing_credentials(),
         )
-        for attachment in attachments
+        for name, key in keys.items()
     }
 
 
 async def generate_input_attachment_download_urls(
-    attachments: list[InputAttachment], expiration_seconds: int
+    keys: dict[str, str], expiration_seconds: int
 ) -> dict[str, str]:
     """Signed GET URLs for a run's attachments, by name."""
     return await asyncio.to_thread(
-        _generate_input_attachment_download_urls_sync, attachments, expiration_seconds
+        _generate_input_attachment_download_urls_sync, keys, expiration_seconds
     )

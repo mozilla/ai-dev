@@ -1,4 +1,6 @@
-import re
+import base64
+import binascii
+import json
 from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Literal, Union
@@ -8,8 +10,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
@@ -91,49 +93,52 @@ class AgentInputs(BaseModel):
 
 
 # Each name becomes a file name in the agent's folder.
-_ATTACHMENT_NAME_PATTERN = r"[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?"
-ATTACHMENT_NAME_RE = re.compile(rf"^{_ATTACHMENT_NAME_PATTERN}$")
-
-_RUN_ID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-INPUT_ATTACHMENT_KEY_PATTERN = rf"^{_RUN_ID_PATTERN}/{_ATTACHMENT_NAME_PATTERN}$"
+AttachmentName = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9._ -]{0,253}[A-Za-z0-9._-])?$"
+    ),
+]
 
 MAX_INPUT_ATTACHMENTS = 10
 
 
-def _reject_duplicate_names(names: list[str]) -> None:
-    duplicates = sorted({name for name in names if names.count(name) > 1})
-    if duplicates:
-        raise ValueError(f"duplicate attachment names: {', '.join(duplicates)}")
+class InlineAttachment(BaseModel):
+    """A file sent with the run. Its data is stored in GCS, not with the inputs."""
 
-
-class InputAttachment(BaseModel):
-    """A file in the inputs bucket, stored under `<run_id>/<name>`."""
-
-    key: str = Field(pattern=INPUT_ATTACHMENT_KEY_PATTERN)
-    name: str = ""
-    content_type: str | None = None
-    size: int | None = None
+    source: Literal["inline"]
+    encoding: Literal["text", "json", "base64"]
+    content_type: str
+    data: Any = Field(exclude=True)
+    _content: bytes = PrivateAttr(b"")
 
     @model_validator(mode="after")
-    def _name_from_key(self) -> "InputAttachment":
-        self.name = self.key.rsplit("/", 1)[1]
+    def _decode(self) -> "InlineAttachment":
+        if self.encoding == "json":
+            self._content = json.dumps(self.data).encode()
+        elif not isinstance(self.data, str):
+            raise ValueError(f"{self.encoding} data must be a string")
+        elif self.encoding == "text":
+            self._content = self.data.encode()
+        else:
+            try:
+                self._content = base64.b64decode(self.data, validate=True)
+            except binascii.Error as exc:
+                raise ValueError("data is not valid base64") from exc
         return self
+
+    @property
+    def content(self) -> bytes:
+        return self._content
 
 
 class AttachmentInputs(BaseModel):
     """Inputs for agents that accept files next to their env var inputs."""
 
     attachments: Annotated[
-        list[InputAttachment], Field(max_length=MAX_INPUT_ATTACHMENTS)
-    ] = []
-
-    @field_validator("attachments")
-    @classmethod
-    def _validate_unique_names(
-        cls, value: list[InputAttachment]
-    ) -> list[InputAttachment]:
-        _reject_duplicate_names([attachment.name for attachment in value])
-        return value
+        dict[AttachmentName, InlineAttachment],
+        Field(max_length=MAX_INPUT_ATTACHMENTS),
+    ] = {}
 
 
 class ArtifactRef(BaseModel):

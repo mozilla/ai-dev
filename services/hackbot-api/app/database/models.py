@@ -101,6 +101,28 @@ class RunAction(Base):
     )
 
 
+class RunAttachment(Base):
+    """A file a run was started with, stored in the inputs bucket."""
+
+    __tablename__ = "run_attachments"
+    __table_args__ = (
+        UniqueConstraint("run_id", "name", name="uq_run_attachments_run_id_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("runs.run_id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    bucket: Mapped[str] = mapped_column(String, nullable=False)
+    key: Mapped[str] = mapped_column(String, nullable=False)
+    content_type: Mapped[str] = mapped_column(String, nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Account(Base):
     """A person's identity on one identity provider.
 
