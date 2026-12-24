@@ -421,13 +421,20 @@ async def on_run_completed(
     spec = AGENT_REGISTRY.get(run.agent)
 
     run_level_auto_apply = _auto_apply_blocker(spec, run) is None
+    # Don't automatically apply actions from scoped runs, since their
+    # output may contain private information. They stay pending until
+    # someone is allowed to see the run and approve them.
+    scoped = run.scope != {}
+    if scoped:
+        log.info("Holding every action of run %s: it has a scope", run.run_id)
+    # Runs created before `require_review` existed don't carry it.
+    require_review = run.inputs.get("require_review", False) or scoped
     to_apply: list[tuple[RunAction, list[dict]]] = []
     for action, attachments in rows:
         if _should_auto_apply(
             spec,
             action.type,
-            # Runs created before `require_review` existed don't carry it.
-            require_review=run.inputs.get("require_review", False),
+            require_review=require_review,
             run_level_auto_apply=run_level_auto_apply,
         ):
             to_apply.append((action, attachments))

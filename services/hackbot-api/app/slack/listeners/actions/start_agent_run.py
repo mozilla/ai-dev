@@ -4,7 +4,13 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from hackbot_client import HackbotClient, Identity, IdentityProvider, Source
+from hackbot_client import (
+    HackbotAPIError,
+    HackbotClient,
+    Identity,
+    IdentityProvider,
+    Source,
+)
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, Json, validate_call
 from slack_bolt.context.ack.async_ack import AsyncAck
 from slack_bolt.context.async_context import AsyncBoltContext
@@ -157,7 +163,30 @@ async def start_agent_run_callback(
     value = action.value
 
     if value.apply_run_id:
-        actions = await client.apply_actions(value.apply_run_id)
+        try:
+            actions = await client.apply_actions(value.apply_run_id)
+        except HackbotAPIError as exc:
+            # The API answers 404 for a run that doesn't exist, and for a run
+            # hidden because it may have read private data. Either way, nobody
+            # can approve it, so the clicker is told instead of seeing an error.
+            if exc.status_code != 404:
+                raise
+            logger.warning(
+                "Slack click by '%s' tried to approve run %s, which is not found",
+                user,
+                value.apply_run_id,
+            )
+            await respond(
+                text=(
+                    ":warning: The run that this click approves can't be found, or "
+                    "is hidden because it may contain private data. No new agent "
+                    "run was started."
+                ),
+                response_type="ephemeral",
+                replace_original=False,
+            )
+            await ack()
+            return
         if not actions.all_applied:
             logger.error(
                 "Slack click by '%s' failed to apply run %s's actions: %s",

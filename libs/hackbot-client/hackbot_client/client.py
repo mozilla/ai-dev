@@ -23,6 +23,11 @@ from hackbot_client.models import (
 class HackbotAPIError(Exception):
     """A request to the Hackbot API failed (or answered with something unusable)."""
 
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        # The HTTP status the API answered with, or None if it never answered.
+        self.status_code = status_code
+
 
 class HackbotInvalidResponseError(HackbotAPIError):
     """The Hackbot API answered successfully, but with a body that is unusable."""
@@ -145,7 +150,8 @@ class HackbotClient:
         if not response.is_success:
             raise HackbotAPIError(
                 f"Hackbot API returned HTTP {response.status_code} "
-                f"({response.reason_phrase}) for {response.request.url}"
+                f"({response.reason_phrase}) for {response.request.url}",
+                status_code=response.status_code,
             )
 
         try:
@@ -190,7 +196,8 @@ class HackbotClient:
         if not response.is_success:
             raise HackbotAPIError(
                 f"Hackbot API returned HTTP {response.status_code} "
-                f"({response.reason_phrase}) for {response.request.url}"
+                f"({response.reason_phrase}) for {response.request.url}",
+                status_code=response.status_code,
             )
 
         try:

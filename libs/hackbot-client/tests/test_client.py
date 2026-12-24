@@ -165,8 +165,9 @@ async def test_trigger_run_sends_who_triggered_the_run_and_from_where(monkeypatc
 async def test_trigger_run_raises_for_http_errors(monkeypatch):
     _capture_post(monkeypatch, httpx.Response(401, json={"detail": "Invalid API key"}))
 
-    with pytest.raises(HackbotAPIError, match="HTTP 401"):
+    with pytest.raises(HackbotAPIError, match="HTTP 401") as exc:
         await _client().trigger_run("bug-fix", {"bug_id": 1234})
+    assert exc.value.status_code == 401
 
 
 async def test_trigger_run_raises_when_the_api_is_unreachable(monkeypatch):
@@ -331,15 +332,17 @@ async def test_apply_actions_on_a_run_with_no_actions_is_all_applied(monkeypatch
 async def test_apply_actions_raises_for_http_errors(monkeypatch):
     _capture_post(monkeypatch, httpx.Response(404, json={"detail": "Run not found"}))
 
-    with pytest.raises(HackbotAPIError, match="HTTP 404"):
+    with pytest.raises(HackbotAPIError, match="HTTP 404") as exc:
         await _client().apply_actions(RUN_ID)
+    assert exc.value.status_code == 404
 
 
 async def test_apply_actions_raises_when_the_api_is_unreachable(monkeypatch):
     _unreachable(monkeypatch)
 
-    with pytest.raises(HackbotAPIError, match="Hackbot API request failed"):
+    with pytest.raises(HackbotAPIError, match="Hackbot API request failed") as exc:
         await _client().apply_actions(RUN_ID)
+    assert exc.value.status_code is None
 
 
 async def test_apply_actions_rejects_an_invalid_success_response(monkeypatch):

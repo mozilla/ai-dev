@@ -293,6 +293,7 @@ class _FakeRun:
     run_id: uuid.UUID = field(default_factory=uuid.uuid4)
     summary: dict | None = field(default_factory=dict)
     inputs: dict = field(default_factory=lambda: {"require_review": False})
+    scope: dict = field(default_factory=dict)
 
 
 def _spec(*, auto=True, consent=False, always=frozenset(), never=frozenset()):
@@ -569,6 +570,18 @@ async def test_succeeded_run_with_review_required_records_but_does_not_apply(
 ):
     calls = _patch_applier(monkeypatch, auto=True)
     run = _FakeRun(status=RunStatus.succeeded.value, inputs={"require_review": True})
+    await on_run_completed(_FakeDB(), run, _CLIENT)
+    assert calls == {"ensured": True, "applied": False}
+
+
+async def test_succeeded_scoped_run_holds_even_always_applied_actions(monkeypatch):
+    calls = _patch_applier(monkeypatch, auto=True)
+    spec = _spec(auto=True, always=frozenset({"bugzilla.add_comment"}))
+    monkeypatch.setattr(actions_applier, "AGENT_REGISTRY", {"bug-fix": spec})
+    run = _FakeRun(
+        status=RunStatus.succeeded.value,
+        scope={"bugzilla": {"groups": [], "bug_ids": [1846789]}},
+    )
     await on_run_completed(_FakeDB(), run, _CLIENT)
     assert calls == {"ensured": True, "applied": False}
 
