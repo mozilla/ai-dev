@@ -19,6 +19,7 @@ from app.slack.listeners.actions.start_agent_run import (
 )
 from hackbot_client import (
     ApplyActionsResponse,
+    HackbotAPIError,
     Identity,
     IdentityProvider,
     RunAction,
@@ -299,6 +300,32 @@ class TestStartAgentRun:
         self.fake_client.apply_actions.side_effect = RuntimeError("Bugzilla said no")
 
         with pytest.raises(RuntimeError):
+            await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
+
+        self.fake_client.trigger_run.assert_not_awaited()
+        self.fake_ack.assert_not_awaited()
+
+    async def test_approving_a_run_that_is_not_found_starts_nothing(self):
+        # A hidden run (it may have read private data) answers 404, as does one
+        # that doesn't exist. The clicker is told, and nothing else happens.
+        self.fake_client.apply_actions.side_effect = HackbotAPIError(
+            "Hackbot API returned HTTP 404", status_code=404
+        )
+
+        await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
+
+        self.fake_client.trigger_run.assert_not_awaited()
+        told = self.fake_respond.await_args.kwargs["text"]
+        assert "can't be found" in told
+        assert "No new agent run was started" in told
+        self.fake_ack.assert_awaited_once()
+
+    async def test_any_other_api_error_on_approving_is_raised(self):
+        self.fake_client.apply_actions.side_effect = HackbotAPIError(
+            "Hackbot API returned HTTP 500", status_code=500
+        )
+
+        with pytest.raises(HackbotAPIError):
             await self._call(_action(apply_run_id=TRIAGE_RUN_ID))
 
         self.fake_client.trigger_run.assert_not_awaited()

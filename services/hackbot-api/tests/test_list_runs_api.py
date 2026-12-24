@@ -69,7 +69,11 @@ async def test_list_runs_default_orders_and_pages():
     )
     sql = _sql(db.stmt)
     assert "FROM runs" in sql
-    assert "WHERE" not in sql  # no filters applied
+    # Only scoped runs are filtered out. No other filter is applied.
+    assert "runs.scope = %(scope_1)s::JSONB" in sql
+    assert "runs.agent =" not in sql
+    assert "runs.status =" not in sql
+    assert "runs.requested_by =" not in sql
     assert "ORDER BY runs.created_at DESC" in sql
     assert "runs.run_id DESC" in sql  # deterministic tiebreaker
     assert "LIMIT" in sql
@@ -130,7 +134,7 @@ async def test_list_runs_without_requested_by_is_unfiltered():
         limit=50, offset=0, agent=None, status_filter=None, requested_by=None, db=db
     )
     # "runs.requested_by" also appears in the SELECT list, so assert on the clause.
-    assert "WHERE" not in _sql(db.stmt)
+    assert "runs.requested_by =" not in _sql(db.stmt)
 
 
 # The `requested_by` query param is normalized by its annotation (see `UserEmail`
@@ -152,7 +156,7 @@ def test_list_runs_normalizes_requested_by_query_param(client, db, raw, expected
 def test_list_runs_ignores_blank_requested_by(client, db, raw):
     # A blank param means "no filter", not "runs with an empty requester".
     assert client.get("/runs", params={"requested_by": raw}).status_code == 200
-    assert "WHERE" not in _sql(db.stmt)
+    assert "runs.requested_by =" not in _sql(db.stmt)
 
 
 @pytest.mark.parametrize(
@@ -173,3 +177,9 @@ async def test_list_bug_runs_returns_what_bugzilla_shows(source, nickname, origi
     assert 1846789 in db.stmt.compile(dialect=postgresql.dialect()).params.values()
     (bug_run,) = result.runs
     assert bug_run.origin_note == origin_note
+
+
+async def test_list_bug_runs_leaves_scoped_runs_out():
+    db = _CapturingDB([])
+    await runs_router.list_bug_runs(bug_id=1846789, db=db)
+    assert "runs.scope = %(scope_1)s::JSONB" in _sql(db.stmt)
