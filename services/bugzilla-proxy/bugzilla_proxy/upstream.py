@@ -7,6 +7,7 @@ cache of what it has seen.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any
 
@@ -134,7 +135,13 @@ class Backend:
         One upstream call covers every id not already cached. An id upstream
         does not return maps to None.
         """
-        missing = sorted({i for i in bug_ids if i not in self.bug_cache})
+        # Read once, before the fetch: an entry can expire while it runs, and
+        # reading it again afterwards would report the bug as nonexistent.
+        known: dict[int, dict[str, Any] | None] = {}
+        for bug_id in bug_ids:
+            with contextlib.suppress(KeyError):
+                known[bug_id] = self.bug_cache[bug_id]
+        missing = sorted(set(bug_ids) - set(known))
         if missing:
             payload = await self.upstream.get(
                 "bug",
@@ -150,8 +157,8 @@ class Backend:
                 except KeyError, TypeError, ValueError:
                     continue
             for bug_id in missing:
-                self.bug_cache[bug_id] = found.get(bug_id)
-        return {bug_id: self.bug_cache.get(bug_id) for bug_id in bug_ids}
+                known[bug_id] = self.bug_cache[bug_id] = found.get(bug_id)
+        return known
 
 
 def build_backends(

@@ -5,7 +5,7 @@ import logging
 import httpx
 import pytest
 from bugzilla_proxy.app import create_app
-from bugzilla_proxy.upstream import UpstreamError
+from bugzilla_proxy.upstream import Backend, UpstreamError
 from fastapi.testclient import TestClient
 
 
@@ -158,6 +158,24 @@ class TestSearchAudit:
         [line] = caplog.messages
         assert line.startswith("audit search run=")
         assert line.endswith(f" ids=100 denied=101 query={query}")
+
+
+async def test_an_entry_expiring_during_a_fetch_is_still_used(settings, upstream):
+    """Otherwise a bug the run may read is reported as nonexistent."""
+    upstream.responses["bug"] = {"bugs": [bug(id=1), bug(id=2)]}
+    backend = Backend(upstream, settings)
+    await backend.auth_fields([1])
+
+    fetch = upstream.get
+
+    async def expiring(path, params):
+        backend.bug_cache.clear()
+        return await fetch(path, params)
+
+    upstream.get = expiring
+    bugs = await backend.auth_fields([1, 2])
+    assert [bugs[1]["id"], bugs[2]["id"]] == [1, 2]
+    assert upstream.last_params("bug")["id"] == "2"
 
 
 class TestDefaultDeny:
