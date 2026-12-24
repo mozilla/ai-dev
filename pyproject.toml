@@ -171,16 +171,45 @@ explicit = true
 extend-exclude = ["data"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "T10", "CPY", "G", "D", "B", "SIM", "FAST", "ASYNC"]
+select = ["E4", "E7", "E9", "F", "I", "T10", "CPY", "G", "D", "B", "SIM", "FAST", "ASYNC", "ANN"]
 # Ignore warnings about missing docstrings.
-ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107"]
+ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
+    # ANN401: existing uses of explicit Any need case-by-case review; tracked in #7782.
+    "ANN401"
+]
 
 [tool.ruff.lint.per-file-ignores]
-"services/bugbug-api/**" = ["D"]
+"services/bugbug-api/**" = ["ANN", "D"]
 # Agents currently run sequentially, so blocking calls in async functions are harmless there; tracked in #7008.
 "agents/**" = ["ASYNC"]
-"libs/agent-tools/**" = ["ASYNC"]
-"libs/hackbot-runtime/**" = ["ASYNC"]
+"libs/agent-tools/**" = ["ANN", "ASYNC"]
+"libs/hackbot-runtime/**" = ["ANN", "ASYNC"]
+# Tests do not need type annotations.
+"**/tests/**" = ["ANN"]
+# ANN: directories not annotated yet, including the ANN entries above; tracked in #7782.
+# Remove "ANN" once a directory is clean.
+"agents/autowebcompat-diagnosis/**" = ["ANN"]
+"agents/autowebcompat-etp/**" = ["ANN"]
+"agents/autowebcompat-intervention/**" = ["ANN"]
+"agents/autowebcompat-repro/**" = ["ANN"]
+"agents/bug-fix/**" = ["ANN"]
+"agents/build-repair/**" = ["ANN"]
+"agents/dataset-eval/**" = ["ANN"]
+"agents/frontend-triage/**" = ["ANN"]
+"agents/gecko-triage/**" = ["ANN"]
+"agents/perf-fix-scout/**" = ["ANN"]
+"agents/perf-triage/**" = ["ANN"]
+"agents/test-repair/**" = ["ANN"]
+"agents/uplift-resolve/**" = ["ANN"]
+"bugbug/**" = ["ANN"]
+"infra/**" = ["ANN"]
+"libs/hackbot-client/**" = ["ANN"]
+"notebooks/**" = ["ANN"]
+"scripts/**" = ["ANN"]
+"services/hackbot-api/**" = ["ANN"]
+"services/hackbot-pulse-listener/**" = ["ANN"]
+"services/mcp/**" = ["ANN"]
+"services/reviewhelper-api/**" = ["ANN"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
