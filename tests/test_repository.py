@@ -229,6 +229,91 @@ def test_get_stack_hgmo(fake_hg_repo, monkeypatch):
     assert repository.get_stack(local, "try", "tip") == [b"hgmo try tip"]
 
 
+def test_pullrev(fake_hg_repo, tmpdir):
+    hg, local, remote = fake_hg_repo
+    worker = os.path.join(tmpdir.strpath, "worker")
+
+    add_file(hg, local, "file1", "1\n")
+    revision1 = commit(hg)
+    add_file(hg, local, "file2", "1\n")
+    revision2 = commit(hg)
+    hg.phase(revs=[revision2.encode("ascii")], public=True)
+    hglib.clone(
+        local.encode("ascii"), worker.encode("ascii"), rev=revision1.encode("ascii")
+    )
+
+    with hglib.open(worker) as worker_hg:
+        add_file(worker_hg, worker, "file3", "1\n")
+        revision3 = commit(worker_hg)
+        worker_hg.phase(revs=[revision3.encode("ascii")], public=True)
+
+    with open(os.path.join(remote, ".hg", "hgrc"), "w") as f:
+        f.write("[phases]\npublish = False\n")
+    add_file(hg, local, "file4", "1\n")
+    revision4 = commit(hg)
+    add_file(hg, local, "file5", "1\n")
+    revision5 = commit(hg)
+    hg.push(dest=remote.encode("ascii"))
+
+    def pullrev():
+        return subprocess.run(
+            [
+                hglib.HGPATH,
+                "--config",
+                f"extensions.pullrev={repository.PULLREV_EXTENSION}",
+                "pullrev",
+                remote,
+                revision5,
+            ],
+            cwd=worker,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+
+    def phases():
+        return sorted(
+            subprocess.run(
+                [hglib.HGPATH, "log", "-T", "{node} {phase}\n"],
+                cwd=worker,
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout.splitlines()
+        )
+
+    assert pullrev() == (
+        "adding changesets\n"
+        "adding manifests\n"
+        "adding file changes\n"
+        "added 3 changesets with 3 changes to 3 files (+1 heads)\n"
+        f"new changesets {revision2[:12]}:{revision5[:12]} (2 drafts)\n"
+    )
+    assert phases() == sorted(
+        [
+            f"{revision1} public",
+            f"{revision2} public",
+            f"{revision3} public",
+            f"{revision4} draft",
+            f"{revision5} draft",
+        ]
+    )
+
+    subprocess.run(
+        [hglib.HGPATH, "phase", "--public", "-r", revision4], cwd=remote, check=True
+    )
+    assert pullrev() == "1 local changesets published\n"
+    assert phases() == sorted(
+        [
+            f"{revision1} public",
+            f"{revision2} public",
+            f"{revision3} public",
+            f"{revision4} public",
+            f"{revision5} draft",
+        ]
+    )
+
+
 def test_get_revs(fake_hg_repo):
     hg, local, remote = fake_hg_repo
 

@@ -66,6 +66,8 @@ path_to_component = None
 HG = None
 REPO_DIR = None
 
+PULLREV_EXTENSION = os.path.join(os.path.dirname(__file__), "hgext", "pullrev.py")
+
 EXPERIENCE_TIMESPAN = 90
 EXPERIENCE_TIMESPAN_TEXT = f"{EXPERIENCE_TIMESPAN}_days"
 
@@ -2069,6 +2071,38 @@ def has_revision(repo_dir: str, revision: str) -> bool:
 
 def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> None:
     """Pull a revision from a branch of a remote repository into a local repository."""
+    url = f"https://hg.mozilla.org/{branch}/".encode("ascii")
+
+    def run(command: str, cmd: list, timeout: int) -> int:
+        with profiling.marker("hg", f"{command} -r {revision} {branch}"):
+            p = subprocess.Popen(cmd, cwd=repo_dir)
+
+            try:
+                return p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                p.wait()
+                raise
+
+    def pull_try_revision() -> bool:
+        cmd = _build_hg_cmd(
+            "pullrev",
+            url,
+            revision.encode("ascii"),
+            config=[
+                f"extensions.pullrev={PULLREV_EXTENSION}".encode(),
+                b"http.timeout=60",
+            ],
+        )
+        try:
+            if run("pullrev", cmd, 60) == 0:
+                return True
+            logger.warning("pullrev failed for %s, falling back to hg pull", revision)
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "pullrev timed out for %s, falling back to hg pull", revision
+            )
+        return False
 
     @tenacity.retry(
         stop=tenacity.stop_after_attempt(3),
@@ -2080,33 +2114,22 @@ def pull(repo_dir: str, branch: str, revision: str, update: bool = False) -> Non
         ),
     )
     def trigger_pull() -> None:
-        cmd = _build_hg_cmd(
-            "pull",
-            f"https://hg.mozilla.org/{branch}/".encode("ascii"),
-            r=revision.encode("ascii"),
-            debug=True,
-        )
-
-        with profiling.marker("hg", f"pull -r {revision} {branch}"):
-            p = subprocess.Popen(cmd, cwd=repo_dir)
-
-            try:
-                p.wait(timeout=180)
-            except subprocess.TimeoutExpired:
-                p.terminate()
-                p.wait()
-                raise
-
-        if p.returncode != 0:
+        cmd = _build_hg_cmd("pull", url, r=revision.encode("ascii"), debug=True)
+        if (returncode := run("pull", cmd, 180)) != 0:
             raise RuntimeError(
-                f"Error {p.returncode} when pulling {revision} from {branch}"
+                f"Error {returncode} when pulling {revision} from {branch}"
             )
 
-        if update:
-            with hglib.open(repo_dir) as hg:
-                hg.update(revision.encode("utf-8"), clean=True)
+    if not (
+        branch == "try"
+        and re.fullmatch(r"[0-9a-f]{40}", revision)
+        and pull_try_revision()
+    ):
+        trigger_pull()
 
-    trigger_pull()
+    if update:
+        with hglib.open(repo_dir) as hg:
+            hg.update(revision.encode("utf-8"), clean=True)
 
 
 def get_stack(repo_dir: str, branch: str, rev: str) -> list[bytes]:
