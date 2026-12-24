@@ -30,7 +30,7 @@ def _client() -> WebClient:
 
 
 def _post_notification_message(
-    ctx: ApplyContext, params: dict[str, Any]
+    params: dict[str, Any], ctx: ApplyContext
 ) -> ActionResult:
     channel = params["channel"]
     metadata = {
@@ -70,11 +70,11 @@ def _post_notification_message(
 
 class PostMessageHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        return _post_notification_message(ctx, params)
+        return _post_notification_message(params, ctx)
 
 
 class ReplyHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
         if not params.get("channel") or not params.get("thread_ts"):
             return ActionResult.failed("No Slack thread was set for this reply")
-        return _post_notification_message(ctx, params)
+        return _post_notification_message(params, ctx)
