@@ -48,6 +48,8 @@ def _parse_permissions(value: object) -> object:
 
 Repo = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")]
 PermissionName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*$")]
+# Require a non-digit so the old numeric App ID can't be used by mistake.
+AppClientId = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"\D")]
 
 
 class Settings(BaseSettings):
@@ -62,8 +64,7 @@ class Settings(BaseSettings):
     # exists, then installation tokens minted from the App key.
     token_source: Literal["static", "app"] = "static"
     static_token: SecretStr | None = None
-    app_id: Annotated[int | None, Field(gt=0)] = None
-    app_installation_id: Annotated[int | None, Field(gt=0)] = None
+    app_client_id: AppClientId | None = None
     # The PEM itself, not a path: deploys mount it from Secret Manager.
     app_private_key: SecretStr | None = None
 
@@ -121,8 +122,7 @@ class Settings(BaseSettings):
         missing = [
             name
             for name, value in (
-                ("GITHUB_PROXY_APP_ID", self.app_id),
-                ("GITHUB_PROXY_APP_INSTALLATION_ID", self.app_installation_id),
+                ("GITHUB_PROXY_APP_CLIENT_ID", self.app_client_id),
                 ("GITHUB_PROXY_APP_PRIVATE_KEY", self.app_private_key),
             )
             if not value

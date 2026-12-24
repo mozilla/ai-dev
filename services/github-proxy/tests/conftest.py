@@ -11,6 +11,8 @@ from github_proxy.config import Settings
 from github_proxy.main import create_app
 
 # Placeholders, never real credentials.
+APP_CLIENT_ID = "Iv23liTestClient"
+INSTALLATION_PATH = "/repos/mozilla-mobile/firefox-ios/installation"
 STATIC_TOKEN = "static-token-placeholder-0123456789"
 MINTED_TOKEN = "minted-token-placeholder-0123456789"
 CALLER_ID_TOKEN = "google-id-token-placeholder-0123456789"
@@ -78,7 +80,9 @@ class FakeGitHub:
         return [
             r
             for r in self.requests
-            if r.url.host == host and not r.url.path.startswith("/app/")
+            if r.url.host == host
+            and not r.url.path.startswith("/app/")
+            and not r.url.path.endswith("/installation")
         ]
 
     def mint_with(
@@ -90,6 +94,7 @@ class FakeGitHub:
         permissions: dict | None = None,
         selection: str = "selected",
         installation_id: int = 42,
+        installation_path: str = INSTALLATION_PATH,
     ) -> None:
         """Answer token mints with a new token each time, valid ``lifetime`` seconds."""
 
@@ -134,6 +139,12 @@ class FakeGitHub:
             )
 
         self.route(
+            "GET",
+            "api.github.com",
+            installation_path,
+            httpx.Response(200, json={"id": installation_id}),
+        )
+        self.route(
             "GET", "api.github.com", "/installation/repositories", list_repositories
         )
         self.route(
@@ -176,8 +187,7 @@ def static_settings() -> Settings:
 def app_settings(private_key_pem: str) -> Settings:
     return Settings(
         token_source="app",
-        app_id=1234,
-        app_installation_id=42,
+        app_client_id=APP_CLIENT_ID,
         app_private_key=private_key_pem,
         repos="mozilla-mobile/firefox-ios",
     )

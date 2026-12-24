@@ -3,7 +3,7 @@ import json
 import httpx
 import jwt
 import pytest
-from conftest import MINTED_TOKEN, STATIC_TOKEN
+from conftest import APP_CLIENT_ID, INSTALLATION_PATH, MINTED_TOKEN, STATIC_TOKEN
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from github_proxy.config import DEFAULT_APP_PERMISSIONS, Settings
 from github_proxy.tokens import AppTokenProvider, TokenError
@@ -15,8 +15,7 @@ def mint_requests(github):
 
 def make_provider(github, clock, private_key_pem, **kwargs):
     return AppTokenProvider(
-        app_id=1234,
-        installation_id=42,
+        app_client_id=APP_CLIENT_ID,
         private_key=private_key_pem,
         owner="mozilla-mobile",
         repos=kwargs.pop("repos", ["firefox-ios"]),
@@ -33,7 +32,10 @@ async def test_mint_asks_for_read_only_access_to_the_listed_repos(
     provider = make_provider(github, clock, private_key_pem)
     assert await provider.get_token() == f"{MINTED_TOKEN}-1"
 
-    [mint] = mint_requests(github)
+    [lookup, mint] = github.requests
+    assert lookup.method == "GET"
+    assert lookup.url.path == INSTALLATION_PATH
+    assert lookup.headers["authorization"] == mint.headers["authorization"]
     assert str(mint.url) == "https://api.github.com/app/installations/42/access_tokens"
     assert json.loads(mint.content) == {
         "repositories": ["firefox-ios"],
@@ -54,9 +56,67 @@ async def test_mint_asks_for_read_only_access_to_the_listed_repos(
         algorithms=["RS256"],
         options={"verify_exp": False, "verify_iat": False},
     )
-    assert claims["iss"] == "1234"
+    assert claims["iss"] == APP_CLIENT_ID
     assert claims["exp"] - claims["iat"] <= 600
     assert claims["iat"] <= clock() <= claims["exp"]
+
+
+def test_missing_installation_names_configured_owner(
+    make_client, github, private_key_pem, caplog
+):
+    client = make_client(
+        Settings(
+            token_source="app",
+            app_client_id=APP_CLIENT_ID,
+            app_private_key=private_key_pem,
+            repos="other/first,other/second",
+        )
+    )
+    response = client.get("/api/v3/repos/caller/requested")
+    assert response.status_code == 503
+    assert response.json() == {"message": "no GitHub token available"}
+    assert "No GitHub App installation found for other/first" in caplog.text
+    [lookup] = github.requests
+    assert lookup.url.path == "/repos/other/first/installation"
+    assert lookup.headers["authorization"] not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(401),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"id": True}),
+        httpx.Response(200, json={"id": "42"}),
+        httpx.Response(200, json={"id": 0}),
+    ],
+)
+async def test_invalid_installation_prevents_mint(
+    github, clock, private_key_pem, response
+):
+    github.route("GET", "api.github.com", INSTALLATION_PATH, response)
+    provider = make_provider(github, clock, private_key_pem)
+    with pytest.raises(TokenError, match="mozilla-mobile/firefox-ios"):
+        await provider.get_token()
+    assert mint_requests(github) == []
+
+
+async def test_lookup_failure_does_not_leak_jwt_or_prevent_retry(
+    github, clock, private_key_pem
+):
+    def fail(request):
+        raise httpx.ConnectError(request.headers["authorization"])
+
+    github.route("GET", "api.github.com", INSTALLATION_PATH, fail)
+    provider = make_provider(github, clock, private_key_pem)
+    with pytest.raises(TokenError, match="ConnectError") as error:
+        await provider.get_token()
+    [lookup] = github.requests
+    assert lookup.headers["authorization"] not in str(error.value)
+    github.mint_with(clock)
+    assert await provider.get_token() == f"{MINTED_TOKEN}-1"
 
 
 async def test_token_is_cached(github, clock, private_key_pem):
@@ -66,6 +126,7 @@ async def test_token_is_cached(github, clock, private_key_pem):
     clock.now += 600
     assert await provider.get_token() == first
     assert github.minted == 1
+    assert [r.url.path for r in github.requests].count(INSTALLATION_PATH) == 1
 
 
 @pytest.mark.parametrize(
@@ -105,7 +166,9 @@ def test_private_repo_blocks_cached_reads(
 
 
 async def test_cached_token_checks_all_pages(github, clock, private_key_pem):
-    github.mint_with(clock)
+    github.mint_with(
+        clock, installation_path="/repos/mozilla-mobile/repo-0/installation"
+    )
     provider = make_provider(
         github, clock, private_key_pem, repos=[f"repo-{i}" for i in range(101)]
     )
@@ -197,9 +260,11 @@ async def test_token_is_refreshed_before_it_expires(github, clock, private_key_p
     assert await provider.get_token() == first
     # Inside it, with the token still valid for GitHub: a new one.
     clock.now += 2
+    github.mint_with(clock, installation_id=73)
     second = await provider.get_token()
     assert second != first
     assert github.minted == 2
+    assert mint_requests(github)[-1].url.path == "/app/installations/73/access_tokens"
 
 
 async def test_invalidated_token_is_replaced(github, clock, private_key_pem):
@@ -316,6 +381,7 @@ async def test_more_than_read_only_is_refused(
 
 
 async def test_mint_failure(github, clock, private_key_pem):
+    github.mint_with(clock)
     github.route(
         "POST",
         "api.github.com",
@@ -401,7 +467,7 @@ def test_static_token_source(make_client, github):
     github.route("GET", "api.github.com", "/repos/o/r", httpx.Response(200, json={}))
     client = make_client(Settings(static_token=STATIC_TOKEN))
     client.get("/api/v3/repos/o/r")
-    [upstream] = github.upstream()
+    [upstream] = github.requests
     assert upstream.headers["authorization"] == f"Bearer {STATIC_TOKEN}"
     assert mint_requests(github) == []
 
@@ -415,6 +481,7 @@ def test_static_token_source(make_client, github):
     ],
 )
 async def test_unusable_mint_responses(github, clock, private_key_pem, response):
+    github.mint_with(clock)
     github.route(
         "POST", "api.github.com", "/app/installations/42/access_tokens", response
     )
@@ -445,6 +512,8 @@ async def test_bad_expiry_revokes_the_token(github, clock, private_key_pem):
 
 
 async def test_mint_network_errors(github, clock, private_key_pem):
+    github.mint_with(clock)
+
     def fail(request):
         raise httpx.ConnectError("boom")
 
@@ -512,20 +581,21 @@ def not_granted(request):
 
 async def test_a_missing_app_permission_is_named(github, clock, private_key_pem):
     github.route(
-        "POST", "api.github.com", "/app/installations/42/access_tokens", not_granted
+        "POST", "api.github.com", "/app/installations/73/access_tokens", not_granted
     )
     github.route(
         "GET",
         "api.github.com",
-        "/app/installations/42",
+        INSTALLATION_PATH,
         httpx.Response(
             200,
             json={
+                "id": 73,
                 "permissions": {
                     "contents": "read",
                     "metadata": "read",
                     "pull_requests": "read",
-                }
+                },
             },
         ),
     )
@@ -544,6 +614,7 @@ async def test_a_missing_app_permission_is_named(github, clock, private_key_pem)
 async def test_missing_permission_without_installation_details(
     github, clock, private_key_pem
 ):
+    github.mint_with(clock)
     github.route(
         "POST", "api.github.com", "/app/installations/42/access_tokens", not_granted
     )
@@ -567,8 +638,8 @@ def test_proxy_logs_the_missing_permission(
     github.route(
         "GET",
         "api.github.com",
-        "/app/installations/42",
-        httpx.Response(200, json={"permissions": {"contents": "read"}}),
+        INSTALLATION_PATH,
+        httpx.Response(200, json={"id": 42, "permissions": {"contents": "read"}}),
     )
     client = make_client(app_settings)
     assert client.get("/api/v3/repos/o/r").status_code == 503

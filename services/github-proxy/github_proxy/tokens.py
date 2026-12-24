@@ -61,8 +61,7 @@ class AppTokenProvider:
     def __init__(
         self,
         *,
-        app_id: int,
-        installation_id: int,
+        app_client_id: str,
         private_key: str,
         owner: str,
         repos: list[str],
@@ -78,8 +77,7 @@ class AppTokenProvider:
         if any(level != "read" for level in self._permissions.values()):
             raise ValueError("minted tokens are read-only")
         self._api_url = api_url.rstrip("/")
-        self._app_id = app_id
-        self._installation_id = installation_id
+        self._app_client_id = app_client_id
         self._private_key = private_key
         self._owner = owner
         self._repos = repos
@@ -161,23 +159,53 @@ class AppTokenProvider:
     def _app_jwt(self) -> str:
         now = int(self._clock())
         # Backdated for clock drift; GitHub allows at most 10 minutes ahead.
-        payload = {"iat": now - 60, "exp": now + 540, "iss": str(self._app_id)}
+        payload = {"iat": now - 60, "exp": now + 540, "iss": self._app_client_id}
         return jwt.encode(payload, self._private_key, algorithm="RS256")
 
+    async def _lookup_installation(self, headers: dict[str, str]) -> dict:
+        # All configured repos share an owner. Look up its installation once
+        # per mint so a reinstall is picked up when the token is refreshed.
+        repo = f"{self._owner}/{self._repos[0]}"
+        try:
+            response = await self._client.get(
+                f"{self._api_url}/repos/{repo}/installation", headers=headers
+            )
+            if response.status_code == 404:
+                raise TokenError(
+                    f"No GitHub App installation found for {repo}. "
+                    f"Install the App on {self._owner} and grant it access to {repo}."
+                )
+            if response.status_code != 200:
+                raise TokenError(
+                    f"installation lookup for {repo} failed: GitHub returned {response.status_code}"
+                )
+            installation = response.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise TokenError(
+                f"installation lookup for {repo} failed: {type(e).__name__}"
+            ) from None
+        if (
+            not isinstance(installation, dict)
+            or type(installation.get("id")) is not int
+            or installation["id"] <= 0
+        ):
+            raise TokenError(f"invalid GitHub App installation ID for {repo}")
+        return installation
+
     async def _mint(self) -> tuple[str, float]:
+        headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {self._app_jwt()}"}
+        installation = await self._lookup_installation(headers)
+        installation_url = f"{self._api_url}/app/installations/{installation['id']}"
         try:
             response = await self._client.post(
-                f"{self._installation_url}/access_tokens",
-                headers={
-                    "Authorization": f"Bearer {self._app_jwt()}",
-                    **GITHUB_HEADERS,
-                },
+                f"{installation_url}/access_tokens",
+                headers=headers,
                 json={"repositories": self._repos, "permissions": self._permissions},
             )
         except httpx.HTTPError as e:
             raise TokenError(f"minting failed: {type(e).__name__}") from None
         if response.status_code != 201:
-            raise TokenError(await self._mint_failure(response))
+            raise TokenError(self._mint_failure(response, installation))
 
         try:
             body = response.json()
@@ -205,15 +233,11 @@ class AppTokenProvider:
         )
         return token, expires_at
 
-    @property
-    def _installation_url(self) -> str:
-        return f"{self._api_url}/app/installations/{self._installation_id}"
-
-    async def _mint_failure(self, response: httpx.Response) -> str:
+    def _mint_failure(self, response: httpx.Response, installation: dict) -> str:
         """Say why GitHub wouldn't mint, naming any permission the App lacks.
 
         GitHub's 422 says only that the requested permissions aren't granted,
-        so ask for the installation's own permissions and compare.
+        so compare with the permissions returned by the installation lookup.
         """
         reason = f"minting failed: GitHub returned {response.status_code}"
         message = _github_message(response)
@@ -221,21 +245,7 @@ class AppTokenProvider:
             reason += f" ({message})"
         if response.status_code != 422:
             return reason
-        try:
-            installation = await self._client.get(
-                self._installation_url,
-                headers={
-                    "Authorization": f"Bearer {self._app_jwt()}",
-                    **GITHUB_HEADERS,
-                },
-            )
-            granted = (
-                installation.json().get("permissions")
-                if installation.is_success
-                else None
-            )
-        except httpx.HTTPError, ValueError, AttributeError:
-            granted = None
+        granted = installation.get("permissions")
         if not isinstance(granted, dict):
             return f"{reason}; requested {_describe(self._permissions)}"
         missing = {
@@ -322,11 +332,10 @@ def make_token_provider(
     if settings.token_source == "static":
         assert settings.static_token is not None
         return StaticTokenProvider(settings.static_token.get_secret_value())
-    assert settings.app_id and settings.app_installation_id
+    assert settings.app_client_id
     assert settings.app_private_key is not None
     return AppTokenProvider(
-        app_id=settings.app_id,
-        installation_id=settings.app_installation_id,
+        app_client_id=settings.app_client_id,
         private_key=settings.app_private_key.get_secret_value(),
         owner=settings.repo_owner,
         repos=settings.repo_names,

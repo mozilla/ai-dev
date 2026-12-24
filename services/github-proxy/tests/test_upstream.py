@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from conftest import STATIC_TOKEN
+from conftest import APP_CLIENT_ID, STATIC_TOKEN
 from github_proxy.config import Settings
 from github_proxy.tokens import AppTokenProvider
 
@@ -85,8 +85,7 @@ def test_minting_uses_the_overridden_api(make_client, github, clock, private_key
     client = make_client(
         Settings(
             token_source="app",
-            app_id=1234,
-            app_installation_id=42,
+            app_client_id=APP_CLIENT_ID,
             app_private_key=private_key_pem,
             api_url=STUB_API,
             # Refresh within seconds: tokens live 30s, refreshed 20s early.
@@ -113,8 +112,7 @@ async def test_mint_body_is_unchanged_by_the_override(github, clock, private_key
     for (method, _host, path), handler in list(github.routes.items()):
         github.routes[(method, "stub", path)] = handler
     provider = AppTokenProvider(
-        app_id=1,
-        installation_id=42,
+        app_client_id=APP_CLIENT_ID,
         private_key=private_key_pem,
         owner="mozilla-mobile",
         repos=["firefox-ios"],
@@ -123,6 +121,10 @@ async def test_mint_body_is_unchanged_by_the_override(github, clock, private_key
         clock=clock,
     )
     await provider.get_token()
-    [mint] = github.requests
+    [lookup, mint] = github.requests
+    assert (
+        str(lookup.url)
+        == "http://stub:9000/repos/mozilla-mobile/firefox-ios/installation"
+    )
     assert str(mint.url) == "http://stub:9000/app/installations/42/access_tokens"
     assert json.loads(mint.content)["repositories"] == ["firefox-ios"]

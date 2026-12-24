@@ -1,5 +1,5 @@
 import pytest
-from conftest import STATIC_TOKEN
+from conftest import APP_CLIENT_ID, STATIC_TOKEN
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from github_proxy.config import Settings
@@ -12,8 +12,7 @@ def clean_env(monkeypatch):
         "PORT",
         "GITHUB_PROXY_TOKEN_SOURCE",
         "GITHUB_PROXY_STATIC_TOKEN",
-        "GITHUB_PROXY_APP_ID",
-        "GITHUB_PROXY_APP_INSTALLATION_ID",
+        "GITHUB_PROXY_APP_CLIENT_ID",
         "GITHUB_PROXY_APP_PRIVATE_KEY",
         "GITHUB_PROXY_REPOS",
     ):
@@ -43,12 +42,10 @@ def test_port_and_repos_from_env(monkeypatch):
 
 def test_app_settings_from_env(monkeypatch, private_key_pem):
     monkeypatch.setenv("GITHUB_PROXY_TOKEN_SOURCE", "app")
-    monkeypatch.setenv("GITHUB_PROXY_APP_ID", "1234")
-    monkeypatch.setenv("GITHUB_PROXY_APP_INSTALLATION_ID", "42")
+    monkeypatch.setenv("GITHUB_PROXY_APP_CLIENT_ID", APP_CLIENT_ID)
     monkeypatch.setenv("GITHUB_PROXY_APP_PRIVATE_KEY", private_key_pem)
     settings = Settings()
-    assert settings.app_id == 1234
-    assert settings.app_installation_id == 42
+    assert settings.app_client_id == APP_CLIENT_ID
 
 
 def test_static_needs_a_token():
@@ -57,16 +54,24 @@ def test_static_needs_a_token():
 
 
 def test_app_needs_its_settings():
-    with pytest.raises(ValidationError, match="GITHUB_PROXY_APP_ID"):
+    with pytest.raises(ValidationError, match="GITHUB_PROXY_APP_CLIENT_ID"):
         Settings(token_source="app")
+
+
+@pytest.mark.parametrize("client_id", ["", "  ", "1234", " 1234 "])
+def test_app_rejects_blank_or_numeric_client_id(
+    monkeypatch, private_key_pem, client_id
+):
+    monkeypatch.setenv("GITHUB_PROXY_APP_CLIENT_ID", client_id)
+    with pytest.raises(ValidationError, match="app_client_id"):
+        Settings(token_source="app", app_private_key=private_key_pem)
 
 
 def test_app_key_must_be_pem():
     with pytest.raises(ValidationError, match="isn't a PEM key") as e:
         Settings(
             token_source="app",
-            app_id=1,
-            app_installation_id=2,
+            app_client_id=APP_CLIENT_ID,
             app_private_key="not-a-key-placeholder",
         )
     assert "not-a-key-placeholder" not in str(e.value)
@@ -88,8 +93,7 @@ def test_app_key_must_be_rsa(key):
     ) as error:
         Settings(
             token_source="app",
-            app_id=1,
-            app_installation_id=2,
+            app_client_id=APP_CLIENT_ID,
             app_private_key=pem,
         )
     assert "BEGIN PRIVATE KEY" not in str(error.value)
