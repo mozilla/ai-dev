@@ -12,11 +12,18 @@ import jwt
 import pytest
 from bugzilla_proxy import tokens
 from bugzilla_proxy.config import Settings
-from bugzilla_proxy.scope import STRUCTURAL_RULES, TIERS, Component
+from bugzilla_proxy.scope import (
+    GRANT_KEYS,
+    STRUCTURAL_RULES,
+    TIERS,
+    Anchor,
+    Component,
+)
 from bugzilla_proxy.tokens import (
     CERTS_URL_TEMPLATE,
     IMPLEMENTED_FILTER_MODES,
     KNOWN_ENDPOINTS,
+    SCOPE_KEYS,
     TOKEN_AUDIENCE,
     KeySourceUnavailable,
     TokenError,
@@ -83,6 +90,34 @@ class TestParseScope:
         grant = {"tier": "everything", "anchor": {}, "endpoints": ["bug"]}
         with pytest.raises(TokenError, match="unknown tier"):
             parse_scope(claims({"grants": [grant]}))
+
+
+class TestUnknownKeys:
+    """A misspelt restriction is refused: ignored, it would widen access."""
+
+    @pytest.mark.parametrize(
+        ("scope", "typo", "valid"),
+        [
+            (
+                {"grants": [{**PUBLIC_GRANT, "anchor": {"keyword": ["x"]}}]},
+                "keyword",
+                "keywords",
+            ),
+            ({"grants": [{**PUBLIC_GRANT, "field": ["id"]}]}, "field", "fields"),
+            (
+                {"grants": [PUBLIC_GRANT], "attachment": True},
+                "attachment",
+                "attachments",
+            ),
+        ],
+        ids=["anchor", "grant", "scope"],
+    )
+    def test_it_names_the_typo_and_the_valid_keys(self, scope, typo, valid):
+        with pytest.raises(TokenError) as refusal:
+            parse_scope(claims(scope))
+        found, _, allowed = str(refusal.value).partition(";")
+        assert found.endswith(f": {typo}")
+        assert valid in allowed
 
 
 class TestPrivateGrantGuards:
@@ -397,16 +432,19 @@ class TestCrossServiceContract:
     test on both sides and then reject tokens in production.
     """
 
-    def _hackbot_api_constant(self, name: str) -> Any:
-        """Read a constant, a `Literal[...]` or a `frozenset({...})` by name."""
+    def _hackbot_api_module(self) -> ast.Module:
         source = (
             pathlib.Path(__file__).resolve().parents[2]
             / "hackbot-api"
             / "app"
             / "bugzilla_proxy_token.py"
         )
+        return ast.parse(source.read_text())
+
+    def _hackbot_api_constant(self, name: str) -> Any:
+        """Read a constant, a `Literal[...]` or a `frozenset({...})` by name."""
         # Not skipped when missing: a rename there would turn these checks off.
-        for node in ast.parse(source.read_text()).body:
+        for node in self._hackbot_api_module().body:
             if not isinstance(node, ast.Assign):
                 continue
             if name not in [t.id for t in node.targets if isinstance(t, ast.Name)]:
@@ -436,6 +474,28 @@ class TestCrossServiceContract:
         # `Literal` with one value holds a bare string.
         values = {mirrored} if isinstance(mirrored, str) else set(mirrored)
         assert values == set(accepted)
+
+    @pytest.mark.parametrize(
+        ("model", "accepted"),
+        [
+            ("BugzillaScope", SCOPE_KEYS - {"read_only"}),
+            ("Grant", GRANT_KEYS),
+            ("Anchor", {*Anchor.__dataclass_fields__, "groups"}),
+        ],
+    )
+    def test_the_scope_keys_match(self, model, accepted):
+        """A key only hackbot-api knows would get every one of its tokens refused."""
+        [definition] = [
+            node
+            for node in self._hackbot_api_module().body
+            if isinstance(node, ast.ClassDef) and node.name == model
+        ]
+        fields = {
+            node.target.id
+            for node in definition.body
+            if isinstance(node, ast.AnnAssign)
+        }
+        assert fields == accepted
 
     def test_the_audience_is_not_a_google_endpoint(self):
         """Google would accept such a token as a credential for the signer."""

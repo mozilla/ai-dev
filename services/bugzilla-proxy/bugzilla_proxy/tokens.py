@@ -20,7 +20,13 @@ from typing import Any, Protocol
 import jwt
 
 from bugzilla_proxy.config import Settings
-from bugzilla_proxy.scope import STRUCTURAL_RULES, TIERS, Grant, Scope
+from bugzilla_proxy.scope import (
+    STRUCTURAL_RULES,
+    TIERS,
+    Grant,
+    Scope,
+    reject_unknown_keys,
+)
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +45,18 @@ KNOWN_ENDPOINTS = frozenset(
 # `remove` and `llm` land with private access. Until then a token asking for
 # one is rejected rather than served unfiltered.
 IMPLEMENTED_FILTER_MODES = frozenset({"off"})
+
+# What the `bugzilla` claim may hold, besides its grants' own keys.
+SCOPE_KEYS = frozenset(
+    {
+        "read_only",
+        "confidential",
+        "attachments",
+        "filter_content",
+        "promotions_max",
+        "grants",
+    }
+)
 
 # Must match `bugzilla_proxy_token.TOKEN_AUDIENCE` in hackbot-api, which mints against the
 # same literal. A constant rather than a setting on both sides: see
@@ -112,6 +130,10 @@ def _validate_grant(grant: Grant, *, confidential: bool) -> None:
 def parse_scope(claims: Mapping[str, Any]) -> Scope:
     """Turn verified JWT claims into a :class:`Scope`, or reject them."""
     claim = _require_mapping(claims.get("bugzilla"), "the 'bugzilla' claim")
+    try:
+        reject_unknown_keys(claim, SCOPE_KEYS, "the scope")
+    except ValueError as exc:
+        raise TokenError(str(exc)) from exc
 
     subject = str(claims.get("sub") or "")
     if not subject.startswith("run:"):

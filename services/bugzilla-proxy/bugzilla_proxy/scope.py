@@ -62,6 +62,22 @@ AUTH_FIELDS = frozenset(
 STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
 
 
+# What a grant may hold on the wire.
+GRANT_KEYS = frozenset({"tier", "anchor", "fields", "endpoints"})
+
+
+def reject_unknown_keys(
+    raw: Mapping[str, Any], known: Iterable[str], what: str
+) -> None:
+    """Refuse a name we do not know: ignored, a typo would widen access."""
+    unknown = sorted(set(raw) - set(known))
+    if unknown:
+        raise ValueError(
+            f"unknown key(s) in {what}: {', '.join(unknown)}; "
+            f"it may have {', '.join(sorted(known))}"
+        )
+
+
 def _as_int_set(values: Iterable[Any] | None) -> frozenset[int]:
     return frozenset(int(v) for v in values or ())
 
@@ -118,6 +134,8 @@ class Anchor:
 
     @classmethod
     def from_claim(cls, raw: Mapping[str, Any]) -> Anchor:
+        # `groups` rides along on the wire; Grant.from_claim takes it out.
+        reject_unknown_keys(raw, {*cls.__dataclass_fields__, "groups"}, "an anchor")
         return cls(
             static_bugs=_as_int_set(raw.get("static_bugs")),
             product=frozenset(str(p) for p in raw.get("product") or ()),
@@ -204,6 +222,7 @@ class Grant:
 
     @classmethod
     def from_claim(cls, raw: Mapping[str, Any]) -> Grant:
+        reject_unknown_keys(raw, GRANT_KEYS, "a grant")
         anchor_claim = dict(raw.get("anchor") or {})
         # Rides inside `anchor` on the wire, but it is a ceiling not a filter,
         # so it lives on the grant here.
