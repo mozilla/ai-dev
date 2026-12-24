@@ -35,6 +35,7 @@ class FirefoxContext:
     js_binary: Path
     # What bootstrap_firefox last set up, which build_firefox then builds for.
     application: str = "browser"
+    upload_dir: Path | None = None
 
     @property
     def android_mozconfig(self) -> Path:
@@ -166,7 +167,9 @@ async def build_firefox(
     firefox_dir_p = Path(firefox_dir) if firefox_dir else ctx.source_dir
     mozconfig, objdir = ctx.build_config()
     mozconfig_p = Path(mozconfig_path) if mozconfig_path else mozconfig
-    return await _build_firefox(firefox_dir_p, mozconfig_p, objdir, target=target)
+    return await _build_firefox(
+        firefox_dir_p, mozconfig_p, objdir, target=target, upload_dir=ctx.upload_dir
+    )
 
 
 @tool

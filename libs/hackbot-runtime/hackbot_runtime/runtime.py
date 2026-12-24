@@ -186,6 +186,13 @@ def _finish(ctx: HackbotContext, outcome: object) -> int:
         log.exception("Failed to publish agent log")
 
     try:
+        stats = ctx.log_path.with_name("sccache-stats.json")
+        if stats.is_file(follow_symlinks=False) and stats.stat().st_size:
+            ctx.publish_file(f"logs/{stats.name}", stats, "application/json")
+    except Exception:
+        log.exception("Failed to publish sccache statistics")
+
+    try:
         ctx.publish_changes()
     except Exception:
         log.exception("Failed to publish source changes")

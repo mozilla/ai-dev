@@ -225,9 +225,11 @@ class HackbotContext(BaseSettings):
             )
         from agent_tools.firefox import FirefoxContext
 
-        return FirefoxContext.from_source_repo(
+        firefox = FirefoxContext.from_source_repo(
             self.repo_path, objdir=self._config.firefox.objdir
         )
+        firefox.upload_dir = self.log_path.parent
+        return firefox
 
     @cached_property
     def anthropic(self) -> AnthropicAuth:

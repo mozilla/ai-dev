@@ -11,6 +11,8 @@ async def build_firefox(
     mozconfig_path: Path,
     objdir: Path,
     target: str | None = None,
+    *,
+    upload_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build Firefox using a specified mozconfig.
 
@@ -23,6 +25,7 @@ async def build_firefox(
         target: Optional build target (e.g. a directory like ``docshell/base``).
             When set, only that target is built -- far faster than a full tree
             build and enough to verify a localized fix compiles.
+        upload_dir: Existing per-run directory for Firefox build artifacts.
 
     Returns:
         Dict with build result information (success, build_dir, message,
@@ -44,6 +47,10 @@ async def build_firefox(
         env = os.environ.copy()
         env["MOZCONFIG"] = str(mozconfig_path.resolve())
         env["CLAUDECODE"] = "1"
+
+        # Only Firefox's default make target writes sccache-stats.json.
+        if upload_dir is not None and not target:
+            env.update(UPLOAD_PATH=str(upload_dir), SCCACHE_VERBOSE_STATS="1")
 
         # `mach bootstrap` installs rust under ~/.cargo/bin and clang under
         # ~/.mozbuild/clang/bin, neither of which is on the default PATH. Without
