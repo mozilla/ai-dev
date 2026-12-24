@@ -17,6 +17,15 @@ from app.schemas import (
 )
 from pydantic import ValidationError
 
+DETAILS = {
+    "details.md": {
+        "source": "inline",
+        "encoding": "text",
+        "content_type": "text/markdown",
+        "data": "A new sidebar",
+    }
+}
+
 
 def test_agent_names_are_identifiers():
     """BMO reads the agent name from a comment's front matter only if it is one."""
@@ -25,35 +34,10 @@ def test_agent_names_are_identifiers():
 
 
 def test_model_to_env_skips_attachments():
-    inputs = PlanGeneratorInputs(
-        feature_name="Sidebar",
-        feature_description="A new sidebar",
-        test_scope="Opening it",
-        attachments={
-            "notes.txt": {
-                "source": "inline",
-                "encoding": "text",
-                "content_type": "text/plain",
-                "data": "Some notes",
-            }
-        },
-    )
+    inputs = PlanGeneratorInputs(feature_name="Sidebar", attachments=DETAILS)
     env = model_to_env(inputs)
     assert "ATTACHMENTS" not in env
     assert env["FEATURE_NAME"] == "Sidebar"
-
-
-@pytest.mark.parametrize("field", ["feature_description", "test_scope"])
-def test_test_plan_text_fields_are_capped_at_8000_characters(field):
-    inputs = {
-        "feature_name": "Sidebar",
-        "feature_description": "A new sidebar",
-        "test_scope": "Opening it",
-    }
-
-    PlanGeneratorInputs(**{**inputs, field: "\N{GRINNING FACE}" * 8000})
-    with pytest.raises(ValidationError, match="at most 8000 characters"):
-        PlanGeneratorInputs(**{**inputs, field: "a" * 8001})
 
 
 def test_model_to_env_uppercases_and_stringifies():
@@ -141,39 +125,25 @@ def test_model_to_env_json_encodes_failure_tasks_and_bool():
     assert env["RUN_TRY_PUSH"] == "True"
 
 
-def test_test_plan_generator_inputs_require_feature_description():
-    with pytest.raises(ValidationError):
-        PlanGeneratorInputs(
-            feature_name="Bookmarks and History",
-            test_scope="Bookmarks toolbar behavior.",
-        )
+def test_test_plan_generator_inputs_require_details():
+    notes = {"notes.txt": {**DETAILS["details.md"], "content_type": "text/plain"}}
+    with pytest.raises(ValidationError, match="details.md"):
+        PlanGeneratorInputs(feature_name="Bookmarks and History", attachments=notes)
 
 
 def test_test_plan_generator_env_serialization():
     env = model_to_env(
-        PlanGeneratorInputs(
-            feature_name="Bookmarks and History",
-            feature_description="Bookmarks and history controls in Firefox.",
-            test_scope="Bookmarks toolbar behavior.",
-        )
+        PlanGeneratorInputs(feature_name="Bookmarks and History", attachments=DETAILS)
     )
 
-    assert env == {
-        "FEATURE_NAME": "Bookmarks and History",
-        "FEATURE_DESCRIPTION": "Bookmarks and history controls in Firefox.",
-        "TEST_SCOPE": "Bookmarks toolbar behavior.",
-        "CHANNEL": "nightly",
-    }
+    assert env == {"FEATURE_NAME": "Bookmarks and History", "CHANNEL": "nightly"}
 
 
 @pytest.mark.parametrize("channel", ["nightly", "beta", "release", "esr"])
 def test_test_plan_generator_passes_the_channel(channel):
     env = model_to_env(
         PlanGeneratorInputs(
-            feature_name="Sidebar",
-            feature_description="A new sidebar",
-            test_scope="Opening it",
-            channel=channel,
+            feature_name="Sidebar", attachments=DETAILS, channel=channel
         )
     )
     assert env["CHANNEL"] == channel
@@ -182,10 +152,7 @@ def test_test_plan_generator_passes_the_channel(channel):
 def test_test_plan_generator_rejects_an_unknown_channel():
     with pytest.raises(ValidationError):
         PlanGeneratorInputs(
-            feature_name="Sidebar",
-            feature_description="A new sidebar",
-            test_scope="Opening it",
-            channel="aurora",
+            feature_name="Sidebar", attachments=DETAILS, channel="aurora"
         )
 
 

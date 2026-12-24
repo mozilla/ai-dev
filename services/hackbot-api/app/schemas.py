@@ -379,18 +379,22 @@ class PerfTriageInputs(AgentInputs):
     effort: str | None = None
 
 
-# Fits in one Cloud Run env var (32,768 bytes), even at 4 bytes per character.
-TEST_PLAN_FIELD_MAX_CHARS = 8000
+# The feature description, test scope and any other notes, written by the caller.
+TEST_PLAN_DETAILS_NAME = "details.md"
 
 
 class TestPlanGeneratorInputs(AgentInputs, AttachmentInputs):
     feature_name: str
-    feature_description: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
-    test_scope: str = Field(max_length=TEST_PLAN_FIELD_MAX_CHARS)
     channel: Literal["nightly", "beta", "release", "esr"] = "nightly"
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None
+
+    @model_validator(mode="after")
+    def _require_details(self):
+        if TEST_PLAN_DETAILS_NAME not in self.attachments:
+            raise ValueError(f"attachments must include {TEST_PLAN_DETAILS_NAME}")
+        return self
 
 
 # Git will not fetch an abbreviated object id from a remote, and the uplift

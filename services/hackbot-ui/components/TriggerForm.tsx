@@ -15,8 +15,6 @@ import {
   checkAttachments,
   inlineAttachments,
   MAX_ATTACHMENTS,
-  MAX_OTHER_DETAILS_CHARS,
-  overLimitMessage,
 } from "@/lib/attachments";
 import { parseBugId } from "@/lib/bugzilla";
 import { saveRun } from "@/lib/store";
@@ -68,17 +66,9 @@ export function TriggerForm() {
   const [featureName, setFeatureName] = useState(
     () => params.get("feature_name") ?? ""
   );
-  const [featureDescription, setFeatureDescription] = useState(
-    () => params.get("feature_description") ?? ""
-  );
-  const [testScope, setTestScope] = useState(
-    () => params.get("test_scope") ?? ""
-  );
+  const [details, setDetails] = useState(() => params.get("details") ?? "");
   const [channel, setChannel] = useState(() =>
     parseChannel(params.get("channel"))
-  );
-  const [otherDetails, setOtherDetails] = useState(
-    () => params.get("other_details") ?? ""
   );
   const [pickedFiles, setPickedFiles] = useState<File[]>([]);
   const [targetBranch, setTargetBranch] = useState(
@@ -144,11 +134,6 @@ export function TriggerForm() {
     maxTurns.trim() && `max turns ${maxTurns.trim()}`,
     showsEffort && effort.trim() && `effort ${effort.trim()}`,
   ].filter(Boolean);
-  const descriptionOverLimit = overLimitMessage(
-    "Feature description",
-    featureDescription.trim()
-  );
-  const scopeOverLimit = overLimitMessage("Test scope", testScope.trim());
   let attachments: File[] = [];
 
   async function onSubmit(e: React.FormEvent) {
@@ -206,27 +191,17 @@ export function TriggerForm() {
         setError("Enter a feature name.");
         return;
       }
-      if (!featureDescription.trim()) {
-        setError("Enter a feature description.");
+      if (!details.trim()) {
+        setError("Enter the details.");
         return;
       }
-      if (!testScope.trim()) {
-        setError("Enter a test scope.");
-        return;
-      }
-      if (descriptionOverLimit || scopeOverLimit) {
-        setError(descriptionOverLimit ?? scopeOverLimit);
-        return;
-      }
-      attachments = attachmentFiles(otherDetails, pickedFiles);
+      attachments = attachmentFiles(details, pickedFiles);
       const attachmentError = checkAttachments(attachments);
       if (attachmentError) {
         setError(attachmentError);
         return;
       }
       inputs.feature_name = featureName.trim();
-      inputs.feature_description = featureDescription.trim();
-      inputs.test_scope = testScope.trim();
       inputs.channel = channel;
     } else if (isUpliftAgent) {
       if (!targetBranch.trim()) {
@@ -645,48 +620,17 @@ export function TriggerForm() {
           </div>
 
           <div className="field">
-            <label htmlFor="featureDescription">Feature description *</label>
+            <label htmlFor="details">Details *</label>
             <textarea
-              id="featureDescription"
-              placeholder="Describe the feature to generate test cases for…"
-              rows={5}
-              value={featureDescription}
-              onChange={(e) => setFeatureDescription(e.target.value)}
+              id="details"
+              placeholder="Describe the feature, what the test plan should cover, and anything else that helps…"
+              rows={8}
+              value={details}
+              onChange={(e) => setDetails(e.target.value)}
               required
-            />
-            {descriptionOverLimit && (
-              <p className="field-hint over">{descriptionOverLimit}</p>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="testScope">Test scope *</label>
-            <textarea
-              id="testScope"
-              placeholder="Describe what the test plan should cover…"
-              rows={3}
-              value={testScope}
-              onChange={(e) => setTestScope(e.target.value)}
-              required
-            />
-            {scopeOverLimit && (
-              <p className="field-hint over">{scopeOverLimit}</p>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="otherDetails">Other details (optional)</label>
-            <textarea
-              id="otherDetails"
-              placeholder="Type or paste extra description, scope or supporting information…"
-              rows={5}
-              maxLength={MAX_OTHER_DETAILS_CHARS}
-              value={otherDetails}
-              onChange={(e) => setOtherDetails(e.target.value)}
             />
             <p className="field-hint">
-              Add any extra information that does not fit in Feature description
-              or Test scope.
+              The feature description, test scope and any other notes.
             </p>
           </div>
 
@@ -700,8 +644,8 @@ export function TriggerForm() {
             />
             <p className="field-hint">
               Upload supporting files for the agent, such as screenshots or
-              documents. Up to {MAX_ATTACHMENTS} files, 10 MB each and 20 MB in
-              total.
+              documents. Up to {MAX_ATTACHMENTS - 1} files, 10 MB each and 20 MB
+              in total, counting Details.
             </p>
           </div>
         </>
