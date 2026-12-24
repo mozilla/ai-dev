@@ -18,6 +18,7 @@ from app import batch, bugzilla_proxy_token, gcs, jobs, registry
 from app.accounts import get_account_id
 from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
+from app.bugzilla_proxy_token import Anchor, BugzillaScope, Grant
 from app.database.models import Account
 from app.schemas import IdentityProvider, RunStatus
 from sqlalchemy import Select
@@ -357,6 +358,7 @@ def _parent(**fields):
         "agent": "test-repair",
         "status": RunStatus.succeeded.value,
         "artifacts": [],
+        "scope": {},
     }
     return SimpleNamespace(run_id=uuid.uuid4(), **{**defaults, **fields})
 
@@ -663,3 +665,60 @@ def test_a_batch_run_with_no_fitting_images_fails_visibly(
     assert db.added.status == RunStatus.failed.value
     assert "has no deployed images" in db.added.error
     assert submitted == []
+
+
+# --- scope ---
+
+
+def _private_scope(anchor):
+    return BugzillaScope(
+        grants=(Grant(tier="full", anchor=anchor, endpoints=("bug",)),),
+        confidential=True,
+    )
+
+
+def _give_scope(monkeypatch, agent_name, scope):
+    spec = replace(AGENT_REGISTRY[agent_name], bugzilla_scope=scope)
+    monkeypatch.setitem(AGENT_REGISTRY, agent_name, spec)
+
+    # Skip proxy token generation since we're only testing scope attribution.
+    def fake_broker_env_for(**kwargs):
+        return {}
+
+    monkeypatch.setattr(
+        bugzilla_proxy_token,
+        "broker_env_for",
+        fake_broker_env_for,
+    )
+
+
+def test_a_run_of_an_agent_without_private_grants_has_an_empty_scope(client, db):
+    _create(client)
+
+    assert db.added.scope == {}
+
+
+def test_a_run_saves_its_agents_private_grants_as_its_scope(client, db, monkeypatch):
+    anchor = Anchor(static_bugs=("$bug_id",), groups=("core-security", "a-group"))
+    _give_scope(monkeypatch, "bug-fix", _private_scope(anchor))
+
+    _create(client)
+
+    assert db.added.scope == {
+        "bugzilla": {"groups": ["a-group", "core-security"], "bug_ids": [1889001]}
+    }
+
+
+def test_a_chained_run_adds_its_parents_scope_to_its_own(client, db, monkeypatch):
+    anchor = Anchor(product=("Firefox",), groups=("own-group",))
+    _give_scope(monkeypatch, "test-repair-fix", _private_scope(anchor))
+    parent = _parent(
+        scope={"bugzilla": {"groups": ["parent-group"], "bug_ids": [7, 3]}}
+    )
+
+    resp, _ = _chain(client, db, monkeypatch, parent)
+
+    assert resp.status_code == 201, resp.text
+    assert db.added.scope == {
+        "bugzilla": {"groups": ["own-group", "parent-group"], "bug_ids": [3, 7]}
+    }

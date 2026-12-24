@@ -32,6 +32,7 @@ from app.database.models import Account, Run, RunAction
 from app.hackbot_client import get_hackbot_client
 from app.jobs import ExecutionStatus
 from app.phabricator_client import get_phabricator_client
+from app.run_scope import RunScope
 from app.schemas import (
     AgentDescriptor,
     ArtifactRef,
@@ -199,6 +200,10 @@ async def create_run(
                 detail=f"Parent run {parent.run_id} has not succeeded",
             )
 
+    scope = RunScope.for_agent(agent.bugzilla_scope, inputs)
+    if parent is not None:
+        scope = scope.union(RunScope.from_run(parent))
+
     # TODO: Remove once the UI sends the Hackbot- headers. Until then, link
     # the UI's email to a google account, as the migration did for past runs.
     if account_id is None and on_behalf_of:
@@ -232,6 +237,7 @@ async def create_run(
             dedupe_key=dedupe_key,
             results_prefix=results_prefix,
             artifacts=[],
+            scope=scope.to_json(),
         )
         .on_conflict_do_nothing(index_elements=["dedupe_key", "agent"])
         .returning(Run)
