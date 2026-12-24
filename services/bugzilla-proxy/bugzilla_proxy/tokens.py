@@ -76,6 +76,9 @@ class KeySourceUnavailable(TokenError):
     rather than a bad token, so the caller is told to retry.
     """
 
+    def __init__(self) -> None:
+        super().__init__("the issuer's signing keys are unavailable, retry shortly")
+
 
 def _require_mapping(value: Any, what: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
@@ -191,13 +194,21 @@ class TokenVerifier:
         self._issuer = settings.token_issuer
         self._refetch_lock = threading.Lock()
         self._last_forced_refetch = float("-inf")
+        self._refetch_failed = False
         self._jwks = jwt.PyJWKClient(
             CERTS_URL_TEMPLATE.format(service_account=self._issuer),
             lifespan=settings.jwt_public_key_ttl_seconds,
         )
 
     def _cached_key(self, kid: str, *, refresh: bool) -> Any | None:
-        for key in self._jwks.get_signing_keys(refresh=refresh):
+        try:
+            keys = self._jwks.get_signing_keys(refresh=refresh)
+        except (jwt.PyJWTError, OSError, ValueError) as exc:
+            # Unreachable, or an answer without usable keys: PyJWT wraps some
+            # of these and lets the rest through as they are.
+            log.warning("Could not get the issuer's signing keys: %s", exc)
+            raise KeySourceUnavailable from exc
+        for key in keys:
             if key.key_id == kid:
                 return key.key
         return None
@@ -215,9 +226,15 @@ class TokenVerifier:
                 return key
             now = time.monotonic()
             if now - self._last_forced_refetch < MIN_FORCED_REFETCH_SECONDS:
+                if self._refetch_failed:
+                    # The key may be new, and we could not look.
+                    raise KeySourceUnavailable
                 return None
             self._last_forced_refetch = now
-            return self._cached_key(kid, refresh=True)
+            self._refetch_failed = True
+            key = self._cached_key(kid, refresh=True)
+            self._refetch_failed = False
+            return key
 
     def _key_for(self, token: str) -> Any:
         try:
@@ -227,18 +244,9 @@ class TokenVerifier:
             raise TokenError("token is malformed, not a signed JWT") from exc
         if not kid:
             raise TokenError("token is not signed by a key we trust")
-        try:
-            key = self._cached_key(kid, refresh=False)
-            if key is None:
-                key = self._refetched_key(kid)
-        except jwt.PyJWKClientConnectionError as exc:
-            log.warning("Could not fetch the issuer's signing keys: %s", exc)
-            raise KeySourceUnavailable(
-                "the issuer's signing keys are unavailable, retry shortly"
-            ) from exc
-        except jwt.PyJWKClientError as exc:
-            log.warning("No usable signing key for token: %s", exc)
-            raise TokenError("token is not signed by a key we trust") from exc
+        key = self._cached_key(kid, refresh=False)
+        if key is None:
+            key = self._refetched_key(kid)
         if key is None:
             log.warning("No signing key with id %r", kid)
             raise TokenError("token is not signed by a key we trust")

@@ -1,14 +1,17 @@
 """Token verification and the claim shapes it refuses."""
 
 import ast
+import io
 import pathlib
 import threading
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import jwt
 import pytest
 from bugzilla_proxy import tokens
+from bugzilla_proxy.config import Settings
 from bugzilla_proxy.scope import STRUCTURAL_RULES, TIERS, Component
 from bugzilla_proxy.tokens import (
     CERTS_URL_TEMPLATE,
@@ -317,6 +320,43 @@ class TestServiceAccountVerification:
         served_certs["fail"] = True
         with pytest.raises(KeySourceUnavailable):
             TokenVerifier(settings).verify(mint(public_scope))
+
+    @pytest.mark.parametrize(
+        "answer",
+        [ConnectionResetError("reset"), b"<html>", b"[]", b'{"keys": []}'],
+        ids=["reset", "not-json", "not-an-object", "no-keys"],
+    )
+    def test_any_failure_to_get_usable_keys_is_an_outage(
+        self, mint, public_scope, monkeypatch, answer
+    ):
+        """Runs PyJWT's own fetch, since it does not wrap all of these.
+
+        So without the `settings` fixture, which replaces that fetch.
+        """
+
+        class Opener:
+            def open(self, request, timeout):
+                if isinstance(answer, Exception):
+                    raise answer
+                return io.BytesIO(answer)
+
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *_: Opener())
+        settings = Settings(token_issuer="hackbot-api@example-project.iam")
+        with pytest.raises(KeySourceUnavailable):
+            TokenVerifier(settings).verify(mint(public_scope))
+
+    def test_an_unknown_key_id_after_a_failed_refetch_is_an_outage(
+        self, settings, mint, public_scope, served_certs
+    ):
+        """It may be a new key, so the caller retries. Known keys still work."""
+        verifier = TokenVerifier(settings)
+        verifier.verify(mint(public_scope))
+        served_certs["fail"] = True
+        for _ in range(2):
+            with pytest.raises(KeySourceUnavailable):
+                verifier.verify(mint(public_scope, kid="rotated"))
+        assert len(served_certs["calls"]) == 2
+        verifier.verify(mint(public_scope))
 
     def test_unknown_key_ids_cannot_force_a_refetch_per_request(
         self, settings, mint, public_scope, served_certs
