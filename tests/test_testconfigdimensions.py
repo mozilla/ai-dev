@@ -103,6 +103,11 @@ def test_value_events() -> None:
     # Linux opt and Linux debug share the Linux event: once Linux opt passed, Linux debug can't fail.
     assert events.probability(LINUX_DEBUG, [LINUX]) == 0.0
     assert events.probability(WINDOWS, [LINUX]) == pytest.approx(0.5, abs=0.06)
+    for selected in ([], [LINUX], [LINUX_DEBUG, WINDOWS]):
+        possible = ~events.fails[:, [events.index[s] for s in selected]].any(axis=1)
+        assert events.candidate_probabilities(selected).tolist() == [
+            events.fails[possible, i].mean() for i in range(3)
+        ]
 
 
 def test_class_combinations() -> None:
@@ -123,6 +128,9 @@ def test_class_combinations() -> None:
     assert combinations.probability(LINUX_DEBUG, [LINUX]) == pytest.approx(
         0.4 * 0.5 / (1 - 0.4 * 0.5)
     )
+    assert combinations.candidate_probabilities([LINUX]).tolist() == [
+        combinations.probability(c, [LINUX]) for c in [LINUX, LINUX_DEBUG, WINDOWS]
+    ]
 
 
 def synthetic_regressions():
