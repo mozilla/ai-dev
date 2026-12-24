@@ -104,6 +104,14 @@ def _require_mapping(value: Any, what: str) -> Mapping[str, Any]:
     return value
 
 
+def _flag(claim: Mapping[str, Any], name: str, *, default: bool) -> bool:
+    value = claim.get(name, default)
+    if not isinstance(value, bool):
+        # The string "false" is truthy, so reading it as a flag would turn it on.
+        raise TokenError(f"{name!r} must be true or false, not {value!r}")
+    return value
+
+
 def _validate_grant(grant: Grant, *, confidential: bool) -> None:
     if grant.tier not in TIERS:
         raise TokenError(f"unknown tier {grant.tier!r}")
@@ -146,7 +154,7 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
     if not jti:
         raise TokenError("'jti' is required, it keys the decision cache")
 
-    if not bool(claim.get("read_only", True)):
+    if not _flag(claim, "read_only", default=True):
         raise TokenError("this proxy serves reads only; 'read_only' must be true")
 
     filter_content = str(claim.get("filter_content", "off"))
@@ -155,7 +163,7 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
             f"content filtering mode {filter_content!r} is not implemented yet"
         )
 
-    confidential = bool(claim.get("confidential", False))
+    confidential = _flag(claim, "confidential", default=False)
 
     raw_grants = claim.get("grants") or []
     if not isinstance(raw_grants, list) or not raw_grants:
@@ -178,7 +186,7 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
         requested_by=claims.get("requested_by") or None,
         read_only=True,
         confidential=confidential,
-        attachments=bool(claim.get("attachments", False)),
+        attachments=_flag(claim, "attachments", default=False),
         filter_content=filter_content,
         promotions_max=int(claim.get("promotions_max", 0) or 0),
         grants=tuple(grants),

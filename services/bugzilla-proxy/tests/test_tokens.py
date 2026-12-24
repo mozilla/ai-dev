@@ -71,6 +71,13 @@ class TestParseScope:
         with pytest.raises(TokenError, match="reads only"):
             parse_scope(claims({"read_only": False, "grants": [PUBLIC_GRANT]}))
 
+    @pytest.mark.parametrize("name", ["read_only", "confidential", "attachments"])
+    @pytest.mark.parametrize("value", ["false", "true", 0, None])
+    def test_a_flag_must_be_a_boolean(self, name, value):
+        """The string "false" is truthy, so it would turn attachments on."""
+        with pytest.raises(TokenError, match=f"'{name}' must be true or false"):
+            parse_scope(claims({name: value, "grants": [PUBLIC_GRANT]}))
+
     def test_an_unimplemented_filter_mode_is_refused_rather_than_ignored(self):
         """Serving unfiltered content because we cannot filter is the bad outcome."""
         with pytest.raises(TokenError, match="not implemented"):
