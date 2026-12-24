@@ -38,6 +38,7 @@ from bugzilla_proxy.params import (
     field_names,
     only_keys,
     reject_credentials,
+    reject_too_many_ids,
     requested_fields,
     requiring_is_private,
     search_limit,
@@ -193,6 +194,7 @@ async def search(request: Request, scope: Scope) -> JSONResponse:
         params["exclude_fields"] = ",".join(sorted(excluded - AUTH_FIELDS))
 
     settings = request.app.state.settings
+    reject_too_many_ids(params, settings.max_search_limit)
     params["limit"] = str(search_limit(params.get("limit"), settings.max_search_limit))
     if not scope.is_private:
         add_public_only_condition(params)

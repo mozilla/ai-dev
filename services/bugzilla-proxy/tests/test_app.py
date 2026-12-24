@@ -345,6 +345,29 @@ class TestSearch:
         assert "_default" not in sent
         assert response.json()["bugs"] == [served]
 
+    @pytest.mark.parametrize("separator", [",", "&id="], ids=["joined", "repeated"])
+    def test_more_ids_than_the_limit_are_refused(
+        self, client, mint, public_scope, upstream, settings, separator
+    ):
+        """The rest would be cut off, and look like bugs the run may not read."""
+        ids = [str(i) for i in range(1, settings.max_search_limit + 2)]
+        url = f"/rest/bug?id={separator.join(ids)}"
+        response = client.get(url, headers=auth(mint(public_scope)))
+        assert response.status_code == 400
+        assert response.json()["code"] == 104
+        assert str(settings.max_search_limit) in response.json()["message"]
+        assert upstream.calls == []
+
+    def test_ids_up_to_the_limit_or_paged_by_the_caller_are_accepted(
+        self, client, mint, public_scope, settings
+    ):
+        ids = [str(i) for i in range(1, settings.max_search_limit + 2)]
+        for query in (f"id={','.join(ids[:-1])}", f"id={','.join(ids)}&limit=100"):
+            response = client.get(
+                f"/rest/bug?{query}", headers=auth(mint(public_scope))
+            )
+            assert response.status_code == 200
+
     def test_a_count_only_search_is_refused(self, client, mint, public_scope, upstream):
         """BMO answers it without `bugs`, which would read as no matches."""
         response = client.get(

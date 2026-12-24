@@ -217,6 +217,23 @@ def requested_fields(
     return frozenset(names)
 
 
+def reject_too_many_ids(params: dict[str, Any], ceiling: int) -> None:
+    """Refuse a lookup by id that the default limit would cut short.
+
+    The caller could not tell a bug left out by the limit from one it may not
+    read. A caller that sets its own ``limit`` is paging, and knows.
+    """
+    if params.get("limit"):
+        return
+    raw = params.get("id") or ""
+    ids = field_names(",".join(raw) if isinstance(raw, list) else raw)
+    if len(ids) > ceiling:
+        raise RequestRejected(
+            f"A search may name at most {ceiling} bugs in 'id', and this one names "
+            f"{len(ids)}. Split it into smaller requests."
+        )
+
+
 def search_limit(raw: Any, ceiling: int) -> int:
     """The row limit to send upstream, or a rejection explaining the range.
 
