@@ -4,6 +4,12 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from app.bugzilla_proxy_token import (
+    PUBLIC_READ_WITH_ATTACHMENTS,
+    BugzillaScope,
+    token_lifetime,
+)
+from app.config import settings
 from app.schemas import (
     AgentInputs,
     AutowebcompatDiagnosisInputs,
@@ -40,6 +46,14 @@ class AgentSpec:
     # succeeds. Off by default: actions are still recorded and can always be
     # applied manually from the UI; only opted-in agents auto-apply.
     auto_apply_actions: bool = False
+    # The Bugzilla access this agent's runs get, minted per run as a capability
+    # token for `bugzilla-proxy` and handed to the broker container. None means
+    # the broker falls back to its own Bugzilla credential.
+    #
+    # Takes effect only where `bugzilla_proxy_url` is set. Until then no token is
+    # minted, so an agent can declare its scope before the proxy
+    # is deployed. See docs/hackbot/bugzilla-proxy.md.
+    bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`
     # must be True, or the actions are recorded and held. Set this for agents that
     # judge their results one run at a time, since only the agent knows how sure it
@@ -66,6 +80,16 @@ class AgentSpec:
     # be the repository of the agent's `[source].repo_url`, since its commit is
     # built on that checkout.
     github_repository: str | None = None
+
+    def __post_init__(self) -> None:
+        # A run's Bugzilla token must outlive it, and IAM caps how long a token
+        # can live, so an agent with a scope and too long a timeout could never
+        # be served. Refused here, when the registry is built, rather than as a
+        # failed start on every run.
+        if self.bugzilla_scope is not None:
+            token_lifetime(
+                self.execution_timeout_seconds or settings.job_execution_timeout_seconds
+            )
 
 
 DEFAULT_RUNNER = "default"
@@ -109,6 +133,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         description="Investigate a Bugzilla bug and produce a candidate fix patch against the Firefox source tree.",
         job_name="hackbot-agent-bug-fix",
         input_schema=BugFixInputs,
+        bugzilla_scope=PUBLIC_READ_WITH_ATTACHMENTS,
         auto_apply_actions=True,
         expects_actions=True,
     ),

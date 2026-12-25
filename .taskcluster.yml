@@ -171,6 +171,8 @@ tasks:
                     uv run --locked --extra dev --extra bugzilla --extra firefox --extra claude-sdk --extra mcp-server pytest --cov=agent_tools --cov-append tests/ &&
                     cd ../hackbot-runtime &&
                     uv run --locked --extra dev --extra claude-sdk --extra codex-sdk --extra phabricator pytest --cov=hackbot_runtime --cov-append tests/ &&
+                    cd ../bugzilla-client &&
+                    uv run --locked --extra dev pytest --cov=bugzilla_client --cov-append tests/ &&
                     cd ../phabricator-client &&
                     uv run --locked --extra dev pytest --cov=phabricator_client --cov-append tests/ &&
                     cd ../phabricator-proxy &&
@@ -203,6 +205,8 @@ tasks:
                     export COVERAGE_FILE=$(pwd)/.coverage &&
                     cd services/hackbot-api &&
                     uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
+                    cd ../bugzilla-proxy &&
+                    uv run --locked --extra dev pytest --cov=bugzilla_proxy --cov-append tests/ &&
                     cd ../hackbot-pulse-listener &&
                     uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../mcp &&

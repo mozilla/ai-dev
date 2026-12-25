@@ -154,7 +154,7 @@ lockfile.
 
 ```bash
 # .env at the repo root: ANTHROPIC_API_KEY, BUGZILLA_API_URL, BUGZILLA_API_KEY, ...
-BUG_ID=1234567 docker compose up bug-fix-agent --build
+BUG_ID=1234567 docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
 ```
 
 Compose starts the broker alongside the agent, just like the Job does. With no upload

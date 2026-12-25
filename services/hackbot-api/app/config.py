@@ -151,6 +151,15 @@ class Settings(BaseSettings):
     external_api_key: str = ""
     allowed_service_accounts: list[str] = []
 
+    # The REST API base of `bugzilla-proxy`. Setting it is what moves agents with a
+    # `bugzilla_scope` onto the proxy: each of their runs then gets this URL and a token
+    # signed as this service's own account (see app/bugzilla_proxy_token.py), which must
+    # be the proxy's `token_issuer`. Unset, their brokers keep their own Bugzilla key.
+    bugzilla_proxy_url: str | None = None
+    # How far past the job timeout the token stays valid. A run that outlives
+    # its token fails in a way that looks nothing like the cause.
+    bugzilla_proxy_token_grace_seconds: int = 15 * 60
+
     phabricator: PhabricatorSettings
 
     # Optional until the GitHub App credentials are deployed.

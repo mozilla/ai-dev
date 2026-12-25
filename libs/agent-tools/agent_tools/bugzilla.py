@@ -248,9 +248,8 @@ async def search_bugs(
     """Search Bugzilla using raw REST query parameters.
 
     Returns matching bugs in one bulk request. Parameters are ANDed together
-    (intersect). IMPORTANT: this proxy drops 'whiteboard' and 'keywords' from
-    _all / _default field sets — list them explicitly in include_fields if you
-    need them. Common params: id, keywords, blocks, depends_on, product,
+    (intersect). IMPORTANT: list the fields you need in include_fields; 'whiteboard'
+    and 'keywords' may be missing from the _default set. Common params: id, keywords, blocks, depends_on, product,
     component, status, resolution, priority, severity, assigned_to, whiteboard,
     include_fields, limit.
     """
@@ -268,7 +267,7 @@ async def get_bugs(
         str | None,
         Field(
             description=(
-                "Comma-separated field list, or '_default'/'_all'. Defaults to "
+                "Comma-separated field list, or '_default'. Defaults to "
                 "a sensible triage set."
             )
         ),

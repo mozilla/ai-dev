@@ -21,7 +21,7 @@ async def bugzilla(monkeypatch):
     """Build a client whose HTTP calls are answered by ``handler``, not the network."""
     clients: list[BugzillaClient] = []
 
-    def make(handler, **settings) -> BugzillaClient:
+    def make(handler, auth=None, **settings) -> BugzillaClient:
         real_async_client = httpx.AsyncClient
 
         def fake_async_client(**kwargs):
@@ -29,7 +29,7 @@ async def bugzilla(monkeypatch):
 
         monkeypatch.setattr(client_module.httpx, "AsyncClient", fake_async_client)
         settings.setdefault("api_key", VALID_KEY)
-        client = BugzillaClient(BugzillaSettings(**settings))
+        client = BugzillaClient(BugzillaSettings(**settings), auth=auth)
         clients.append(client)
         return client
 
@@ -125,6 +125,28 @@ async def test_sends_auth_headers_and_uses_rest_base(bugzilla):
     assert request.headers["X-Bugzilla-API-Key"] == VALID_KEY
     assert request.headers["Mozilla-Edge-Key"] == "edge"
     assert request.headers["User-Agent"].startswith("Bugbug-BugzillaClient/")
+
+
+async def test_links_can_point_at_another_site(bugzilla):
+    handler, _ = _recorder()
+    client = bugzilla(
+        handler,
+        api_url="https://api.example.com/rest",
+        site_url="https://bugzilla.example.com/",
+    )
+
+    assert client.bug_url(1) == "https://bugzilla.example.com/show_bug.cgi?id=1"
+
+
+async def test_auth_is_applied_to_every_request(bugzilla):
+    handler, requests = _recorder(httpx.Response(200, json={"version": "1"}))
+    client = bugzilla(handler, auth=httpx.BasicAuth("user", "password"))
+
+    await client.request("GET", "version")
+
+    (request,) = requests
+    assert request.headers["Authorization"].startswith("Basic ")
+    assert request.headers["X-Bugzilla-API-Key"] == VALID_KEY
 
 
 async def test_context_manager_closes_client():

@@ -55,8 +55,7 @@ It's an easy mistake to make, and a confusing one to debug.
 ## Running an agent locally
 
 Each agent ships a `compose.yml` so you can run it on your machine the same way it
-ships — no platform, no uploader. The reference `bug-fix` agent is already wired into
-the repo's root `docker-compose.yml`, so running it is three steps:
+ships — no platform, no uploader. For the reference `bug-fix` agent, that is two steps:
 
 1. **Create a `.env` file in the repo root** with the secrets the agent needs:
 
@@ -67,26 +66,19 @@ the repo's root `docker-compose.yml`, so running it is three steps:
    BUGZILLA_API_KEY=...
    ```
 
-   `docker compose` reads `.env` from the directory you run it in automatically, so
-   these values flow into the services defined in the agent's `compose.yml`.
+   These values flow into the services defined in the agent's `compose.yml`.
 
-2. **Make sure the agent's `compose.yml` is included** from the root `docker-compose.yml`.
-   For `bug-fix` this is already in place:
-
-   ```yaml
-   # docker-compose.yml
-   include:
-     - path: agents/bug-fix/compose.yml
-   ```
-
-   When you add a new agent, add its `compose.yml` to this `include` list the same way.
-
-3. **Run it**, passing the per-run inputs inline. `BUG_ID` is the only input the
+2. **Run it** from the repo root, passing the per-run inputs inline. `BUG_ID` is the only input the
    `bug-fix` agent requires:
 
    ```sh
-   BUG_ID=1234567 docker compose up bug-fix-agent --build
+   BUG_ID=1234567 docker compose --env-file .env -f agents/bug-fix/compose.yml up bug-fix-agent --build
    ```
+
+   Most other agents are also included in the root `docker-compose.yml`, so they run
+   without `--env-file` and `-f`. When you add a new agent, add its `compose.yml` to that
+   `include` list, unless it requires a variable the others don't: Compose checks those
+   for every service, so it would stop all of them from starting.
 
    On Linux, run `mkdir -p ~/hackbot/artifacts` before your first run. Otherwise
    Docker creates it as root and the agent can't write its results there.

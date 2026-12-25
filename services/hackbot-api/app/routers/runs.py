@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import batch, gcs, jobs, pubsub, registry
+from app import batch, bugzilla_proxy_token, gcs, jobs, pubsub, registry
 from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
@@ -285,7 +286,28 @@ async def create_run(
             **input_env,
             **(await _parent_artifacts_env(parent)),
         }
+        # The broker's per-run environment, carrying this run's Bugzilla
+        # capability token when the agent has a registered scope. Built from
+        # the registry, not from `payload`, so the caller has no say in what
+        # the run may read. In a thread because signing is a blocking IAM call.
+        broker_env = await asyncio.to_thread(
+            bugzilla_proxy_token.broker_env_for,
+            run_id=str(run_id),
+            agent=agent.name,
+            scope=agent.bugzilla_scope,
+            inputs=inputs,
+            account_id=account_id,
+            timeout_seconds=timeout,
+        )
         if batch_spec is not None:
+            if broker_env:
+                # Batch jobs do not deliver it to their broker yet. Refused
+                # rather than dropped, so the run does not quietly read with
+                # the broker's own key instead of its scope.
+                raise RuntimeError(
+                    f"{agent.name} has a Bugzilla scope, which Cloud Batch "
+                    "runs cannot carry yet"
+                )
             images = await registry.deployed_images(agent.name)
             if images is None:
                 raise RuntimeError(f"{agent.name} has no deployed images")
@@ -302,7 +324,7 @@ async def create_run(
             execution_name = await batch.submit(batch.job_id(str(run_id)), job)
         else:
             execution_name = await jobs.trigger_execution(
-                job_name, env_overrides, timeout
+                job_name, env_overrides, timeout, broker_env=broker_env
             )
     except Exception as exc:
         log.exception("Failed to start execution for run %s", run_id)

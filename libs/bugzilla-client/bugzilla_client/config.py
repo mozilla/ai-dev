@@ -15,12 +15,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class BugzillaSettings(BaseModel):
-    # Bugzilla generates API keys as 40 random letters and digits.
-    api_key: Annotated[str, Field(min_length=40, max_length=40)]
+    api_key: Annotated[str, Field(min_length=1)]
     # The REST API base, used as is for API calls.
     api_url: str = "https://bugzilla.mozilla.org/rest"
     timeout_seconds: float = 30
     edge_key: str | None = None
+    # Where links to bugs point, when that is not the API's own site.
+    site_url: str | None = None
     user_agent: str = f"Bugbug-BugzillaClient/{version('bugzilla-client')}"
 
     @classmethod

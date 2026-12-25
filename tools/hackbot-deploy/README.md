@@ -290,14 +290,14 @@ A release is a version bump: the `VERSION` file of an agent
 (`agents/<agent>/VERSION`) or a service (`services/<service>/VERSION`), which
 its package also reads. Images are tagged with their commit and labelled with
 their version (`org.opencontainers.image.version`).
-Six Cloud Build triggers, created in webservices-infra, run the build configs:
+Eight Cloud Build triggers, created in webservices-infra, run the build configs:
 
-| trigger                                 | runs on                                                         | deploys                                                                         |
-| --------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `stage-agents`                          | the default branch, touching `agents/*/VERSION`                 | to stage, every agent whose version isn't the one stage runs, one after another |
-| `stage-hackbot-api`, `stage-hackbot-ui` | the default branch, touching `services/<service>/VERSION`       | to stage, if its version isn't the one stage runs                               |
-| `dev-agents`                            | `dev/agents/<agent>` or `dev/agents/<agent>/<anything>`         | that agent to dev, always (`dev/agents/all`: every agent)                       |
-| `dev-hackbot-api`, `dev-hackbot-ui`     | `dev/services/<service>` or `dev/services/<service>/<anything>` | the service to dev, always                                                      |
+| trigger                                                         | runs on                                                         | deploys                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `stage-agents`                                                  | the default branch, touching `agents/*/VERSION`                 | to stage, every agent whose version isn't the one stage runs, one after another |
+| `stage-hackbot-api`, `stage-hackbot-ui`, `stage-bugzilla-proxy` | the default branch, touching `services/<service>/VERSION`       | to stage, if its version isn't the one stage runs                               |
+| `dev-agents`                                                    | `dev/agents/<agent>` or `dev/agents/<agent>/<anything>`         | that agent to dev, always (`dev/agents/all`: every agent)                       |
+| `dev-hackbot-api`, `dev-hackbot-ui`, `dev-bugzilla-proxy`       | `dev/services/<service>` or `dev/services/<service>/<anything>` | the service to dev, always                                                      |
 
 ```sh
 git push -f upstream HEAD:dev/agents/bug-fix               # try a branch in dev
