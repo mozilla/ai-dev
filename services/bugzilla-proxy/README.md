@@ -117,11 +117,16 @@ Two rules decide which:
 | `TOKEN_ISSUER`                  | hackbot-api's service account email, whose certs verify the token     |
 | `DECISION_CACHE_TTL_SECONDS`    | How long bug metadata is reused (default 300)                         |
 | `MAX_SEARCH_LIMIT`              | Largest `limit` a search may ask for, and its default (500)           |
+| `SENTRY_DSN`                    | Where to report errors; unset, they are only logged                   |
+| `ENVIRONMENT`                   | Tags those reports (default `development`)                            |
 
 All three keys come from Secret Manager. The two API keys must differ, and the
 proxy refuses to start if they do not: the unprivileged key is the backstop
 for public-only scopes, so it must not be able to see anything private. Either
 may be left unset; a token needing the missing one gets a 503 saying so.
+
+Reports to Sentry leave out the request, local variables and log lines, which
+could hold a run's token, its search text or a private bug.
 
 Deployed, `TOKEN_ISSUER` is the whole trust configuration. The certificate URL is
 derived from it, so only that account's keys are ever candidates for verifying a

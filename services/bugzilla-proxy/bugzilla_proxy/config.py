@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     max_search_limit: int = 500
 
     port: int = 8080
+    environment: str = "development"
+    sentry_dsn: str | None = None
 
     model_config = {
         "env_file": ".env",
