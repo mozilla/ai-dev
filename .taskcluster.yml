@@ -384,7 +384,8 @@ tasks:
                     git -c advice.detachedHead=false checkout ${head_rev} &&
                     cd services/hackbot-ui &&
                     npm ci --no-progress &&
-                    npm test"
+                    npm test &&
+                    npm run build"
               metadata:
                 name: bugbug hackbot-ui tests
                 description: bugbug hackbot-ui tests
