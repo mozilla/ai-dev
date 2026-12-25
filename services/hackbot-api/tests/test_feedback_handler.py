@@ -27,6 +27,7 @@ async def test_report_is_sent_to_sentry_grouped_by_title(monkeypatch):
             agent="bug-fix",
             download_artifact=download,
             hackbot_client=object(),
+            phabricator_client=object(),
             agent_version="1.2.3",
         ),
     )

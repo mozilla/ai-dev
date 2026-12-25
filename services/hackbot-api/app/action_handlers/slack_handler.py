@@ -1,4 +1,4 @@
-"""Apply-side Slack action: posts a recorded message with ``chat.postMessage``.
+"""Apply-side Slack actions: post a recorded message or reply with ``chat.postMessage``.
 
 Authenticates as a Slack app with a bot token (``SLACK_BOT_TOKEN``, needing the
 ``chat:write`` scope, plus ``chat:write.public`` for a public channel the app has
@@ -29,38 +29,52 @@ def _client() -> WebClient:
     return WebClient(token=token, timeout=_TIMEOUT_SECONDS)
 
 
+def _post_notification_message(
+    params: dict[str, Any], ctx: ApplyContext
+) -> ActionResult:
+    channel = params["channel"]
+    metadata = {
+        "event_type": "notification",
+        "event_payload": {
+            "notification_type": "info",
+            "source": {
+                "ref_id": ctx.run_id,
+                "ref_url": f"{settings.hackbot_ui_url}/runs/{ctx.run_id}",
+            },
+            "context": {
+                "agent": ctx.agent,
+                "run_id": ctx.run_id,
+            },
+        },
+    }
+
+    try:
+        # Slack reports application errors in a 200 body; the SDK raises
+        # ``SlackApiError`` on them, so "channel_not_found" cannot read as a
+        # delivered message.
+        response = _client().chat_postMessage(
+            channel=channel,
+            thread_ts=params.get("thread_ts"),
+            text=params["text"],
+            blocks=params.get("blocks"),
+            metadata=metadata,
+            unfurl_links=bool(params.get("unfurl_links", False)),
+            unfurl_media=bool(params.get("unfurl_media", False)),
+        )
+    except Exception as exc:
+        log.exception("Failed to post to Slack channel %s", channel)
+        return ActionResult.failed(str(exc))
+
+    return ActionResult.ok({"channel": response["channel"], "ts": response["ts"]})
+
+
 class PostMessageHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        channel = params["channel"]
-        metadata = {
-            "event_type": "notification",
-            "event_payload": {
-                "notification_type": "info",
-                "source": {
-                    "ref_id": ctx.run_id,
-                    "ref_url": f"{settings.hackbot_ui_url}/runs/{ctx.run_id}",
-                },
-                "context": {
-                    "agent": ctx.agent,
-                    "run_id": ctx.run_id,
-                },
-            },
-        }
+        return _post_notification_message(params, ctx)
 
-        try:
-            # Slack reports application errors in a 200 body; the SDK raises
-            # ``SlackApiError`` on them, so "channel_not_found" cannot read as a
-            # delivered message.
-            response = _client().chat_postMessage(
-                channel=channel,
-                text=params["text"],
-                blocks=params.get("blocks"),
-                metadata=metadata,
-                unfurl_links=bool(params.get("unfurl_links", False)),
-                unfurl_media=bool(params.get("unfurl_media", False)),
-            )
-        except Exception as exc:
-            log.exception("Failed to post to Slack channel %s", channel)
-            return ActionResult.failed(str(exc))
 
-        return ActionResult.ok({"channel": response["channel"], "ts": response["ts"]})
+class ReplyHandler:
+    async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
+        if not params.get("channel") or not params.get("thread_ts"):
+            return ActionResult.failed("No Slack thread was set for this reply")
+        return _post_notification_message(params, ctx)

@@ -27,6 +27,11 @@ ENV CHECK_MODELS="${CHECK_MODELS}"
 ENV MPLCONFIGDIR=/opt/matplotlib
 RUN python -c "import matplotlib.font_manager" && chmod -R a+rwX $MPLCONFIGDIR
 
+# The encoders of the models using text embeddings, which are not pickled with
+# the models, so that they load without network access.
+ENV HF_HOME=/opt/huggingface
+RUN python -c "from bugbug.text_embedding import download_encoders; download_encoders()" && chmod -R a+rX $HF_HOME
+
 ARG TAG
 ENV TAG="${TAG}"
 

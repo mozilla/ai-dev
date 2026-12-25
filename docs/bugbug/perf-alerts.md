@@ -786,10 +786,9 @@ task reads `REDASH_API_KEY` from the Taskcluster secret
 `project/bugbug/production`, the entry the CI failures and try pushes
 retrievers already use. Successful runs publish under the index routes below,
 after which `db.download()` fetches the datasets anywhere. The scorer runs in
-the `bugbug-nn` image (published as `mozilla/bugbug-perf-commit-risk`), built
-from `infra/bugbug/dockerfile.nn` with the other images in
-`docker-compose.yml`: the commit-retrieval image plus the `nn` extra (PyTorch
-and Transformers).
+the `bugbug-nn` image, built from `infra/bugbug/dockerfile.nn` with the other
+images in `docker-compose.yml`: the commit-retrieval image plus the `nn` extra
+(PyTorch and Transformers).
 
 On the first run the alerts snapshot can only map the last four months of
 alerts to task labels and the pushes older than that have no jobs, both

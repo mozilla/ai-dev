@@ -189,6 +189,44 @@ tasks:
         owner: bugbug-team@mozilla.com
         source: ${repository}/raw/master/data-pipeline.yml
 
+    - ID: bug-embeddings
+      created: { $fromNow: "" }
+      deadline: { $fromNow: "3 days" }
+      expires: { $fromNow: "1 year" }
+      provisionerId: proj-bugbug
+      workerType: compute-large
+      dependencies:
+        - bugs-retrieval
+      payload:
+        maxRunTime: 86400
+        image: mozilla/bugbug-nn:${version}
+        command:
+          - bugbug-data-bug-embeddings
+          # Leaves time to read the bugs and write the archive within
+          # maxRunTime.
+          - --time-budget=20
+        # Bugs are left to embed: a new run embeds the rest, and the models
+        # aren't trained until then.
+        onExitStatus:
+          retry: [75]
+
+        artifacts:
+          public/bug_embeddings.npz.zst:
+            path: /data/bug_embeddings.npz.zst
+            type: file
+          public/bug_embeddings.npz.version:
+            path: /data/bug_embeddings.npz.version
+            type: file
+      routes:
+        - notify.email.bugbug-team@mozilla.com.on-failed
+        - index.project.bugbug.data_bug_embeddings.${version}
+        - index.project.bugbug.data_bug_embeddings.latest
+      metadata:
+        name: bugbug bug embeddings
+        description: bugbug embeddings of the text of bugs at creation
+        owner: bugbug-team@mozilla.com
+        source: ${repository}/raw/master/data-pipeline.yml
+
     - ID: revisions-retrieval
       created: { $fromNow: "" }
       deadline: { $fromNow: "2 days" }
@@ -788,7 +826,7 @@ tasks:
         - perf-alerts-retrieval
       payload:
         maxRunTime: 86400
-        image: mozilla/bugbug-perf-commit-risk:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-data-perf-commit-risk
           - --repo-dir=/cache/mozilla-central
@@ -878,15 +916,16 @@ tasks:
 
     - ID: train-component
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "4 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-large
       dependencies:
         - bugs-retrieval
+        - bug-embeddings
       payload:
         maxRunTime: 25200
-        image: mozilla/bugbug-base:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-train
           - component
@@ -1738,15 +1777,16 @@ tasks:
 
     - ID: train-performancebug
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "4 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-large
       dependencies:
         - bugs-retrieval
+        - bug-embeddings
       payload:
         maxRunTime: 25200
-        image: mozilla/bugbug-perf-commit-risk:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-train
           - performancebug
@@ -1808,15 +1848,16 @@ tasks:
 
     - ID: train-fenixcomponent
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "4 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-large
       dependencies:
         - bugs-retrieval
+        - bug-embeddings
       payload:
         maxRunTime: 25200
-        image: mozilla/bugbug-base:${version}
+        image: mozilla/bugbug-nn:${version}
         command:
           - bugbug-train
           - fenixcomponent
@@ -1925,7 +1966,7 @@ tasks:
 
     - ID: docker-build
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "5 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: ci
@@ -1980,7 +2021,7 @@ tasks:
     # It's the same task integration_test as in .taskcluster.yml
     - ID: integration-test
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "5 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-large
@@ -2018,7 +2059,7 @@ tasks:
 
     - ID: update_hook_check_pipeline
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "5 days" }
       expires: { $fromNow: "1 year" }
       dependencies:
         - integration-test
@@ -2086,7 +2127,7 @@ tasks:
       scopes:
         - secrets:get:project/bugbug/deploy
       created: { $fromNow: "" }
-      deadline: { $fromNow: "3 days" }
+      deadline: { $fromNow: "5 days" }
       expires: { $fromNow: "1 year" }
       provisionerId: proj-bugbug
       workerType: compute-smaller

@@ -50,6 +50,11 @@ tasks:
       touches_bug_fix_image:
         $eval: '" agents/bug-fix/" in (" " + join(changed_paths, " ")) || " libs/agent-tools/" in (" " + join(changed_paths, " ")) || " libs/hackbot-runtime/" in (" " + join(changed_paths, " ")) || " libs/phabricator-client/" in (" " + join(changed_paths, " ")) || " libs/phabricator-proxy/" in (" " + join(changed_paths, " ")) || "uv.lock" in changed_paths || "pyproject.toml" in changed_paths || ".taskcluster.yml" in changed_paths'
 
+      # Whether a PR asks to train models using text embeddings. A $switch can
+      # only have one true condition, but a PR can name several models.
+      trains_embedding_model:
+        $eval: 'tasks_for[:19] == "github-pull-request" && ("Train on Taskcluster: performancebug" in pr_description || "Train on Taskcluster: component" in pr_description || "Train on Taskcluster: fenixcomponent" in pr_description)'
+
       default_task_definition:
         created: { $fromNow: "" }
         deadline: { $fromNow: "1 hour" }
@@ -320,16 +325,18 @@ tasks:
                 workerType: compute-large
                 payload:
                   maxRunTime:
-                    $switch:
-                      '"Train on Taskcluster: regression" in pr_description': 2700
-                      '"Train on Taskcluster: performancebug" in pr_description': 25200
-                      $default: 10800
+                    $if: trains_embedding_model
+                    then: 25200
+                    else:
+                      $if: '"Train on Taskcluster: regression" in pr_description'
+                      then: 2700
+                      else: 10800
                   image:
                     type: task-image
                     path:
-                      $switch:
-                        '"Train on Taskcluster: performancebug" in pr_description': public/bugbug/bugbug-nn.tar.zst
-                        $default: public/bugbug/bugbug-base.tar.zst
+                      $if: trains_embedding_model
+                      then: public/bugbug/bugbug-nn.tar.zst
+                      else: public/bugbug/bugbug-base.tar.zst
                     taskId: { $eval: as_slugid("docker_build") }
                   env:
                     PR_DESCRIPTION: "${pr_description}"

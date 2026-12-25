@@ -652,8 +652,8 @@ class Model:
             confidence_thresholds = [0.1, 0.2, 0.3, 0.4] + confidence_thresholds
 
         # Evaluate results on the test set for some confidence thresholds.
+        y_pred_probas = self.clf.predict_proba(X_test)
         for confidence_threshold in confidence_thresholds:
-            y_pred_probas = self.clf.predict_proba(X_test)
             confidence_class_names = self.class_names + ["__NOT_CLASSIFIED__"]
 
             y_pred_filter = []

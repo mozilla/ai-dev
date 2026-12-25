@@ -41,9 +41,7 @@ services:
     build:
       context: .
       dockerfile: infra/bugbug/dockerfile.nn
-    # Still published under its old name, until the Docker Hub repository is
-    # renamed.
-    image: mozilla/bugbug-perf-commit-risk
+    image: mozilla/bugbug-nn
     volumes:
       - type: bind
         source: ./cache/

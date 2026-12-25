@@ -49,6 +49,7 @@ triage run but swaps it for `phabricator.update_patch` on a follow-up.
 | `github.submit_patch`        | Deliver a fix as a **new** pull request    | `title`, `body`                                                              |
 | `testrail.submit_test_plan`  | Submit a generated test plan to TestRail   | the validated feature + test cases                                           |
 | `slack.post_message`         | Post a message to Slack                    | `channel`, `text`                                                            |
+| `slack.reply`                | Reply in the run's Slack thread            | `text`                                                                       |
 | `email.send`                 | Email a report about the run               | `to`, `subject`, `body_markdown`                                             |
 | `feedback.report_problem`    | Report a problem to the Hackbot developers | `severity`, `title`, `message`                                               |
 | `agents.start_run`           | Start another agent on this run's output   | `agent`, optionally `bug_id`                                                 |

@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from hackbot_client import HackbotClient
+from phabricator_client import PhabricatorClient
 
 
 class ArtifactTooLargeError(Exception):
@@ -46,6 +47,7 @@ class ApplyContext:
     agent: str
     download_artifact: ArtifactDownloader
     hackbot_client: HackbotClient
+    phabricator_client: PhabricatorClient
     attachments: list[dict[str, str]] = field(default_factory=list)
     # The `RunAction` row ID of the action. When several actions are applied as
     # one call, it is the one whose comment is posted.
