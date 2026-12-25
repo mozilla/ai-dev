@@ -191,7 +191,6 @@ ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
 "agents/autowebcompat-diagnosis/**" = ["ANN"]
 "agents/autowebcompat-etp/**" = ["ANN"]
 "agents/autowebcompat-intervention/**" = ["ANN"]
-"agents/autowebcompat-repro/**" = ["ANN"]
 "agents/bug-fix/**" = ["ANN"]
 "agents/build-repair/**" = ["ANN"]
 "agents/dataset-eval/**" = ["ANN"]
