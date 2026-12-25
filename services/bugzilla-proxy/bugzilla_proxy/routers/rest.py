@@ -46,6 +46,7 @@ from bugzilla_proxy.params import (
     requiring_is_private,
     search_limit,
     visible_records,
+    wants_field,
     wants_public_only,
 )
 from bugzilla_proxy.scope import AUTH_FIELDS, Grant, Scope
@@ -356,6 +357,13 @@ async def bug_attachments(request: Request, scope: Scope, bug_id: int) -> JSONRe
     if not scope.attachments:
         return _attachments_off()
     params = allowed_params(request, ATTACHMENT_PARAMS, f"bug/{bug_id}/attachment")
+    if wants_field(params, "data"):
+        # It would hold every file on the bug in memory at once.
+        raise RequestRejected(
+            "This list does not return the contents of attachments. Add "
+            "exclude_fields=data, and read each one from "
+            "/rest/bug/attachment/{id}."
+        )
     grant = await _grant_for(request, scope, bug_id, ENDPOINT_ATTACHMENTS)
     if grant is None:
         return bug_denied(bug_id)

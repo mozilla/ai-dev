@@ -154,7 +154,9 @@ class TestEveryReasonLooksTheSame:
     @pytest.mark.parametrize("state", DENIED_BUGS)
     def test_bug_attachments(self, client, mint, scope, upstream, state):
         self.denied_bug(upstream, state)
-        status, body = response_for(client, mint, scope, "/rest/bug/200/attachment")
+        status, body = response_for(
+            client, mint, scope, "/rest/bug/200/attachment?exclude_fields=data"
+        )
         assert status == 404
         assert body["message"] == (
             "Bug 200 does not exist or is outside this run's Bugzilla scope."

@@ -814,6 +814,50 @@ class TestComments:
         assert "does not exist or is outside" in response.json()["message"]
 
 
+class TestAttachmentLists:
+    """A list never carries contents: it would hold every file in memory."""
+
+    @pytest.fixture
+    def scope(self) -> dict:
+        return {
+            "attachments": True,
+            "grants": [
+                {"tier": "full", "anchor": {}, "endpoints": ["bug", "bug/*/attachment"]}
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "",
+            "?exclude_fields=summary",
+            "?include_fields=id,data",
+            "?include_fields=_default",
+            "?include_fields=_all",
+        ],
+    )
+    def test_contents_are_refused(self, client, mint, upstream, scope, query):
+        response = client.get(
+            f"/rest/bug/100/attachment{query}", headers=auth(mint(scope))
+        )
+        assert response.status_code == 400
+        assert "exclude_fields=data" in response.json()["message"]
+        assert not upstream.calls
+
+    @pytest.mark.parametrize(
+        "query", ["exclude_fields=data", "include_fields=id,file_name"]
+    )
+    def test_a_list_without_them_is_served(self, client, mint, upstream, scope, query):
+        upstream.responses["bug"] = {"bugs": [bug()]}
+        upstream.responses["bug/100/attachment"] = {
+            "bugs": {"100": [{"id": 1, "is_private": False}]}
+        }
+        response = client.get(
+            f"/rest/bug/100/attachment?{query}", headers=auth(mint(scope))
+        )
+        assert response.json()["bugs"]["100"][0]["id"] == 1
+
+
 class TestUpstreamParamsCannotWidenScope:
     """BMO merges query parameters into the call a path maps to.
 
@@ -1092,7 +1136,8 @@ class TestPrivateCommentsAndAttachments:
             }
         }
         response = client.get(
-            "/rest/bug/100/attachment", headers=auth(mint(attachment_scope))
+            "/rest/bug/100/attachment?exclude_fields=data",
+            headers=auth(mint(attachment_scope)),
         )
         assert [a["id"] for a in response.json()["bugs"]["100"]] == [1]
 

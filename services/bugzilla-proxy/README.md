@@ -48,6 +48,8 @@ its own.
   request's `ids` is still supported: each bug in it is authorized first.
 - Refuses `comments`, `attachments`, `history` and `description` in search;
   their own endpoints are the only way to read them.
+- Refuses to list a bug's attachments with their contents (`data`), which would
+  hold every file in memory at once. Each one is streamed from its own endpoint.
 - Refuses to search comments and attachments (`longdesc`, `content`,
   `quicksearch` and similar) with the privileged key, unless the scope has
   `private_comment_search`: a match can reveal what a private comment says, even
