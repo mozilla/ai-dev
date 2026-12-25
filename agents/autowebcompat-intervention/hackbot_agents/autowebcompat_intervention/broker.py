@@ -17,6 +17,7 @@ credentials:
 """
 
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -32,6 +33,7 @@ from phabricator_proxy import create_app as conduit_proxy
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.applications import Starlette
 from starlette.routing import Mount
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 log = logging.getLogger("autowebcompat-intervention-broker")
 
@@ -50,10 +52,10 @@ class BrokerInputs(BaseSettings):
     )
 
 
-def mcp_endpoint(manager: StreamableHTTPSessionManager):
+def mcp_endpoint(manager: StreamableHTTPSessionManager) -> ASGIApp:
     """An ASGI app serving one MCP server over streamable HTTP."""
 
-    async def handler(scope, receive, send):
+    async def handler(scope: Scope, receive: Receive, send: Send) -> None:
         await manager.handle_request(scope, receive, send)
 
     return handler
@@ -83,7 +85,7 @@ def build_app(inputs: BrokerInputs) -> Starlette:
     )
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
         async with (
             client,
             phabricator_client,
