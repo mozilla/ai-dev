@@ -258,6 +258,7 @@ def harness_env(vendor: str) -> dict[str, str]:
 
 
 def get_harness(name: str) -> Harness:
+    from .agentbackend import HARNESSES as AGENTBACKEND
     from .claude_code import ClaudeCode
     from .codex import Codex
     from .deepseek_harness import DeepSeekHarness
@@ -266,7 +267,14 @@ def get_harness(name: str) -> Harness:
 
     harnesses = {
         h.name: h
-        for h in (ClaudeCode(), Codex(), OhMyPi(), OpenCode(), DeepSeekHarness())
+        for h in (
+            ClaudeCode(),
+            Codex(),
+            OhMyPi(),
+            OpenCode(),
+            DeepSeekHarness(),
+            *AGENTBACKEND,
+        )
     }
     if name not in harnesses:
         raise ValueError(f"unknown harness {name!r}; known: {', '.join(harnesses)}")
