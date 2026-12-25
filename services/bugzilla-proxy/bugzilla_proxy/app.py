@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -32,7 +33,7 @@ def create_app(
     backends = build_backends(settings, privileged_upstream, unprivileged_upstream)
 
     @asynccontextmanager
-    async def lifespan(app_: FastAPI):
+    async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
         yield
         for backend in app_.state.backends.values():
             if backend is not None:
