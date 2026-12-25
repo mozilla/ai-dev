@@ -7,7 +7,7 @@
 
 Recorded as an action, like the test-repair notifications, and copied to the team
 apply-side. It is written for the developer: what is wrong with their patch, the
-fix, how to reland it -- the backout itself is the test-repair run's to report.
+fix, and how to use it. The analysis recommends an action, not its outcome.
 """
 
 from hackbot_agents.test_repair.notify import (
@@ -31,9 +31,9 @@ def recipients(
     culprit_author: str | None,
     classification: str | None = None,
 ) -> list[str]:
-    """The culprit's author, when there is a patch for them to squash and reland."""
+    """The culprit's author, when there is a patch for them to review."""
     # Treeherder can misclassify a regression as intermittent, so the patch may
-    # still help, but a reland email for an intermittent confuses the author.
+    # still help, but a regression email for an intermittent confuses the author.
     if classification and "intermittent" in classification:
         return []
     if result.proposed_patch and culprit_author:
@@ -52,9 +52,10 @@ def _why_paragraph(
     if not addressed:
         return []
     return [
-        f"**{culprit_author}**, your {_commit_md(result.culprit_commit)} was backed"
-        " out because it broke the tests below. The patch at the end is for your"
-        " reland, not to land on its own.",
+        f"**{culprit_author}**, the tests below regressed with your"
+        f" {_commit_md(result.culprit_commit)}. If the change is still in the tree,"
+        " land the fix as a follow-up. If it was backed out, fold the fix into"
+        " your change before relanding.",
         "",
     ]
 
@@ -69,31 +70,19 @@ def _culprit_bullet(result: TestRepairFixResult, culprit_author: str | None) -> 
     return line
 
 
-def _reland_steps(
+def _revision_note(
     bug_id: int | None, run_url: str, parent_revision: int | None
-) -> list[str]:
-    """How the author gets the pending revision into their own patch."""
-    run_page = md_link(run_url, "run page")
-    if parent_revision is None:
-        bug = md_link(BUG_URL.format(bug_id=bug_id), f"bug {bug_id}")
-        return [
-            f"**Phabricator:** *Apply pending actions* on the {run_page} files this"
-            f" patch as a WIP revision on {bug}. Apply it on top of your patch with"
-            " `moz-phab patch D<new> --apply-to @`, squash, and `moz-phab submit`.",
-        ]
-    parent = f"D{parent_revision}"
-    return [
-        f"**Phabricator:** *Apply pending actions* on the {run_page} files this patch"
-        f" as a child revision of {parent}. To reland:",
-        "",
-        "```",
-        f"moz-phab patch {parent}",
-        "moz-phab patch D<new> --apply-to @",
-        "git rebase -i @~1   # squash the fix into your patch",
-        "moz-phab patch D<next> --skip-dependencies   # each later patch in your stack",
-        "moz-phab submit",
-        "```",
-    ]
+) -> str:
+    """A pending revision tells us how the patch is filed, not whether it landed."""
+    target = ""
+    if parent_revision is not None:
+        target = f" stacked on D{parent_revision}"
+    elif bug_id is not None:
+        target = " on " + md_link(BUG_URL.format(bug_id=bug_id), f"bug {bug_id}")
+    return (
+        f"**Phabricator:** *Apply pending actions* on the {md_link(run_url, 'run page')}"
+        f" files this patch as a WIP revision{target}."
+    )
 
 
 def _fix_section(result: TestRepairFixResult) -> list[str]:
@@ -143,7 +132,7 @@ def build_email(
     ]
     lines += _fix_section(result)
     if revision_pending:
-        lines += ["", *_reland_steps(result.culprit_bug, run_url, parent_revision)]
+        lines += ["", _revision_note(result.culprit_bug, run_url, parent_revision)]
     if result.proposed_patch:
         # The diff itself is substituted for the placeholder when the mail is sent,
         # from the same artifact it attaches.

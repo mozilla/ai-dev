@@ -140,8 +140,8 @@ def test_the_fix_confirms_the_cause_wherever_it_applies(tmp_path, monkeypatch):
 def test_the_patch_is_a_change_to_the_culprit(tmp_path, monkeypatch):
     _, prompt, _, culprit = _run(tmp_path, monkeypatch)
     assert f"checked out at {culprit} itself" in _flat(prompt)
-    assert "squash" in prompt
-    assert "not a follow-up" in _flat(prompt)
+    assert "a follow-up if the commit is still in the tree" in _flat(prompt)
+    assert "or fold it into a reland if it was backed out" in _flat(prompt)
 
 
 def test_the_prompt_points_at_the_analysis_runs_documents(tmp_path, monkeypatch):
@@ -177,7 +177,7 @@ def test_the_agent_writes_its_own_documents_for_the_author(tmp_path, monkeypatch
     assert "for the culprit's author" in flat
     for section in ("## Root cause", "## Patch", "## Verification"):
         assert section in prompt
-    assert "Do not restate the backout or the CI history" in flat
+    assert "Do not assume a backout or prescribe landing steps" in flat
 
 
 def test_the_result_is_the_fix_not_the_analysis(tmp_path, monkeypatch):
@@ -218,7 +218,7 @@ def test_the_revision_is_filed_against_the_culprits_bug(tmp_path, monkeypatch):
     assert "phabricator_submit_patch" in prompt
     assert "bug_id=1234567" in prompt
     assert '"Bug 1234567 - ' in prompt
-    assert "squashed into the culprit" in _flat(prompt)
+    assert "squashed into the culprit" not in _flat(prompt)
 
 
 @pytest.mark.parametrize(

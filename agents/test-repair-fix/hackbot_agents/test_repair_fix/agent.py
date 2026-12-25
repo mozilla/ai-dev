@@ -7,8 +7,8 @@
 
 Started by a test-repair run's ``agents.start_run`` action. Works from that run's
 analysis, verdict and failure logs, on a checkout of the culprit itself, so the
-patch is a change to the culprit for its author to squash in and reland. Its own
-documents are written for that author, not for the sheriffs the analysis serves.
+patch applies directly on top of the commit that caused the regression. Its own
+documents are written for the commit's author, not for the sheriffs the analysis serves.
 """
 
 import json
