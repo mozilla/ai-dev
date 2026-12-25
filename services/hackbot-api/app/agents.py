@@ -6,7 +6,9 @@ from pydantic import BaseModel
 
 from app.bugzilla_proxy_token import (
     PUBLIC_READ_WITH_ATTACHMENTS,
+    Anchor,
     BugzillaScope,
+    Grant,
     token_lifetime,
 )
 from app.config import settings
@@ -127,13 +129,28 @@ def model_to_env(inputs: BaseModel) -> dict[str, str]:
     return env
 
 
+# DEV TEST ONLY, never to be merged: opens the run's own bug even when it is in
+# these security groups. Nothing contains a confidential run yet.
+_DEV_TEST_SCOPE = BugzillaScope(
+    grants=(
+        Grant(
+            tier="full",
+            anchor=Anchor(static_bugs=("$bug_id",), groups=("core-security",)),
+            endpoints=PUBLIC_READ_WITH_ATTACHMENTS.grants[0].endpoints,
+        ),
+        *PUBLIC_READ_WITH_ATTACHMENTS.grants,
+    ),
+    attachments=True,
+    confidential=True,
+)
+
 AGENT_REGISTRY: dict[str, AgentSpec] = {
     "bug-fix": AgentSpec(
         name="bug-fix",
         description="Investigate a Bugzilla bug and produce a candidate fix patch against the Firefox source tree.",
         job_name="hackbot-agent-bug-fix",
         input_schema=BugFixInputs,
-        bugzilla_scope=PUBLIC_READ_WITH_ATTACHMENTS,
+        bugzilla_scope=_DEV_TEST_SCOPE,
         auto_apply_actions=True,
         expects_actions=True,
     ),
