@@ -38,7 +38,7 @@ def claims(scope: dict, **overrides) -> dict:
         "sub": "run:abc",
         "jti": "t1",
         "agent": "frontend-triage",
-        "requested_by": "someone@mozilla.com",
+        "account_id": 42,
         "bugzilla": scope,
     }
     base.update(overrides)
@@ -204,7 +204,7 @@ class TestVerifier:
     def test_a_well_formed_token_verifies(self, settings, mint, public_scope):
         scope = TokenVerifier(settings).verify(mint(public_scope))
         assert scope.agent == "frontend-triage"
-        assert scope.requested_by == "someone@mozilla.com"
+        assert scope.account_id == 42
 
     def test_no_token_is_refused(self, settings):
         with pytest.raises(TokenError, match="no token"):

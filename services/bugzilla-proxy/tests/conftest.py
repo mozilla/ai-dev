@@ -114,7 +114,7 @@ def mint(keypair):
             "iat": 1_700_000_000,
             "exp": 4_000_000_000,
             "agent": "frontend-triage",
-            "requested_by": "someone@mozilla.com",
+            "account_id": 42,
             "bugzilla": scope,
         }
         claims.update(overrides)

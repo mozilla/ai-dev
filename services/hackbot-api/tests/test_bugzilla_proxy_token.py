@@ -47,14 +47,14 @@ class TestMint:
             agent="frontend-triage",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by="someone@mozilla.com",
+            account_id=42,
         )
         claims = decode(token)
         assert claims["sub"] == "run:abc"
         assert claims["aud"] == bugzilla_proxy_token.TOKEN_AUDIENCE
         assert claims["iss"] == SERVICE_ACCOUNT
         assert claims["agent"] == "frontend-triage"
-        assert claims["requested_by"] == "someone@mozilla.com"
+        assert claims["account_id"] == 42
 
     def test_the_token_outlives_the_job(self, signing_account, fake_iam):
         claims = decode(
@@ -64,7 +64,7 @@ class TestMint:
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
         )
         lifetime = claims["exp"] - claims["iat"]
@@ -79,7 +79,7 @@ class TestMint:
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
         )
         assert claims["exp"] - claims["iat"] == (
@@ -95,7 +95,7 @@ class TestMint:
                     agent="a",
                     scope=PUBLIC_READ_SCOPE,
                     inputs=Inputs(),
-                    requested_by=None,
+                    account_id=None,
                 )
             )["jti"]
 
@@ -109,7 +109,7 @@ class TestMint:
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
         )["bugzilla"]
         assert claim["read_only"] is True
@@ -142,7 +142,7 @@ class TestScopeTemplates:
                 agent="a",
                 scope=scope,
                 inputs=Inputs(bug_id=1899123),
-                requested_by=None,
+                account_id=None,
             )
         )["bugzilla"]
         assert claim["grants"][0]["anchor"]["static_bugs"] == [1899123]
@@ -167,7 +167,7 @@ class TestScopeTemplates:
                 agent="a",
                 scope=scope,
                 inputs=Inputs(bug_id=None),
-                requested_by=None,
+                account_id=None,
             )
 
     def test_the_template_is_not_mutated_between_runs(self, signing_account, fake_iam):
@@ -188,7 +188,7 @@ class TestScopeTemplates:
                     agent="a",
                     scope=scope,
                     inputs=Inputs(bug_id=bug_id),
-                    requested_by=None,
+                    account_id=None,
                 )
             )["bugzilla"]
             assert claim["grants"][0]["anchor"]["static_bugs"] == [bug_id]
@@ -204,7 +204,7 @@ class TestBrokerEnv:
                 agent="a",
                 scope=None,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
             == {}
         )
@@ -218,7 +218,7 @@ class TestBrokerEnv:
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
             == {}
         )
@@ -243,7 +243,7 @@ class TestBrokerEnv:
                 agent="a",
                 scope=confidential,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
 
     def test_a_configured_deployment_emits_the_token(self, signing_account, fake_iam):
@@ -253,7 +253,7 @@ class TestBrokerEnv:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         assert env["BUGZILLA_PROXY_URL"] == PROXY_URL
         assert decode(env["BUGZILLA_PROXY_TOKEN"])["sub"] == "run:abc"
@@ -366,7 +366,7 @@ class TestServiceAccountSigning:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         assert token.endswith(".iam")
         assert (
@@ -381,7 +381,7 @@ class TestServiceAccountSigning:
             agent="frontend-triage",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by="someone@mozilla.com",
+            account_id=42,
         )
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["sub"] == "run:abc"
@@ -396,7 +396,7 @@ class TestServiceAccountSigning:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["iss"] == SERVICE_ACCOUNT
@@ -414,7 +414,7 @@ class TestLifetimeCeiling:
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
                 inputs=Inputs(),
-                requested_by=None,
+                account_id=None,
             )
         assert "request" not in fake_iam
 
@@ -462,7 +462,7 @@ class TestNotAGoogleCredential:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         claims = json.loads(fake_iam["request"]["payload"])
         assert claims["sub"] == "run:abc"
@@ -476,7 +476,7 @@ class TestNotAGoogleCredential:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         assert "scope" not in json.loads(fake_iam["request"]["payload"])
 
@@ -487,7 +487,7 @@ class TestNotAGoogleCredential:
             agent="a",
             scope=PUBLIC_READ_SCOPE,
             inputs=Inputs(),
-            requested_by=None,
+            account_id=None,
         )
         aud = json.loads(fake_iam["request"]["payload"])["aud"]
         assert aud == bugzilla_proxy_token.TOKEN_AUDIENCE

@@ -242,7 +242,7 @@ def mint(
     agent: str,
     scope: BugzillaScope,
     inputs: Any,
-    requested_by: str | None,
+    account_id: int | None,
     timeout_seconds: int,
 ) -> str:
     """Build and sign this run's token.
@@ -266,7 +266,7 @@ def mint(
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
         "agent": agent,
-        "requested_by": requested_by,
+        "account_id": account_id,
         # Never name this claim `scope`: Google's OAuth exchange requires one, and
         # its absence helps keep this token from being a Google credential.
         "bugzilla": scope.resolve(inputs),
@@ -281,7 +281,7 @@ def broker_env_for(
     agent: str,
     scope: BugzillaScope | None,
     inputs: Any,
-    requested_by: str | None,
+    account_id: int | None,
     timeout_seconds: int,
 ) -> dict[str, str]:
     """The broker container's per-run environment, or empty.
@@ -308,7 +308,7 @@ def broker_env_for(
         agent=agent,
         scope=scope,
         inputs=inputs,
-        requested_by=requested_by,
+        account_id=account_id,
         timeout_seconds=timeout_seconds,
     )
     return {

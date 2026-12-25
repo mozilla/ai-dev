@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from app import batch, bugzilla_proxy_token, gcs, jobs, registry
+from app.accounts import get_account_id
 from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
 from app.database.models import Account
@@ -308,6 +309,20 @@ def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch):
 
     _create(client)
     assert seen == {"mint": 2 * 60 * 60, "execution": 2 * 60 * 60}
+
+
+def test_the_bugzilla_token_names_the_account_of_the_run(client, db, monkeypatch):
+    seen = {}
+
+    def capture(**kwargs):
+        seen["account_id"] = kwargs["account_id"]
+        return {}
+
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", capture)
+    # Webhook callers name an account and send no email.
+    client.app.dependency_overrides[get_account_id] = lambda: 42
+    _create(client)
+    assert seen == {"account_id": 42}
 
 
 def test_a_run_whose_token_cannot_be_minted_is_failed_not_left_pending(

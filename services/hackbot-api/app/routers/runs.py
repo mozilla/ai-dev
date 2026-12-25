@@ -294,7 +294,7 @@ async def create_run(
             agent=agent.name,
             scope=agent.bugzilla_scope,
             inputs=inputs,
-            requested_by=on_behalf_of,
+            account_id=account_id,
             timeout_seconds=timeout,
         )
         if batch_spec is not None:

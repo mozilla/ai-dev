@@ -57,7 +57,7 @@ its own.
 - Drops comments and attachments marked `is_private` (or missing the field)
   unless the grant serving the bug is cleared for private data, and changes to
   such attachments from a bug's history.
-- Logs every decision with the run, agent and requester behind it.
+- Logs every decision with the run, agent and hackbot-api account behind it.
 
 ## What it does not do yet
 

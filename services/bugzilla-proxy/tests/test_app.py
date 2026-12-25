@@ -272,6 +272,7 @@ class TestSearchAudit:
             client.get(f"/rest/bug?{query}", headers=auth(mint(public_scope)))
         [line] = caplog.messages
         assert line.startswith("audit search run=")
+        assert " account_id=42 " in line
         assert line.endswith(f" ids=100 denied=101 query={query}")
 
 

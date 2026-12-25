@@ -306,7 +306,7 @@ class Scope:
     run_id: str
     agent: str
     jti: str
-    requested_by: str | None = None
+    account_id: int | None = None
     read_only: bool = True
     confidential: bool = False
     attachments: bool = False

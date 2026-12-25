@@ -194,7 +194,7 @@ def parse_scope(claims: Mapping[str, Any]) -> Scope:
         run_id=run_id,
         agent=str(claims.get("agent") or ""),
         jti=jti,
-        requested_by=claims.get("requested_by") or None,
+        account_id=claims.get("account_id") or None,
         read_only=True,
         confidential=confidential,
         attachments=_flag(claim, "attachments", default=False),

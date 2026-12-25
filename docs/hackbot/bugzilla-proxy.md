@@ -83,7 +83,7 @@ The proxy verifies and holds no per-run state: the token is the entire policy.
   "jti": "...",
   "exp": "<the run's execution timeout + grace>",
   "agent": "security-dedup",
-  "requested_by": "someone@mozilla.com",
+  "account_id": 42,
   "bugzilla": {
     "read_only": true,
     "confidential": true,

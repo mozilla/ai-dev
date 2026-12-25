@@ -133,11 +133,11 @@ def audit(scope: Scope, event: str, **fields: Any) -> None:
     # The `audit` prefix is what separates the access trail from ordinary
     # logging; the service name is already on every line as the logger name.
     log.info(
-        "audit %s run=%s agent=%s requested_by=%s %s",
+        "audit %s run=%s agent=%s account_id=%s %s",
         event,
         scope.run_id,
         scope.agent,
-        scope.requested_by or "-",
+        scope.account_id or "-",
         " ".join(f"{k}={v}" for k, v in fields.items()),
     )
 
