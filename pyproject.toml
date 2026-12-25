@@ -188,7 +188,6 @@ ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
 "**/tests/**" = ["ANN"]
 # ANN: directories not annotated yet, including the ANN entries above; tracked in #7782.
 # Remove "ANN" once a directory is clean.
-"agents/autowebcompat-diagnosis/**" = ["ANN"]
 "agents/autowebcompat-etp/**" = ["ANN"]
 "agents/autowebcompat-intervention/**" = ["ANN"]
 "agents/autowebcompat-repro/**" = ["ANN"]
