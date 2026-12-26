@@ -4,7 +4,14 @@
 
 ```mermaid
 flowchart TB
-  triggers["UI, Bugzilla, Phabricator,<br/>Slack, CI listener, BugBot"]
+  subgraph triggers["Triggers"]
+    ui["UI"]
+    bugzilla["Bugzilla"]
+    phabricator["Phabricator"]
+    slack["Slack"]
+    ci["CI listener"]
+    bugbot["BugBot"]
+  end
   api["hackbot-api"]
   database[("Database")]
   subgraph execution["Execution"]
