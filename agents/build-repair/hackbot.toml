@@ -7,9 +7,8 @@ checkout_path = "/workspace/firefox"
 enabled = true
 objdir = "objdir-build-repair"
 
-# Infrastructure this agent runs on, applied by Terraform. Changing anything here
-# changes the agent's shape and goes through an infra PR; the image ships on
-# its own.
+# Infrastructure this agent runs on, applied by Terraform. It ships with the
+# agent's next release, along with its image.
 [[deploy.runner]]
 name = "default"
 runtime = "cloud_run_job"

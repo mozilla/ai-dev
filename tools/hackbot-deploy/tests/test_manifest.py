@@ -1,28 +1,15 @@
-import json
 from pathlib import Path
 
 import pytest
 from hackbot_deploy import manifest
-from hackbot_deploy.manifest import (
-    MAX_COMPATIBLE,
-    Change,
-    build_manifest,
-    classify,
-    config_hash,
-)
-from hackbot_deploy.schema import DeployConfig, resource_stem
+from hackbot_deploy.schema import DeployConfig, config_hash, resource_stem
 from pydantic import ValidationError
-
-# What regenerating webservices-infra's original agents.json in version 2 gives.
-FIXTURE = Path(__file__).parent / "fixtures" / "agents-v2.json"
 
 JOB = {"name": "default", "runtime": "cloud_run_job", "cpu": "6", "memory": "24Gi"}
 BATCH = {"name": "android", "runtime": "cloud_batch", "machine_type": "n2-standard-8"}
 
-# Secrets a shape may hand the agent and the broker (schema.py's limits).
+# A secret a shape may hand the agent (schema.py's limits).
 AGENT_SECRET = "wandb-api-key"  # pragma: allowlist secret
-BROKER_SECRET = "bugzilla-unprivileged-api-key"  # pragma: allowlist secret
-OTHER_BROKER_SECRET = "phabricator-unprivileged-api-key"  # pragma: allowlist secret
 
 TOML = '[[deploy.runner]]\nname = "default"\nruntime = "cloud_run_job"\ncpu = "1"\n'
 
@@ -35,37 +22,6 @@ def config(
     if secret_env is not None:
         table["secret_env"] = secret_env
     return DeployConfig.model_validate(table)
-
-
-def fixture_configs() -> dict[str, DeployConfig]:
-    # The [deploy] tables the fixture was written for, kept here so adding or
-    # retuning an agent under agents/ doesn't break the byte-for-byte check.
-    broker = {"cpu": "1", "memory": "512Mi"}
-    return {
-        "autowebcompat-diagnosis": config(timeout_seconds=7200, broker=broker),
-        "autowebcompat-repro": config(timeout_seconds=7200, broker=broker),
-        "bug-fix": config(
-            timeout_seconds=7200, workspace={"size": "40Gi"}, broker=broker
-        ),
-        "build-repair": config(timeout_seconds=7200, broker=broker),
-        "frontend-triage": config(timeout_seconds=7200, broker=broker),
-        "test-plan-generator": config(timeout_seconds=7200),
-        "test-repair": config(timeout_seconds=7200),
-    }
-
-
-def test_reproduces_the_infra_manifest_byte_for_byte() -> None:
-    previous = json.loads(FIXTURE.read_text())
-    generated, changes = build_manifest(fixture_configs(), previous)
-
-    assert manifest.dumps(generated) == FIXTURE.read_text()
-    assert set(changes.values()) == {Change.UNCHANGED}
-
-
-def test_a_version_1_manifest_is_refused() -> None:
-    previous = {"schema_version": 1, "agents": {}}
-    with pytest.raises(manifest.ManifestError, match="schema_version 1; expected 2"):
-        build_manifest(fixture_configs(), previous)
 
 
 def test_agents_without_a_deploy_table_are_left_out(tmp_path: Path) -> None:
@@ -135,171 +91,25 @@ def test_the_hash_includes_the_agent_name() -> None:
     assert config_hash("one", entry) != config_hash("other", entry)
 
 
+def test_the_hash_never_changes() -> None:
+    # Images and deployment records already carry these hashes, so what this
+    # shape hashed to when the first ones were built must stay the same.
+    entry = config(
+        timeout_seconds=7200, broker={"cpu": "1", "memory": "512Mi"}
+    ).manifest_entry()
+    assert config_hash("build-repair", entry) == "bac6c569bdff95f7"
+
+
+def test_the_hash_ignores_key_order() -> None:
+    entry = config(secret_env={"B": AGENT_SECRET, "A": AGENT_SECRET}).manifest_entry()
+    reordered = dict(reversed(list(entry.items())))
+    assert config_hash("a", entry) == config_hash("a", reordered)
+
+
 def test_an_empty_table_hashes_like_a_missing_one() -> None:
     assert config_hash("a", config().manifest_entry()) == config_hash(
         "a", config(secret_env={}).manifest_entry()
     )
-
-
-def test_the_hash_ignores_bookkeeping_and_key_order() -> None:
-    entry = config(secret_env={"B": AGENT_SECRET, "A": AGENT_SECRET}).manifest_entry()
-    reordered = {
-        **dict(reversed(list(entry.items()))),
-        "config_hash": "x",
-        "compatible": ["y"],
-    }
-    assert config_hash("a", entry) == config_hash("a", reordered)
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "expected"),
-    [
-        ({}, {"cpu": "8", "memory": "32Gi"}, Change.EXPAND),
-        ({}, {"timeout_seconds": 3600}, Change.EXPAND),
-        ({}, {"secret_env": {"NEW": AGENT_SECRET}}, Change.EXPAND),
-        (
-            {"secret_env": {"A": AGENT_SECRET}},
-            {"secret_env": {"A": AGENT_SECRET, "B": AGENT_SECRET}},
-            Change.EXPAND,
-        ),
-        ({}, {"workspace": {"size": "40Gi"}}, Change.EXPAND),
-        ({"secret_env": {"KEY": AGENT_SECRET}}, {}, Change.CONTRACT),
-        # The secret moved to another variable.
-        (
-            {"secret_env": {"KEY": AGENT_SECRET}},
-            {"secret_env": {"OTHER": AGENT_SECRET}},
-            Change.CONTRACT,
-        ),
-        ({"workspace": {"size": "40Gi"}}, {}, Change.CONTRACT),
-        # A broker either way changes the container set.
-        ({}, {"broker": {}}, Change.CONTRACT),
-        ({"broker": {}}, {}, Change.CONTRACT),
-        (
-            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
-            {"broker": {}},
-            Change.CONTRACT,
-        ),
-        # The same variable pointed at another secret.
-        (
-            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
-            {"broker": {"secret_env": {"KEY": OTHER_BROKER_SECRET}}},
-            Change.CONTRACT,
-        ),
-        (
-            {"broker": {}},
-            {"broker": {"secret_env": {"KEY": BROKER_SECRET}}},
-            Change.EXPAND,
-        ),
-        ({"broker": {}}, {"broker": {"cpu": "2", "memory": "4Gi"}}, Change.EXPAND),
-    ],
-)
-def test_classify(before: dict, after: dict, expected: Change) -> None:
-    assert (
-        classify(config(**before).manifest_entry(), config(**after).manifest_entry())
-        is expected
-    )
-
-
-def test_classify_treats_a_runtime_change_as_a_contract() -> None:
-    entry = config().manifest_entry()
-    batch = {**entry, "runner": [{**entry["runner"][0], "runtime": "cloud_batch"}]}
-    assert classify(batch, entry) is Change.CONTRACT
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "expected"),
-    [
-        # Adding a runner leaves the old ones as they were.
-        ((), (BATCH,), Change.EXPAND),
-        ((BATCH,), (), Change.CONTRACT),
-        ((BATCH,), ({**BATCH, "machine_type": "n2-standard-16"},), Change.EXPAND),
-        ((BATCH,), ({**BATCH, "timeout_seconds": 10800},), Change.EXPAND),
-        ((BATCH,), ({**BATCH, "nested_virtualization": True},), Change.EXPAND),
-        (({**BATCH, "nested_virtualization": True},), (BATCH,), Change.CONTRACT),
-        ((BATCH,), ({**BATCH, "broker": {}},), Change.CONTRACT),
-        (
-            ({**BATCH, "broker": {}},),
-            ({**BATCH, "broker": {"secret_env": {"KEY": BROKER_SECRET}}},),
-            Change.EXPAND,
-        ),
-        ((BATCH,), ({**BATCH, "name": "kvm"},), Change.CONTRACT),  # a rename
-        # The agent's first broker, even on a new runner: older builds have
-        # no broker image to roll back to.
-        ((), ({**BATCH, "broker": {}},), Change.CONTRACT),
-        # Its last broker going away, with the runner that had it.
-        (({**BATCH, "broker": {}},), (), Change.CONTRACT),
-    ],
-)
-def test_classify_runners(before: tuple, after: tuple, expected: Change) -> None:
-    assert (
-        classify(
-            config(runners=before).manifest_entry(),
-            config(runners=after).manifest_entry(),
-        )
-        is expected
-    )
-
-
-def test_classify_a_new_runner_with_a_broker_the_agent_already_has() -> None:
-    before = config(broker={}).manifest_entry()
-    after = config(broker={}, runners=({**BATCH, "broker": {}},)).manifest_entry()
-    assert classify(before, after) is Change.EXPAND
-
-
-def test_any_runners_broker_needs_a_broker_image() -> None:
-    entry = config(runners=({**BATCH, "broker": {}},)).manifest_entry()
-    assert manifest.required_containers(entry) == {"agent", "broker"}
-    assert manifest.required_containers(config().manifest_entry()) == {"agent"}
-
-
-def _regenerate(previous: dict, cfg: DeployConfig) -> tuple[dict, Change]:
-    generated, changes = build_manifest({"a": cfg}, previous)
-    return generated["agents"]["a"], changes["a"]
-
-
-def test_compatible_through_add_expand_unchanged_and_contract() -> None:
-    first, _ = build_manifest({"a": config()})
-    h1 = first["agents"]["a"]["config_hash"]
-    assert first["agents"]["a"]["compatible"] == [h1]
-
-    expanded, change = _regenerate(first, config(cpu="8", memory="32Gi"))
-    assert change is Change.EXPAND
-    assert expanded["compatible"] == [h1, expanded["config_hash"]]
-
-    second = {**first, "agents": {"a": expanded}}
-    unchanged, change = _regenerate(second, config(cpu="8", memory="32Gi"))
-    assert change is Change.UNCHANGED
-    assert unchanged["compatible"] == expanded["compatible"]
-
-    contracted, change = _regenerate(second, config(cpu="8", memory="32Gi", broker={}))
-    assert change is Change.CONTRACT
-    assert contracted["compatible"] == [contracted["config_hash"]]
-
-
-def test_compatible_is_capped() -> None:
-    current, _ = build_manifest({"a": config()})
-    for minutes in range(1, MAX_COMPATIBLE + 5):
-        entry, _ = _regenerate(current, config(timeout_seconds=60 * minutes))
-        current = {**current, "agents": {"a": entry}}
-    compatible = current["agents"]["a"]["compatible"]
-    assert len(compatible) == MAX_COMPATIBLE
-    assert compatible[-1] == current["agents"]["a"]["config_hash"]
-
-
-def test_removed_agents_are_reported() -> None:
-    previous, _ = build_manifest({"a": config(), "b": config()})
-    generated, changes = build_manifest({"a": config()}, previous)
-    assert list(generated["agents"]) == ["a"]
-    assert changes["b"] is Change.REMOVED
-
-
-def test_a_previous_manifest_of_another_schema_version_is_refused() -> None:
-    with pytest.raises(manifest.ManifestError, match="schema_version"):
-        build_manifest({"a": config()}, {"schema_version": 3, "agents": {}})
-
-
-def test_dumps_escapes_non_ascii_like_the_infra_hook() -> None:
-    assert "h\\u00e9llo" in manifest.dumps({"greeting": "héllo"})
 
 
 def test_package_versions(tmp_path: Path) -> None:

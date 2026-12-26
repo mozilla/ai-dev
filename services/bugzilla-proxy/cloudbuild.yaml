@@ -69,7 +69,7 @@ steps:
         docker push "$$image"
         docker inspect --format='{{index .RepoDigests 0}}' "$$image" > /workspace/bugzilla-proxy.digest
 
-  # Services have no shape gate: their infrastructure is written by hand in
+  # Services have no shape: their infrastructure is written by hand in
   # webservices-infra and changes there first.
   - id: Release
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim

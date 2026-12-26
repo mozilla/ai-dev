@@ -13,8 +13,8 @@ says what it is: ``agents/<name>`` (an agent's runners, from its ``[deploy]``
 table) or ``services/<name>`` (a Cloud Run service, with its own
 ``cloudbuild.yaml``).
 
-An agent's record also carries its *shape*: its ``[deploy]`` table as
-agents.json has it (``runner`` and ``secret_env``, nothing else). Terraform
+An agent's record also carries its *shape*: its ``[deploy]`` table in
+canonical form (``runner`` and ``secret_env``, nothing else). Terraform
 builds the agent's runners from it and puts the agent's images on the Cloud
 Run Job of every ``cloud_run_job`` runner; a ``cloud_batch`` runner has no
 lasting resource, and the API starts each Batch job from the images in the
@@ -24,15 +24,7 @@ agent image carries the ``config_hash`` of the shape it was built for (the
 images and shape in a record always belong together. Each history entry keeps
 its shape, so a rollback restores the shape with the images.
 
-The gate, for agents, only while Terraform still reads agents.json and
-publishes the shape it applied (``applied.json``). A forward deploy needs the
-image's hash to match the applied one; otherwise the image would land on
-infrastructure it wasn't built for, so the deploy waits for the infra PR to be
-applied. A rollback needs the image's hash to be in ``compatible``, the shapes
-the current infrastructure can still run. Without ``applied.json`` there is no
-gate: Terraform takes the shape from the record.
-
-The API and UI have no gate. Their infrastructure is written by hand in
+Services have no shape. Their infrastructure is written by hand in
 webservices-infra and changes there first, so an infra change that new code
 depends on is simply applied before the code ships.
 
@@ -126,13 +118,6 @@ ENVIRONMENTS = {
 
 class DeployError(Exception):
     """The deploy can't go ahead, and won't until something is fixed."""
-
-
-class WaitingForInfra(DeployError):
-    """The image's shape isn't applied in this environment yet.
-
-    Not a failure: the deploy can be rerun once the infra PR is applied.
-    """
 
 
 @dataclass
@@ -230,7 +215,7 @@ def _summary(record: dict[str, Any]) -> dict[str, Any]:
 
 
 # A rollback that took images would skip the stale-build check and put any
-# compatible image on an environment without going through a deploy.
+# image on an environment without going through a deploy.
 _ROLLBACK_WITH_IMAGES = (
     "a rollback only goes back through the recorded deployments and takes no "
     "images; deploy a specific image with deploy"
@@ -338,20 +323,6 @@ def _ship(
 # --- Agents ------------------------------------------------------------------
 
 
-def _applied(cloud: Cloud, env: Environment, agent: str) -> dict[str, Any] | None:
-    """The agent's entry in applied.json, or None once Terraform no longer writes it.
-
-    While applied.json exists, an agent missing from it isn't applied yet.
-    """
-    stored = cloud.read_object(env.registry_bucket, "applied.json")
-    if stored is None:
-        return None
-    agents = json.loads(stored.data)["agents"]
-    if agent not in agents:
-        raise WaitingForInfra(f"{agent} isn't applied in {env.name} yet")
-    return agents[agent]
-
-
 def check_shape(agent: str, shape: dict[str, Any]) -> None:
     """Refuse a shape that isn't exactly what a valid ``[deploy]`` table produces.
 
@@ -363,9 +334,7 @@ def check_shape(agent: str, shape: dict[str, Any]) -> None:
     except ValidationError as exc:
         raise DeployError(f"{agent}: not a valid shape\n{exc}") from exc
     if config.manifest_entry() != shape:
-        raise DeployError(
-            f"{agent}: the shape isn't in canonical form (as agents.json has it)"
-        )
+        raise DeployError(f"{agent}: the shape isn't in canonical form")
 
 
 def _image_hash(cloud: Cloud, images: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -414,7 +383,7 @@ def deploy_agent(
 
     ``images`` maps container name to image digest: ``agent``, plus ``broker``
     for agents with a broker on any runner. ``shape`` is the agent's
-    ``[deploy]`` table as agents.json has it; the images must have been built
+    ``[deploy]`` table in canonical form; the images must have been built
     for it. With ``rollback``, leave both out to go back to the deployment
     before the current one, images and shape.
     """
@@ -422,7 +391,6 @@ def deploy_agent(
         raise DeployError(_ROLLBACK_WITH_IMAGES)
     key = f"{AGENTS}/{agent}"
     current, generation = _read_record(cloud, env, key)
-    applied = _applied(cloud, env, agent)
 
     if rollback:
         target = _rollback_target(current, key, env)
@@ -434,14 +402,7 @@ def deploy_agent(
 
     image_hash, labels = _image_hash(cloud, images)
 
-    if shape is not None:
-        check_shape(agent, shape)
-        if config_hash(agent, shape) != image_hash:
-            raise DeployError(
-                f"{agent}: the image was built for shape {image_hash}, "
-                f"not the {config_hash(agent, shape)} it would be recorded with"
-            )
-    elif applied is None:
+    if shape is None:
         # Terraform builds the agent from the record's shape, so a record
         # without one would leave it nothing to build.
         if rollback:
@@ -453,30 +414,20 @@ def deploy_agent(
             f"{agent} in {env.name}: no shape given; Terraform builds the agent from its record's shape"
         )
 
-    if applied is not None:
-        if rollback:
-            if image_hash not in applied["compatible"]:
-                raise DeployError(
-                    f"can't roll {agent} back in {env.name}: the image was built for {image_hash}, "
-                    f"and the applied infrastructure only runs {applied['compatible']} (a contract cut it off)"
-                )
-        elif image_hash != applied["applied"]:
-            raise WaitingForInfra(
-                f"{agent} in {env.name}: the image was built for shape {image_hash}, but {applied['applied']} is applied. "
-                "Deploy again once the infra PR for this change is applied."
-            )
+    check_shape(agent, shape)
+    if config_hash(agent, shape) != image_hash:
+        raise DeployError(
+            f"{agent}: the image was built for shape {image_hash}, "
+            f"not the {config_hash(agent, shape)} it would be recorded with"
+        )
 
-    runners = shape["runner"] if shape is not None else applied["runner"]  # type: ignore[index]
+    runners = shape["runner"]
     required = _required_containers(runners)
     if set(images) != required:
         raise DeployError(
             f"{agent} runs containers {sorted(required)}, but images were given for {sorted(images)}"
         )
-    if (
-        current
-        and current.get("images") == images
-        and (shape is None or current.get("shape") == shape)
-    ):
+    if current and current.get("images") == images and current.get("shape") == shape:
         return Result(key, env.name, "unchanged", images, image_hash, current)
     _refuse_stale(
         current, labels.get(LABEL_CREATED), agent, env, rollback=rollback, force=force
@@ -499,68 +450,6 @@ def deploy_agent(
         actor=actor,
         request=request,
     )
-
-
-def backfill_shapes(
-    cloud: Cloud,
-    env: Environment,
-    shapes: dict[str, dict[str, Any]],
-    *,
-    dry_run: bool = False,
-) -> list[str]:
-    """Add a shape to every agent record in ``env`` written before records had one.
-
-    One-off, for the move to Terraform reading shapes from records. ``shapes``
-    are the agents' shapes from the repository. A record, or a history entry,
-    gets one only if its ``config_hash`` is that shape's hash, so it is the
-    shape its images were built for; the rest are reported and left alone.
-    Returns a line per agent saying what happened.
-    """
-    report = []
-    for agent, shape in sorted(shapes.items()):
-        key = f"{AGENTS}/{agent}"
-        record, generation = _read_record(cloud, env, key)
-        if record is None:
-            report.append(f"{key}: no record in {env.name}")
-            continue
-        digest = config_hash(agent, shape)
-        notes, changed = [], False
-        if "shape" in record:
-            notes.append("has a shape")
-        elif record.get("config_hash") == digest:
-            record["shape"] = shape
-            notes.append("shape added")
-            changed = True
-        else:
-            notes.append(
-                f"skipped: runs shape {record.get('config_hash')}, the repository has {digest}"
-            )
-        filled = missing = 0
-        for entry in record.get("history", []):
-            if "shape" in entry:
-                continue
-            if entry.get("config_hash") == digest:
-                entry["shape"] = shape
-                filled += 1
-                changed = True
-            else:
-                missing += 1
-        if filled:
-            notes.append(f"{filled} history entries filled")
-        if missing:
-            notes.append(
-                f"{missing} history entries left without (can't be rolled back to)"
-            )
-        if changed and not dry_run:
-            cloud.write_object(
-                env.registry_bucket,
-                f"deployments/{key}.json",
-                (json.dumps(record, indent=2) + "\n").encode(),
-                if_generation_match=generation,
-            )
-        prefix = "would be " if dry_run and changed else ""
-        report.append(f"{key}: {prefix}{'; '.join(notes)}")
-    return report
 
 
 # --- The API and UI ----------------------------------------------------------

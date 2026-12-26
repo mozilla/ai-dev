@@ -26,8 +26,6 @@ async def test_a_runner_is_found_in_the_records_shape(objects):
         "images": {"agent": "a"},
         "shape": {"runner": RUNNERS},
     }
-    # applied.json is ignored once the record has a shape.
-    objects["applied.json"] = {"agents": {"bug-fix": {"runner": []}}}
     assert (await registry.deployed_runner("bug-fix", "android"))["runtime"] == (
         "cloud_batch"
     )
@@ -35,21 +33,7 @@ async def test_a_runner_is_found_in_the_records_shape(objects):
     assert await registry.deployed_runner("other", "default") is None
 
 
-async def test_a_record_without_a_shape_falls_back_to_applied_json(objects):
-    objects["deployments/agents/bug-fix.json"] = {"images": {"agent": "a"}}
-    objects["applied.json"] = {"agents": {"bug-fix": {"runner": RUNNERS}}}
-    assert (await registry.deployed_runner("bug-fix", "android"))["runtime"] == (
-        "cloud_batch"
-    )
-
-
-async def test_a_record_without_a_shape_or_applied_json_has_no_runners(objects):
-    objects["deployments/agents/bug-fix.json"] = {"images": {"agent": "a"}}
-    assert await registry.deployed_runner("bug-fix", "android") is None
-
-
 async def test_an_agent_without_a_record_is_not_deployed(objects):
-    objects["applied.json"] = {"agents": {"bug-fix": {"runner": RUNNERS}}}
     assert await registry.deployed_runner("bug-fix", "android") is None
     assert await registry.deployed_images("bug-fix") is None
 

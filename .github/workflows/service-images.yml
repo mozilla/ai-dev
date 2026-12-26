@@ -5,8 +5,8 @@ name: Service images
 # don't trigger it: the Taskcluster tests already install them on the Python
 # version the images use, so only a Dockerfile change can move the images
 # onto an untested one.
-# Builds only; nothing is pushed. The build context is the repo root, as in
-# services/cloudbuild.yaml.
+# Builds only; nothing is pushed. The build context is the repo root, as in the
+# release builds (services/*/cloudbuild.yaml).
 on:
   pull_request:
     paths:

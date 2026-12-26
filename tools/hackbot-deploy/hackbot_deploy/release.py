@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from hackbot_deploy import deploy, manifest
+from hackbot_deploy.schema import config_hash as hash_shape
 
 # dev/agents/<agent> or dev/services/<service>, with an optional /<anything>.
 _DEV_BRANCH = re.compile(
@@ -111,7 +112,7 @@ def plan(
             config = manifest.load_config(root / name / "hackbot.toml")
             if config is None:
                 raise deploy.DeployError(f"{name} has no [deploy] table")
-            config_hash = manifest.config_hash(short, config.manifest_entry())
+            config_hash = hash_shape(short, config.manifest_entry())
             has_broker = config.has_broker
         planned.append(Planned(name, version, previous, config_hash, has_broker))
     return planned
@@ -172,10 +173,6 @@ def run(
             else:
                 shape = agent_shape(root, short)
                 deploy.deploy_agent(cloud, short, env, images, shape=shape, **common)
-        except deploy.WaitingForInfra:
-            failed.append(
-                f"{item.name}: its shape isn't applied in {env.name}; apply the infra PR, then rerun"
-            )
         except (deploy.DeployError, manifest.ManifestError) as exc:
             failed.append(f"{item.name}: {exc}")
         else:

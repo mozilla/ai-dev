@@ -162,7 +162,7 @@ async def apply_run_actions(
     """Consumer of `run.completed`: record the run's actions, auto-apply if opted in.
 
     Named for what it does, not the event it consumes. The subscription feeding
-    this route is filtered to succeeded runs (see deploy-events.sh).
+    this route is filtered to succeeded runs (webservices-infra, events.tf).
     """
     body = await request.json()
     event = _decode_pubsub_push_body(body)
