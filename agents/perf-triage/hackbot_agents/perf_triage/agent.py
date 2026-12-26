@@ -24,7 +24,6 @@ from .hooks import (
     REPRO_TAG,
     REVIEW_FLAGS,
     add_comment_hook,
-    feedback_tags_hook,
     update_bug_hook,
     with_repro_tag,
 )
@@ -90,7 +89,6 @@ async def run_perf_triage(
     mode = preflight.write_mode(bug)
     existing = bug.get("cf_performance_impact")
     recorder.add_hook("bugzilla.add_comment", add_comment_hook(recorder, bug_id))
-    recorder.add_hook("bugzilla.add_comment", feedback_tags_hook)
     whiteboard = bug.get("whiteboard") or ""
 
     attachments = await fetch_attachments(bugzilla_mcp_server, bug_id)

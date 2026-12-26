@@ -138,8 +138,7 @@ use a key that cannot read private bugs or private comments.
    `auto_apply_requires_consent=True`; with `auto_apply_actions=False` every run waits
    for a person, and with `True` such runs apply with nobody in between.
 
-A comment carries no memory line. Its last line is the runtime's reaction footer, and
-the style limits skip that footer.
+A comment carries no memory line.
 
 ## Duplicate search
 

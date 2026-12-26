@@ -5,11 +5,10 @@ from agent_tools.registry import ToolError
 from hackbot_runtime.actions import ActionsRecorder, bugzilla
 
 
-async def test_add_comment_appends_footer():
+async def test_add_comment_records_the_text_without_a_footer():
     rec = ActionsRecorder()
-    await bugzilla.add_comment(rec, bug_id=1, text="Looks invalid.", reasoning="r")
-    text = rec.actions[0]["params"]["text"]
-    assert text == "Looks invalid.\n\n---\n\n" + bugzilla._COMMENT_FOOTER
+    await bugzilla.add_comment(rec, bug_id=1, text="Looks invalid.\n\n", reasoning="r")
+    assert rec.actions[0]["params"]["text"] == "Looks invalid."
     assert rec.actions[0]["params"]["is_private"] is False
 
 

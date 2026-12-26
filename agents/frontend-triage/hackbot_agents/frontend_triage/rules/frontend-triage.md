@@ -74,7 +74,7 @@ for a teammate who owns the code, not an explanation for a newcomer:
   reader will open it.
 
 **Two to four sentences in total**, counting the severity sentence and counting each fix
-step as a sentence. The footer the runtime appends does not count. `root_cause`,
+step as a sentence. The patch request added below the comment does not count. `root_cause`,
 `proposed_fix`, `target_files` and `relevant_tests` in the structured output carry the
 detail for the executor and have no length limit, so put depth there.
 

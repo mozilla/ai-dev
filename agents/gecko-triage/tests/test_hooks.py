@@ -15,7 +15,6 @@ from conftest import (
     KNOWN_META,
     LATER,
     NOW,
-    REACTION_FOOTER,
     _comment,
     _dupe_recorder,
     _duplicate_of_target,
@@ -89,24 +88,9 @@ def test_a_refused_comment_does_not_use_up_the_allowance():
     assert len(rec.actions) == 1
 
 
-def test_a_comment_without_the_runtime_trailer_is_left_alone():
+def test_a_plain_comment_is_recorded_unchanged():
     rec = _recorder()
     assert _comment(rec, text="Short note.")["params"]["text"] == "Short note."
-
-
-def test_the_style_limits_skip_the_runtime_trailer():
-    # The trailer has emoji and is not the agent's prose, so it is kept as it is.
-    rec = _recorder()
-    text = _comment(rec)["params"]["text"]
-    assert text == f"Short note.{REACTION_FOOTER}"
-    assert hooks.without_runtime_footer(text) == "Short note."
-
-
-def test_a_rule_line_in_the_agent_text_is_not_taken_for_the_footer():
-    # Only the exact runtime footer is left out; a "---" rule of the agent stays text.
-    text = "Analysis.\n\n---\n\nNext steps."
-    assert hooks.without_runtime_footer(text) == text
-    assert hooks.without_runtime_footer(text + REACTION_FOOTER) == text
 
 
 def test_the_full_hook_chain_rewrites_the_comment_in_order(tmp_path):
@@ -127,8 +111,6 @@ def test_the_full_hook_chain_rewrites_the_comment_in_order(tmp_path):
     assert "`Gone.cpp`" in text and SEARCHFOX_PLACEHOLDER not in text
     # The placeholder hook expanded the block.
     assert MOZREGRESSION_BLOCK in text and MOZREGRESSION_PLACEHOLDER not in text
-    # The runtime's reaction footer stays the last part, unchanged.
-    assert text.endswith(REACTION_FOOTER)
     # The refusals run too: a second comment is refused.
     with pytest.raises(ToolError):
         _comment(rec)

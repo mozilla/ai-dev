@@ -70,12 +70,6 @@ HERE = Path(__file__).resolve().parent
 # machine-consumable for downstream handoff (summary.json -> execution agent).
 _JSON_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 
-_FEEDBACK_TAGS = (
-    "If you want to categorize your feedback you can add one of the following "
-    "tags: ai-triage-{wrong-file, wrong-cause, hallucination, out-of-scope, "
-    "not-a-bug, wrong-fix, shallow-fix, wrong-severity}."
-)
-
 # Repeats the `bugzilla_webhook.bot_login` default in hackbot-api, which this agent
 # does not import; docs/hackbot/triggers.md covers what the needinfo starts.
 _PATCH_REQUEST = (
@@ -83,19 +77,19 @@ _PATCH_REQUEST = (
     "include any questions or directions as needed in your comment."
 )
 
+# Sets the patch request apart from the analysis. `notify.comment_from` cuts the Slack
+# copy of the comment at the last one, so the request stays out of Slack.
+PATCH_REQUEST_SEPARATOR = "\n\n---\n\n"
 
-def feedback_tags_hook(action: dict) -> None:
-    """Offer the feedback tags and the patch request below the runtime's footer.
 
-    The patch request takes a blank line: the comment is Markdown, where a lone
-    newline would fold it onto the end of the tag list.
-    """
+def patch_request_hook(action: dict) -> None:
+    """End the comment with the patch request, below a horizontal rule."""
     params = action.get("params")
     if not isinstance(params, dict):
         return
     text = params.get("text")
     if isinstance(text, str):
-        params["text"] = f"{text.rstrip()}\n{_FEEDBACK_TAGS}\n\n{_PATCH_REQUEST}"
+        params["text"] = f"{text.rstrip()}{PATCH_REQUEST_SEPARATOR}{_PATCH_REQUEST}"
 
 
 class SeverityAssessment(BaseModel):
@@ -671,7 +665,7 @@ async def run_frontend_triage(
         "bugzilla.add_comment",
         permalink_hook(permalink_prefix(searchfox_rev), source_repo.resolve()),
     )
-    actions_recorder.add_hook("bugzilla.add_comment", feedback_tags_hook)
+    actions_recorder.add_hook("bugzilla.add_comment", patch_request_hook)
 
     # Shares `loaded` with the hook above, so a component the agent pulls mid-run stops
     # the hook refusing a comment that cites it.
