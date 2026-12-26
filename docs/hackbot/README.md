@@ -1,84 +1,72 @@
 # Hackbot
 
-Hackbot is a platform for running **autonomous agents against Mozilla's engineering
-systems**: Firefox source, Bugzilla, Phabricator, Taskcluster CI, TestRail.
+Hackbot is Mozilla's platform for running **AI agents that help with engineering work**.
+Its agents fix bugs, triage reports, investigate CI failures, reproduce broken sites and
+write test plans, working with the systems we already use: Bugzilla, Phabricator, the
+Firefox source, CI, TestRail and Slack.
 
-An agent is a container that gets started with a small set of inputs, investigates
-something, and exits. It reports what it found, and — crucially — it does not change
-the outside world while it runs. It _records_ what it wants to change; the platform
-applies that afterwards. Everything else in the platform exists to make that shape
-work: start the container, give it what it needs, collect what it produced, apply
-what it proposed.
+## Choose your guide
 
-## The life of a run
+| You want to...                                                           | Start here                     |
+| ------------------------------------------------------------------------ | ------------------------------ |
+| **Use Hackbot**: ask an agent for help, or understand what it did        | [Usage](usage/README.md)       |
+| **Build an agent**: create one, or change how an existing one behaves    | [Agents](agents/README.md)     |
+| **Work on the platform**: maintain or contribute to what runs the agents | [Platform](platform/README.md) |
+
+Each guide stands on its own and is meant to be read in order the first time.
+
+## The idea in one minute
+
+An **agent** is a program that uses an AI model to do one kind of job. Each time it works,
+that is a **run**: it starts with a small set of inputs (often just a bug number),
+investigates, reports what it found, and stops.
 
 ```
-  trigger                control plane                 execution
-  ───────                ─────────────                 ─────────
-
-  hackbot-ui  ─┐
-  pulse-       ├──> hackbot-api ──> Cloud Run Job ──> ┌──────────┬─────────────┐
-   listener   ─┤    (validate,      (one execution    │  agent   │   broker    │
-  Phabricator ─┘     record Run,     per run)         │ (no      │ (holds keys,│
-   webhook           mint upload                      │  creds)  │  if needed) │
-                     policy)                          └────┬─────┴─────────────┘
-                          ▲                                │
-                          │                          artifacts +
-                    run finished                      summary.json
-                     (Pub/Sub)                             │
-                          │                                ▼
-                          └──────────────────────  GCS results bucket
-                          │
-                          ├─> finalize: read summary, list artifacts,
-                          │            set terminal status
-                          └─> apply recorded actions (Bugzilla comment,
-                                       Phabricator revision, Slack, ...)
+  someone asks,          an agent             Hackbot applies
+  or something     ──>   investigates   ──>   what it proposed   ──>   Bugzilla, Phabricator,
+  happens                (a run)              (its actions)            Slack, ...
 ```
 
-1. **Trigger.** Someone or something calls `POST /agents/{name}/runs` with inputs.
-2. **Dispatch.** hackbot-api validates the inputs, records a `Run`, mints a signed
-   upload policy scoped to that run, and starts one Cloud Run Job execution.
-3. **Run.** The runtime inside the container prepares what the agent declared it needs
-   (source checkout, Firefox build paths, model credentials), calls the agent's
-   `main()`, and writes `summary.json` plus artifacts to the results bucket.
-4. **Finalize.** A completion event brings the run to a terminal state and publishes
-   `run.completed`.
-5. **Apply.** The actions the agent recorded become real API calls — automatically for
-   opted-in agents, on demand from the UI otherwise.
+The important part is the third step. While it runs, an agent **doesn't comment, submit
+or land anything itself**. It records what it would like to do, such as posting a comment
+or submitting a patch, and Hackbot does it once the run has succeeded. Depending on the
+agent, that happens automatically or after a person approves it.
 
-## Where to read next
+These words mean the same thing in all three guides:
 
-| If you want to…                                            | Read                                   |
-| ---------------------------------------------------------- | -------------------------------------- |
-| Understand the components and why they're split that way   | [architecture.md](architecture.md)     |
-| Write or modify an agent                                   | [agents.md](agents.md)                 |
-| Know what the runtime hands your agent                     | [runtime.md](runtime.md)               |
-| Find a tool your agent can call, or add one                | [tools.md](tools.md)                   |
-| Understand how agents change the world (record-then-apply) | [actions.md](actions.md)               |
-| Work on the control-plane service                          | [api.md](api.md)                       |
-| Know how runs get started                                  | [triggers.md](triggers.md)             |
-| Reason about credentials and trust boundaries              | [security.md](security.md)             |
-| Follow the proposed private-Bugzilla access design         | [bugzilla-proxy.md](bugzilla-proxy.md) |
-| Deploy, configure, or run things locally                   | [deployment.md](deployment.md)         |
-| Look at traces of a run                                    | [tracing.md](tracing.md)               |
+| Term           | Meaning                                                                    |
+| -------------- | -------------------------------------------------------------------------- |
+| **Agent**      | A program that does one kind of job with an AI model, such as `bug-fix`    |
+| **Run**        | One execution of an agent, from its inputs to its result                   |
+| **Findings**   | What the agent concluded, in a structure specific to that agent            |
+| **Action**     | A change the agent proposed: a comment, a patch, a message                 |
+| **Apply**      | To carry out an action for real                                            |
+| **Artifact**   | A file a run leaves behind: a log, a patch, a screenshot                   |
+| **Hackbot UI** | Hackbot's web interface, at [hackbot.moz.tools](https://hackbot.moz.tools) |
 
-## Code map
+## Getting help
 
-| Path                                                                                                             | What it is                                                             |
-| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [libs/hackbot-runtime/](../../libs/hackbot-runtime/)                                                             | The in-container runtime: agent contract, context, results, actions    |
-| [libs/agent-tools/](../../libs/agent-tools/)                                                                     | The tools a model can call: declarations + per-framework adapters      |
-| [libs/phabricator-client/](../../libs/phabricator-client/), [libs/testrail-client/](../../libs/testrail-client/) | Shared API clients                                                     |
-| [agents/](../../agents/)                                                                                         | One self-contained agent per subdirectory: logic, image, local compose |
-| [services/hackbot-api/](../../services/hackbot-api/)                                                             | Control plane (FastAPI): runs, artifacts, actions, webhooks            |
-| [services/hackbot-ui/](../../services/hackbot-ui/)                                                               | Web UI (Next.js): trigger, observe, review and apply actions           |
-| [services/hackbot-pulse-listener/](../../services/hackbot-pulse-listener/)                                       | Watches Taskcluster CI failures and dispatches repair runs             |
+Ask in the [#ai4dev:mozilla.org](https://matrix.to/#/#ai4dev:mozilla.org) Matrix room, or
+[open an issue](https://github.com/mozilla/ai-dev/issues).
 
-## Conventions in these docs
+## Keeping these docs useful
 
-These docs cover **design and integration** — the contracts between the parts and the
-decisions worth knowing before changing something — and stop short of restating code. Each
-fact lives in one file; the others link to it.
+These docs explain purpose, concepts, responsibilities and workflows: the things that stay
+true while the code changes. When you edit them:
 
-Every PR that changes the Hackbot runtime, deployment, or agents should leave these docs
-true.
+- **Write for one reader.** Put a page in the guide of the person who needs it, and link to
+  the other guides instead of repeating them.
+- **Leave details to the code.** Settings, limits, parameters and step-by-step internals
+  belong in docstrings and comments, next to what they describe. Link there.
+- **Write down what the code can't say**: why it is this way, what surprises people, and what
+  must stay true.
+- **Wait until it is settled.** Plans and work in progress belong in issues.
+- **Keep READMEs short.** The README of a service, library or tool says what it is, how to
+  run it and how to test it. When there is more to say, put it in its page in the
+  [platform guide](platform/README.md#where-things-are) and link to it.
+  Agents are the exception: the team that owns an agent decides how to document it.
+- **Say each thing once.** The [agent catalog](usage/catalog.md) is the only page that lists
+  every agent.
+- **Update them with the behavior.** A PR that changes how people use Hackbot, build agents
+  or operate the platform should update the matching guide. One that changes how a
+  component works should update its page.

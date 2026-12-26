@@ -536,7 +536,7 @@ OPTIONAL_TEAM = (
     "path",
     [
         "services/hackbot-api/app/agents.py",
-        "docs/hackbot/agents.md",
+        "docs/hackbot/usage/catalog.md",
         "agents/gecko-triage/README.md",
         "agents/gecko-triage/hackbot_agents/gecko_triage/agent.py",
     ],
