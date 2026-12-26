@@ -1,7 +1,7 @@
-# Bugzilla proxy
+# Bugzilla proxy: design and rollout plan
 
 > **Status: built, not deployed.** Phases 1 to 4 are proposed.
-> [services/bugzilla-proxy/](../../services/bugzilla-proxy/) exists and is tested, and
+> [services/bugzilla-proxy/](../../../services/bugzilla-proxy/) exists and is tested, and
 > hackbot-api can mint tokens. `bug-fix` is the first agent wired to it: locally it always
 > reads through the proxy, and in production it keeps its own Bugzilla key until
 > [the switch](#switching-an-agent-over) is turned on.
@@ -11,7 +11,7 @@
 ## The problem
 
 Today each agent that needs Bugzilla ships a `broker` sidecar holding a real BMO API key
-([security.md](security.md)). That key is a single static credential: every run using a
+([trust boundaries](security.md)). That key is a single static credential: every run using a
 given agent gets exactly the same access, and the only reason it is safe is that the
 account behind it can read nothing confidential.
 
@@ -64,7 +64,7 @@ binding.
 
 This also needs no new IAM. `signJwt` comes from `roles/iam.serviceAccountTokenCreator`,
 which hackbot-api already holds **on itself** for the GCS signed-policy path
-([security.md](security.md)).
+([signing URLs](api.md#signing-urls)).
 
 The one constraint it adds: **IAM will not sign a JWT more than 12 hours out**. A token
 lives for its run's own execution timeout (an agent's `execution_timeout_seconds`, or the
@@ -176,7 +176,7 @@ only the token. That relaxes today's rule that per-execution overrides touch onl
 may set on `broker`, and the value is minted server-side, never derived from caller input.
 
 The obvious alternative, having the broker fetch its own token using its Google identity
-the way [anthropic_wif.py](../../libs/hackbot-runtime/hackbot_runtime/anthropic_wif.py)
+the way [wif.py](../../../libs/hackbot-runtime/hackbot_runtime/wif.py)
 does, does not work as stated: **every container in a Cloud Run task shares one service
 account**, so the agent container could mint the same token. It becomes viable only with a
 one-shot mint endpoint consumed during ordered broker startup, which is where to go if 8
@@ -216,7 +216,7 @@ There is no hackbot-api locally, so there is no token. Compose runs the proxy fr
 key. The broker and the agent never see the key, and by default it reads public bugs only,
 whatever the account can see. It is a separate entry point and not a setting, so no
 configuration of the deployed service can turn token checks off. See the
-[service README](../../services/bugzilla-proxy/README.md#running-an-agent-locally).
+[proxy reference](bugzilla-proxy.md#running-an-agent-locally).
 
 ## The scope model
 
@@ -307,9 +307,9 @@ requesters may trigger them.
 
 This makes requester identity the entire security boundary, and today it does not hold up.
 The UI derives the email server-side from the session
-([app/api/runs/route.ts](../../services/hackbot-ui/app/api/runs/route.ts)), but hackbot-api
+([app/api/runs/route.ts](../../../services/hackbot-ui/app/api/runs/route.ts)), but hackbot-api
 accepts `X-On-Behalf-Of` as a plain header from any caller holding `X-API-Key`
-([routers/runs.py](../../services/hackbot-api/app/routers/runs.py)), and that key is shared
+([routers/runs.py](../../../services/hackbot-api/app/routers/runs.py)), and that key is shared
 between the UI, the pulse listener and scripts. Anyone holding it can assert any identity.
 
 So before private access ships: split `X-API-Key` per caller class, let only a UI-class key
@@ -406,15 +406,15 @@ throttled by nothing but its job timeout.
 
 **0. Proxy in the path, public scope only. Built.** What landed:
 
-| Piece                                                         | Where                                                                                             |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Scope evaluation: anchors, tiers, the group ceiling           | [bugzilla_proxy/scope.py](../../services/bugzilla-proxy/bugzilla_proxy/scope.py)                  |
-| Token verification and the claim shapes it refuses            | [bugzilla_proxy/tokens.py](../../services/bugzilla-proxy/bugzilla_proxy/tokens.py)                |
-| Endpoints, per-bug decisions, errors, audit log               | [bugzilla_proxy/routers/rest.py](../../services/bugzilla-proxy/bugzilla_proxy/routers/rest.py)    |
-| What a request may ask for, and what of the answer it may see | [bugzilla_proxy/params.py](../../services/bugzilla-proxy/bugzilla_proxy/params.py)                |
-| The two upstream keys, their clients and caches               | [bugzilla_proxy/upstream.py](../../services/bugzilla-proxy/bugzilla_proxy/upstream.py)            |
-| Minting, scope templates, the `$bug_id` placeholder           | [hackbot-api/app/bugzilla_proxy_token.py](../../services/hackbot-api/app/bugzilla_proxy_token.py) |
-| The `broker` container override and its allowlist             | [hackbot-api/app/jobs.py](../../services/hackbot-api/app/jobs.py)                                 |
+| Piece                                                         | Where                                                                                                |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Scope evaluation: anchors, tiers, the group ceiling           | [bugzilla_proxy/scope.py](../../../services/bugzilla-proxy/bugzilla_proxy/scope.py)                  |
+| Token verification and the claim shapes it refuses            | [bugzilla_proxy/tokens.py](../../../services/bugzilla-proxy/bugzilla_proxy/tokens.py)                |
+| Endpoints, per-bug decisions, errors, audit log               | [bugzilla_proxy/routers/rest.py](../../../services/bugzilla-proxy/bugzilla_proxy/routers/rest.py)    |
+| What a request may ask for, and what of the answer it may see | [bugzilla_proxy/params.py](../../../services/bugzilla-proxy/bugzilla_proxy/params.py)                |
+| The two upstream keys, their clients and caches               | [bugzilla_proxy/upstream.py](../../../services/bugzilla-proxy/bugzilla_proxy/upstream.py)            |
+| Minting, scope templates, the `$bug_id` placeholder           | [hackbot-api/app/bugzilla_proxy_token.py](../../../services/hackbot-api/app/bugzilla_proxy_token.py) |
+| The `broker` container override and its allowlist             | [hackbot-api/app/jobs.py](../../../services/hackbot-api/app/jobs.py)                                 |
 
 Hardening that landed after review, each verified against bugzilla.mozilla.org where it
 concerns BMO behaviour:

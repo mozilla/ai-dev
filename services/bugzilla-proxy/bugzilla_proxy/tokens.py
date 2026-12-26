@@ -66,7 +66,7 @@ SCOPE_KEYS = frozenset(
 
 # Must match `bugzilla_proxy_token.TOKEN_AUDIENCE` in hackbot-api, which mints against the
 # same literal. A constant rather than a setting on both sides: see
-# docs/hackbot/bugzilla-proxy.md, "Why this is not a Google credential".
+# docs/hackbot/platform/bugzilla-proxy-design.md, "Why this is not a Google credential".
 TOKEN_AUDIENCE = "hackbot-bugzilla-proxy"
 
 # Google's JWKS for one service account, and the root of trust for every token.
