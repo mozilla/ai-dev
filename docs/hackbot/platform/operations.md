@@ -29,8 +29,8 @@ up an environment.
 | Release a **service**      | Merge a change to `services/<service>/VERSION`              | It goes to staging, then waits for a maintainer to approve it  |
 | Release the same one again | Run its [staging trigger][triggers] by hand                 | It is released whatever its version is, and continues as above |
 
-The services are `hackbot-api`, `hackbot-ui` and `bugzilla-proxy`. Merging a change without
-bumping a version releases nothing.
+Services are the folders in `services/` with a `VERSION` file, such as `hackbot-api` and
+`hackbot-ui`. Merging a change without bumping a version releases nothing.
 
 [triggers]: https://console.cloud.google.com/cloud-build/triggers;region=us-west1?project=moz-fx-hackbot-nonprod
 
@@ -45,8 +45,7 @@ You can add a suffix, such as `dev/agents/bug-fix/my-fix`, so you don't overwrit
 else's branch. It still deploys to the same place. `dev/agents/all` releases every agent.
 
 **To approve a service**, open the link posted in `#hackbot-alerts` on Slack, or find the
-waiting build in [production's build history][prod-builds]. Check it in staging first. Reject
-the ones for `bugzilla-proxy`, which isn't in production yet.
+waiting build in [production's build history][prod-builds]. Check it in staging first.
 
 [prod-builds]: https://console.cloud.google.com/cloud-build/builds;region=us-west1?project=moz-fx-hackbot-prod
 

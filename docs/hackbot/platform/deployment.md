@@ -86,3 +86,21 @@ commit.
 
 A service has no shape. What it runs on is written by hand in webservices-infra, so when new code
 needs an infrastructure change, apply that change first.
+
+## Adding something new
+
+**An agent** needs nothing in webservices-infra. Give it a `[deploy]` table and a `VERSION` file:
+its first release writes its record, and Terraform creates what it runs on from that. It also has
+to be [registered](../agents/shipping.md#1-register-it) before Hackbot can start it.
+
+**A service** needs both repositories, in this order:
+
+1. In webservices-infra, add its Cloud Run service, and add it to `service_builds`, which creates
+   its release triggers. It has no record yet, so create the service only once it has
+   one. Otherwise Terraform fails, for everything in that environment.
+2. Here, add `services/<service>/cloudbuild.yaml`, copied from another service, and a `VERSION`
+   file. Its container must have the service's name.
+
+Merging the `VERSION` file is the first release. If the service has a database, also add it to
+`MIGRATIONS` in [deploy.py](../../../tools/hackbot-deploy/hackbot_deploy/deploy.py), and create
+its migration job in webservices-infra first.
