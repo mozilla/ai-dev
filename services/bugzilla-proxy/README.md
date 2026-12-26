@@ -3,9 +3,8 @@
 An authorization proxy for the Bugzilla REST API. It holds the Bugzilla keys, and each run
 presents a token saying which bugs it may read.
 
-- What it does, its endpoints, errors and configuration:
-  [the proxy reference](../../docs/hackbot/platform/bugzilla-proxy.md).
-- Why it exists, and the rollout plan: [the design](../../docs/hackbot/platform/bugzilla-proxy-design.md).
+Why it exists, and how it decides: [the Bugzilla proxy](../../docs/hackbot/platform/bugzilla-proxy.md).
+Its settings are in [config.py](bugzilla_proxy/config.py).
 
 ## Running an agent locally
 

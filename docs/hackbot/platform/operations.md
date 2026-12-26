@@ -26,7 +26,7 @@ isn't finished when the build is, but when Terraform has applied it.
 
 To try a branch in development, push it to the branch name reserved for that agent or
 service. The names, the commands and the rules are in the
-[deployment reference](deployment.md).
+[deployment page](deployment.md).
 
 The CI listener isn't part of this pipeline. It has its own
 [deployment script](../../../services/hackbot-pulse-listener/deploy.sh).
@@ -39,7 +39,7 @@ Remove things in the reverse order.
 
 Rolling back production returns an agent or a service to the version it ran before, and
 needs an approval. The request and its approval are described in the
-[deployment reference](deployment.md#prod).
+[deployment page](deployment.md#prod).
 
 - Rolling back the API **doesn't undo database migrations**. Fix a bad one with a new one.
 - Rolling back an agent doesn't undo what it already posted.
@@ -63,7 +63,7 @@ Start with the run's page in the UI. Then:
 
 Each run has one ID, which appears in the UI, the traces and the error reports. How traces
 are organized is in the
-[runtime reference](runtime.md#tracing-weave).
+[runtime page](runtime.md#tracing-weave).
 
 ## Common situations
 

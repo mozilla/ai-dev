@@ -4,8 +4,7 @@ The web interface of [`hackbot-api`](../hackbot-api), built with Next.js. It kee
 of its own: runs come from the API.
 
 - How people use it: [the usage guide](../../docs/hackbot/usage/README.md).
-- Architecture, sign-in, deployment and environment variables:
-  [the UI page](../../docs/hackbot/platform/ui.md).
+- How it works: [the UI](../../docs/hackbot/platform/ui.md).
 
 ## Run it locally
 

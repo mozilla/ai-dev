@@ -6,8 +6,7 @@ Terraform owns the infrastructure, and this owns which image runs on it.
 
 - To release something: [shipping an agent](../../docs/hackbot/agents/shipping.md), or
   [operating the platform](../../docs/hackbot/platform/operations.md).
-- The `hackbot.toml` tables, the commands and what a deploy checks:
-  [the deployment reference](../../docs/hackbot/platform/deployment.md).
+- How it works: [deployment](../../docs/hackbot/platform/deployment.md).
 - Agents that run on their own VM: [Cloud Batch runners](../../docs/hackbot/platform/cloud-batch.md).
 
 ## Run it

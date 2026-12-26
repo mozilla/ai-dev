@@ -38,9 +38,8 @@ Merging without a bump releases nothing.
 
 The machine your agent needs is declared in its `hackbot.toml`. Changing code or prompts is
 an ordinary release, but changing that declaration changes infrastructure and may need a
-maintainer. **So does an agent's first deployment**, so plan for it with them. The exact
-commands and rules are in the
-[deployment tool's README](../platform/deployment.md).
+maintainer. **So does an agent's first deployment**, so plan for it with them. The
+commands and rules are in [deployment](../platform/deployment.md).
 
 ## 3. Introduce it gradually
 
@@ -70,7 +69,8 @@ have new comments, and the source can have changed.
 
 **Traces** are the best way to see patterns across many runs, such as where time and money
 go or which tool keeps failing. Access is by invitation to the W&B team, so ask a maintainer.
-You can also [query them with an AI assistant](#querying-traces-with-an-ai-assistant).
+You can also query them with an AI assistant, through the
+[W&B MCP server](https://docs.coreweave.com/products/wandb/platform/ai-assistants).
 
 **Keep evaluating.** Rerun your examples when you change the prompt, the tools or the model.
 A newer model isn't automatically better at your task. Turn each interesting failure into a

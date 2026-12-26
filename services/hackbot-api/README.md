@@ -3,7 +3,7 @@
 The service that starts Hackbot's agents, tracks their runs, and applies the actions they
 record. The [UI](../hackbot-ui) is one of its clients.
 
-How it works, and why: [the API reference](../../docs/hackbot/platform/api.md).
+How it works, and why: [the API](../../docs/hackbot/platform/api.md).
 
 ## Run it locally
 

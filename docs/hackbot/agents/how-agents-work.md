@@ -42,7 +42,7 @@ run_async(main)
 failure.
 
 The library behind this is [hackbot-runtime](../platform/runtime.md). Its
-page is the reference for everything `ctx` offers.
+page lists what `ctx` offers.
 
 ## Declaring what you need
 

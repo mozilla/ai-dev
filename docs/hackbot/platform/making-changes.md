@@ -78,8 +78,8 @@ the old and the new version. Add before you remove, and keep the summary compati
 Migrations run before the new version of the API starts, while the old version is still
 serving. They only go forward: rolling back the API doesn't undo them. So each one must work
 with the version before it. Add a column in one release, and remove the old one in a later
-release. The [API reference](api.md#data-model) has the
-rules.
+release. See the
+[data model](api.md#data-model).
 
 ## Changing an agent's infrastructure
 

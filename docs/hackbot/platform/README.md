@@ -19,20 +19,20 @@ the platform has to keep.
 
 ## Where things are
 
-Each part has a page with its details. Those pages follow the code and change with it, so
-look things up there when you need them.
+Each part has a page with the ideas and decisions behind it. For settings, parameters and
+limits, go to the code: they are documented where they are defined.
 
-| Path                                                                          | What it is                                                    | Details                                                                         |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [services/hackbot-api/](../../../services/hackbot-api/)                       | The control plane: starts runs, tracks them, applies actions  | [API](api.md)                                                                   |
-| [services/hackbot-ui/](../../../services/hackbot-ui/)                         | The web interface                                             | [UI](ui.md)                                                                     |
-| [services/hackbot-pulse-listener/](../../../services/hackbot-pulse-listener/) | Watches CI and asks for repair runs                           | [Pulse listener](pulse-listener.md)                                             |
-| [services/bugzilla-proxy/](../../../services/bugzilla-proxy/)                 | Limits what each run can read from Bugzilla. Being rolled out | [Bugzilla proxy](bugzilla-proxy.md), and its [design](bugzilla-proxy-design.md) |
-| [libs/hackbot-runtime/](../../../libs/hackbot-runtime/)                       | The library inside every agent container                      | [Runtime](runtime.md)                                                           |
-| [libs/agent-tools/](../../../libs/agent-tools/)                               | The tools a model can call                                    | [Agent tools](agent-tools.md)                                                   |
-| [libs/hackbot-client/](../../../libs/hackbot-client/)                         | The Python client for starting runs                           | [README](../../../libs/hackbot-client/README.md)                                |
-| [agents/](../../../agents/)                                                   | The agents, one folder each                                   | [README](../../../agents/README.md)                                             |
-| [tools/hackbot-deploy/](../../../tools/hackbot-deploy/)                       | Releases, promotions and rollbacks                            | [Deployment](deployment.md), and [Cloud Batch runners](cloud-batch.md)          |
+| Path                                                                          | What it is                                                    | Its page                                                               |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [services/hackbot-api/](../../../services/hackbot-api/)                       | The control plane: starts runs, tracks them, applies actions  | [API](api.md)                                                          |
+| [services/hackbot-ui/](../../../services/hackbot-ui/)                         | The web interface                                             | [UI](ui.md)                                                            |
+| [services/hackbot-pulse-listener/](../../../services/hackbot-pulse-listener/) | Watches CI and asks for repair runs                           | [Pulse listener](pulse-listener.md)                                    |
+| [services/bugzilla-proxy/](../../../services/bugzilla-proxy/)                 | Limits what each run can read from Bugzilla. Being rolled out | [Bugzilla proxy](bugzilla-proxy.md)                                    |
+| [libs/hackbot-runtime/](../../../libs/hackbot-runtime/)                       | The library inside every agent container                      | [Runtime](runtime.md)                                                  |
+| [libs/agent-tools/](../../../libs/agent-tools/)                               | The tools a model can call                                    | [Agent tools](agent-tools.md)                                          |
+| [libs/hackbot-client/](../../../libs/hackbot-client/)                         | The Python client for starting runs                           | [README](../../../libs/hackbot-client/README.md)                       |
+| [agents/](../../../agents/)                                                   | The agents, one folder each                                   | [README](../../../agents/README.md)                                    |
+| [tools/hackbot-deploy/](../../../tools/hackbot-deploy/)                       | Releases, promotions and rollbacks                            | [Deployment](deployment.md), and [Cloud Batch runners](cloud-batch.md) |
 
 Two parts of Hackbot live in other repositories: its infrastructure, in
 **mozilla/webservices-infra**, and the rules that start triage agents for bugs, in

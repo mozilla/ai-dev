@@ -52,9 +52,9 @@ accounts it reads with can't see restricted bugs, and requests on private bugs a
 Results are stored where people at Mozilla can read them, sent to tracing, and sometimes
 posted in public. None of those is ready for confidential data.
 
-The [Bugzilla proxy](bugzilla-proxy-design.md) is the first step towards
+The [Bugzilla proxy](bugzilla-proxy.md) is the first step towards
 changing that. It gives each run its own narrow permission to read, instead of a shared key.
-Until its plan is complete, **don't give an agent access to private data by any other
+Until [the rest is in place](bugzilla-proxy.md#before-agents-can-read-private-bugs), **don't give an agent access to private data by any other
 route**.
 
 ## Who may start a run
@@ -99,8 +99,8 @@ need it. Locally they come from a `.env` file that is never committed. Never put
 an input: inputs are saved with the run, and shown in the UI.
 
 Some known exposures are accepted for now. The ones that concern runs on dedicated virtual
-machines are written down in the
-[Cloud Batch notes](cloud-batch.md#accepted-exposures).
+machines are written down in
+[Cloud Batch runners](cloud-batch.md#accepted-exposures).
 
 ## Reporting a problem
 

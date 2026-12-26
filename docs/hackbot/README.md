@@ -13,9 +13,6 @@ Firefox source, CI, TestRail and Slack.
 | **Build an agent**: create one, or change how an existing one behaves    | [Agents](agents/README.md)     |
 | **Work on the platform**: maintain or contribute to what runs the agents | [Platform](platform/README.md) |
 
-To look up a setting, an endpoint or how one component works, use the
-[component pages](platform/README.md#where-things-are) of the platform guide.
-
 Each guide stands on its own and is meant to be read in order the first time.
 
 ## The idea in one minute
@@ -59,12 +56,14 @@ true while the code changes. When you edit them:
 
 - **Write for one reader.** Put a page in the guide of the person who needs it, and link to
   the other guides instead of repeating them.
-- **Keep details in one place.** Settings, limits, parameters and step-by-step internals
-  belong in the [component pages](platform/README.md#where-things-are) or in docstrings.
-  Every other page links there.
+- **Leave details to the code.** Settings, limits, parameters and step-by-step internals
+  belong in docstrings and comments, next to what they describe. Link there.
+- **Write down what the code can't say**: why it is this way, what surprises people, and what
+  must stay true.
+- **Wait until it is settled.** Plans and work in progress belong in issues.
 - **Keep READMEs short.** The README of a service, library or tool says what it is, how to
-  run it and how to test it. When there is more to say, put it in its component page and
-  link to it.
+  run it and how to test it. When there is more to say, put it in its page in the
+  [platform guide](platform/README.md#where-things-are) and link to it.
   Agents are the exception: the team that owns an agent decides how to document it.
 - **Say each thing once.** The [agent catalog](usage/catalog.md) is the only page that lists
   every agent.

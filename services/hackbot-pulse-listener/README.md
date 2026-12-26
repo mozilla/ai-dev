@@ -4,7 +4,7 @@ Subscribes to Taskcluster failures, keeps those worth acting on, and starts an a
 each through hackbot-api: `build-repair` for builds, `test-repair` for tests. It holds no
 investigation logic, and the agents do their own reporting.
 
-How it decides what is worth a run: [the pulse listener reference](../../docs/hackbot/platform/pulse-listener.md).
+How it decides what is worth a run: [the pulse listener](../../docs/hackbot/platform/pulse-listener.md).
 
 ## Run it locally
 

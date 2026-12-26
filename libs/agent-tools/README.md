@@ -7,7 +7,7 @@ than one agent framework.
 Every tool is read-only, or local to the run. The tools that record actions are in
 [hackbot-runtime](../hackbot-runtime/).
 
-How to use, declare and add tools: [the agent tools reference](../../docs/hackbot/platform/agent-tools.md).
+How tools work, and how to add one: [the agent tools library](../../docs/hackbot/platform/agent-tools.md).
 
 ## Test it
 

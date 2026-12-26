@@ -92,6 +92,4 @@ cycle is the same.
 | Which version runs in an environment                | The deployment records, written by the release pipeline |
 | Accounts, permissions, networks, secrets and topics | mozilla/webservices-infra                               |
 
-For the mechanics behind this page, see the
-[API reference](api.md) and the
-[runtime reference](runtime.md).
+For more on each part, see [its page](README.md#where-things-are).

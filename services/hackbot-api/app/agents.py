@@ -52,7 +52,7 @@ class AgentSpec:
     #
     # Takes effect only where `bugzilla_proxy_url` is set. Until then no token is
     # minted, so an agent can declare its scope before the proxy
-    # is deployed. See docs/hackbot/platform/bugzilla-proxy-design.md.
+    # is deployed. See docs/hackbot/platform/bugzilla-proxy.md.
     bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`
     # must be True, or the actions are recorded and held. Set this for agents that
