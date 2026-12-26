@@ -1,0 +1,43 @@
+# The UI with live reload, plus the hackbot-api it needs. See README.md.
+include:
+  - path: ../hackbot-api/compose.yml
+
+x-ui: &ui
+  build:
+    context: ../..
+    dockerfile: services/hackbot-ui/Dockerfile
+    # Just the installed dependencies; the source is mounted.
+    target: deps
+  volumes:
+    - .:/app
+    # Keep the container's own Linux builds of these, not the host's.
+    - /app/node_modules
+    - /app/.next
+
+services:
+  hackbot-ui:
+    <<: *ui
+    command: npm run dev
+    environment:
+      HACKBOT_API_URL: http://hackbot-api:8080
+      HACKBOT_API_KEY: local
+      BETTER_AUTH_URL: http://localhost:3000
+      BETTER_AUTH_SECRET: &secret local-development-only-not-a-real-secret
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      hackbot-api:
+        condition: service_healthy
+
+  # Signs you in without a Google OAuth client. See dev/login.ts.
+  hackbot-ui-login:
+    <<: *ui
+    command: node --watch dev/login.ts
+    environment:
+      BETTER_AUTH_URL: http://localhost:3000
+      BETTER_AUTH_SECRET: *secret
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      - hackbot-ui

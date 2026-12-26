@@ -55,6 +55,36 @@ to `@mozilla.com` accounts:
 
 ## Local development
 
+### With Docker Compose
+
+Runs the UI together with a local [`hackbot-api`](../hackbot-api) and its
+database. No credentials or configuration needed:
+
+```bash
+cd services/hackbot-ui
+docker compose up --build
+```
+
+Then open http://localhost:3001 to sign in. It creates a session for
+`local-developer@mozilla.com` and sends you to the UI at http://localhost:3000.
+Open it again whenever you are signed out: the Google button on the login page
+only works if you set up an OAuth client in `.env.local`, as below.
+
+- Edits to the UI reload live, and so do edits to `hackbot-api/app`.
+- After changing `package.json`, run `npm install --package-lock-only` to update
+  the lock file, then `docker compose up --build -V` to refresh `node_modules`.
+- The database starts with sample runs covering each status and the main views.
+  To add or edit them, see
+  [the API's README](../hackbot-api/README.md#sample-runs).
+- New runs fail to start and applying actions fails, as
+  [the local API has no real credentials](../hackbot-api/README.md#what-works-locally).
+
+The sign-in on port 3001 is a separate server, `dev/login.ts`, that shares the
+UI's local `BETTER_AUTH_SECRET`. The UI has no login bypass of its own, and
+`dev/` is not part of the production image.
+
+### Without Docker
+
 1. Install dependencies:
 
    ```bash
