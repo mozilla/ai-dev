@@ -24,9 +24,12 @@ restyle the docs. Use utility classes, or the shared pieces in
 
 ## The documentation site
 
-The UI serves these docs at `/docs`, behind the same sign-in, using
-[Fumadocs](https://fumadocs.dev). The pages stay plain Markdown that also reads well on
-GitHub, so [the site adapts to them](../../../services/hackbot-ui/lib/docs-markdown.ts):
+The UI serves these docs at `/docs`, using [Fumadocs](https://fumadocs.dev). Unlike the rest
+of the UI, everything under `/docs` is public, as it already is on GitHub, so don't put
+anything there that needs a sign-in.
+
+The pages stay plain Markdown that also reads well on GitHub, so
+[the site adapts to them](../../../services/hackbot-ui/lib/docs-markdown.ts):
 
 - A page has to start with a `# Title`, or the UI doesn't build. A `README.md` is the first
   page of its folder.
