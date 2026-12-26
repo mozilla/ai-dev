@@ -71,8 +71,8 @@ Open it again whenever you are signed out: the Google button on the login page
 only works if you set up an OAuth client in `.env.local`, as below.
 
 - Edits to the UI reload live, and so do edits to `hackbot-api/app`.
-- After changing `package.json`, run `docker compose up --build -V` to refresh
-  `node_modules`.
+- After changing `package.json`, run `npm install --package-lock-only` to update
+  the lock file, then `docker compose up --build -V` to refresh `node_modules`.
 - The database starts with sample runs covering each status and the main views.
   To add or edit them, see
   [the API's README](../hackbot-api/README.md#sample-runs).
