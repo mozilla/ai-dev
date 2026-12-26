@@ -1,0 +1,11 @@
+{
+  "run_id": "00000006-0000-0000-0000-000000000000",
+  "agent": "build-repair",
+  "status": "failed",
+  "minutes_ago": 255,
+  "inputs": {
+    "failure_tasks": { "build-linux64/opt": "SampleTaskId0000000000" }
+  },
+  "requested_by": null,
+  "error": "Sample error: could not resolve the push of the failing task"
+}

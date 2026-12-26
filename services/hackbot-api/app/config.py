@@ -121,6 +121,9 @@ class Settings(BaseSettings):
     # Cloud SQL Postgres
     cloud_sql_instance: str = ""
     cloud_sql_ip_type: Literal["PUBLIC", "PRIVATE", "PSC"] = "PUBLIC"
+    # Connect straight to this Postgres host instead of through the Cloud SQL
+    # connector, for local development (see compose.yml).
+    db_host: str = ""
     db_user: str = ""
     db_pass: str = ""
     db_name: str = "hackbot"
