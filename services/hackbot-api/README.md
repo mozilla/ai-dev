@@ -12,7 +12,9 @@ docker compose up --build
 
 This runs the API at http://localhost:8080 with its own Postgres database, and
 needs no credentials or configuration. Migrations run on every start, and edits
-to `app/` reload live.
+to `app/` reload live. To run the UI with it, start
+[the UI's Compose file](../hackbot-ui/README.md#with-docker-compose) instead,
+which includes this one.
 
 Requests need the local API key:
 
@@ -70,6 +72,9 @@ with an empty database, which also deletes any runs you created:
 docker compose down -v
 docker compose up
 ```
+
+The UI's Compose file has a database of its own, so run these from the directory
+you started the stack in.
 
 ## Tests
 

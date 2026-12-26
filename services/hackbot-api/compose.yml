@@ -1,4 +1,5 @@
-# hackbot-api with its own Postgres, for local development.
+# hackbot-api with its own Postgres, for local development. Also included by
+# ../hackbot-ui/compose.yml.
 #
 # It starts with the sample runs in dev/sample_runs. Every credential below is a
 # placeholder and Bugzilla and Phabricator point nowhere, so new runs fail to
