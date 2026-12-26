@@ -2,6 +2,7 @@
 
 import { use, useState } from "react";
 
+import { Button, ErrorBanner, Panel } from "@/components/ui";
 import { signIn } from "@/lib/auth-client";
 
 type LoginPageProps = {
@@ -40,23 +41,22 @@ export default function LoginPage({ searchParams }: LoginPageProps) {
   const denied = params.error === "denied";
 
   return (
-    <div style={{ maxWidth: 420, margin: "64px auto" }}>
-      <div className="panel">
-        <h2>Sign in</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
+    <main className="mx-auto my-16 w-full max-w-105 text-[15px]">
+      <Panel title="Sign in">
+        <p className="mb-4 text-muted">
           Hackbot Launchpad is restricted to <strong>@mozilla.com</strong>{" "}
           Google accounts.
         </p>
         {denied && (
-          <div className="error-banner">
+          <ErrorBanner>
             Sign-in was denied. Use your @mozilla.com account.
-          </div>
+          </ErrorBanner>
         )}
-        {error && <div className="error-banner">{error}</div>}
-        <button onClick={onGoogle} disabled={loading} style={{ width: "100%" }}>
+        {error && <ErrorBanner>{error}</ErrorBanner>}
+        <Button onClick={onGoogle} disabled={loading} className="w-full">
           {loading ? "Redirecting…" : "Continue with Google"}
-        </button>
-      </div>
-    </div>
+        </Button>
+      </Panel>
+    </main>
   );
 }

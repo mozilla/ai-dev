@@ -2,22 +2,26 @@ import { Suspense } from "react";
 
 import { RecentRuns } from "@/components/RecentRuns";
 import { TriggerForm } from "@/components/TriggerForm";
+import { Panel } from "@/components/ui";
 
 export default function HomePage() {
   return (
     <>
-      <div className="panel">
-        <h2>Trigger a run</h2>
+      <Panel title="Trigger a run">
         <Suspense fallback={null}>
           <TriggerForm />
         </Suspense>
-      </div>
+      </Panel>
 
-      <div className="panel">
-        <Suspense fallback={<p className="muted">Loading…</p>}>
-          <RecentRuns />
-        </Suspense>
-      </div>
+      <Suspense
+        fallback={
+          <Panel title="Recent runs">
+            <p className="text-muted">Loading…</p>
+          </Panel>
+        }
+      >
+        <RecentRuns />
+      </Suspense>
     </>
   );
 }

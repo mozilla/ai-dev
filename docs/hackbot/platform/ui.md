@@ -16,6 +16,12 @@ UI has to share the same secret.
 **It has its own list of agents**, in [lib/agents.ts](../../../services/hackbot-ui/lib/agents.ts),
 and a form for each one's inputs. A new agent has to be added there as well as in the API.
 
+**It is styled with Tailwind.** The app and the docs share one stylesheet,
+[app/globals.css](../../../services/hackbot-ui/app/globals.css), which sets the colors for
+both. Don't add rules for bare elements there, such as `button` or `a`: they would also
+restyle the docs. Use utility classes, or the shared pieces in
+[components/ui.tsx](../../../services/hackbot-ui/components/ui.tsx).
+
 ## The documentation site
 
 The UI serves these docs at `/docs`, behind the same sign-in, using

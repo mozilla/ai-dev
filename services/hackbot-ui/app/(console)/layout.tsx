@@ -1,16 +1,6 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
-import "diff2html/bundles/css/diff2html.min.css";
-
-import "./globals.css";
-import { SentryUser } from "@/components/SentryUser";
 import { UserMenu } from "@/components/UserMenu";
-
-export const metadata: Metadata = {
-  title: "Hackbot Launchpad",
-  description: "Launch and observe hackbot agents",
-};
 
 function GitHubIcon() {
   return (
@@ -26,42 +16,47 @@ function GitHubIcon() {
   );
 }
 
-export default function RootLayout({
+const headerLinkClass =
+  "rounded-md text-muted transition-colors hover:bg-raised hover:text-fg";
+
+export default function ConsoleLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body>
-        <SentryUser />
-        <header className="topbar">
-          <div className="inner">
-            <h1>
-              <Link href="/" className="home-link">
-                🚀 Hackbot Launchpad
-              </Link>
-            </h1>
-            <nav className="topbar-nav">
-              <Link href="/docs">Docs</Link>
-            </nav>
-            <div className="topbar-actions">
-              <a
-                className="github-link"
-                href="https://github.com/mozilla/ai-dev/tree/master/services/hackbot-ui"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="View source on GitHub"
-                title="View source on GitHub"
-              >
-                <GitHubIcon />
-              </a>
-              <UserMenu />
-            </div>
+    <>
+      <header className="mb-8 border-b border-line bg-panel">
+        <div className="mx-auto flex max-w-240 items-center gap-3 px-6 py-4">
+          <Link href="/" className="text-lg font-bold hover:underline">
+            🚀 Hackbot Launchpad
+          </Link>
+          <nav className="ml-2 flex gap-1">
+            <Link
+              href="/docs"
+              className={`px-2.5 py-1 text-sm font-medium ${headerLinkClass}`}
+            >
+              Docs
+            </Link>
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            <a
+              className={`p-[7px] ${headerLinkClass}`}
+              href="https://github.com/mozilla/ai-dev/tree/master/services/hackbot-ui"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="View source on GitHub"
+              title="View source on GitHub"
+            >
+              <GitHubIcon />
+            </a>
+            <UserMenu />
           </div>
-        </header>
-        <main className="container">{children}</main>
-      </body>
-    </html>
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-240 px-6 pb-16 text-[15px]">
+        {children}
+      </main>
+    </>
   );
 }

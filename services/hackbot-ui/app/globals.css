@@ -1,0 +1,134 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+/* Style elements with utility classes, not bare selectors (`button`, `a`): this
+   stylesheet also applies to the docs, whose components those would override. */
+
+@theme {
+  --color-canvas: #0f1117;
+  --color-well: #0a0c12;
+  --color-panel: #171a23;
+  --color-raised: #1e2230;
+  --color-line: #2a2f3d;
+  --color-fg: #e6e9ef;
+  --color-muted: #9aa3b2;
+  --color-accent: #5b8cff;
+  --color-accent-hover: #4a7af0;
+  --color-success: #2ea043;
+  --color-warning: #d2992a;
+  --color-danger: #e5534b;
+  --color-info: #4a7af0;
+
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    monospace;
+}
+
+/* The same colors for the docs' components. */
+.dark,
+.dark #nd-sidebar {
+  --color-fd-background: var(--color-canvas);
+  --color-fd-foreground: var(--color-fg);
+  --color-fd-muted: var(--color-panel);
+  --color-fd-muted-foreground: var(--color-muted);
+  --color-fd-popover: var(--color-panel);
+  --color-fd-popover-foreground: var(--color-fg);
+  --color-fd-card: var(--color-panel);
+  --color-fd-card-foreground: var(--color-fg);
+  --color-fd-border: var(--color-line);
+  --color-fd-primary: var(--color-accent);
+  --color-fd-primary-foreground: white;
+  --color-fd-secondary: var(--color-raised);
+  --color-fd-secondary-foreground: var(--color-fg);
+  --color-fd-accent: var(--color-raised);
+  --color-fd-accent-foreground: var(--color-fg);
+  --color-fd-ring: var(--color-accent);
+}
+
+/* Elements generated from agents' Markdown, which can't carry classes of their
+   own (see components/Markdown.tsx). */
+@layer components {
+  .markdown-body {
+    & > :first-child {
+      margin-top: 0;
+    }
+    & > :last-child {
+      margin-bottom: 0;
+    }
+    & :is(p, ul, ol, pre, blockquote, table) {
+      margin-bottom: 10px;
+    }
+    & :is(h1, h2, h3, h4) {
+      margin: 16px 0 8px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    & h1 {
+      font-size: 18px;
+    }
+    & h2 {
+      font-size: 16px;
+    }
+    & h3 {
+      font-size: 14px;
+    }
+    & h4 {
+      font-size: 13px;
+      color: var(--color-muted);
+    }
+    & :is(ul, ol) {
+      padding-left: 22px;
+    }
+    & ul {
+      list-style: disc;
+    }
+    & ol {
+      list-style: decimal;
+    }
+    & li {
+      margin: 2px 0;
+    }
+    & a {
+      color: var(--color-accent);
+      text-decoration: underline;
+    }
+    & code {
+      padding: 1px 5px;
+      border: 1px solid var(--color-line);
+      border-radius: 4px;
+      background: var(--color-raised);
+      font-size: 12px;
+    }
+    & pre {
+      padding: 12px 14px;
+      overflow: auto;
+      border: 1px solid var(--color-line);
+      border-radius: 8px;
+      background: var(--color-raised);
+    }
+    & pre code {
+      padding: 0;
+      border: none;
+      background: none;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    & blockquote {
+      padding: 2px 12px;
+      border-left: 3px solid var(--color-line);
+      color: var(--color-muted);
+    }
+    & table {
+      font-size: 13px;
+    }
+    & :is(th, td) {
+      padding: 5px 10px;
+      border: 1px solid var(--color-line);
+      text-align: left;
+    }
+    & th {
+      background: var(--color-raised);
+    }
+  }
+}

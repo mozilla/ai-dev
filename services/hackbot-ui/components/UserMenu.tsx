@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import { signOut, useSession } from "@/lib/auth-client";
+import { Button } from "./ui";
 
 export function UserMenu() {
   const router = useRouter();
@@ -19,13 +20,11 @@ export function UserMenu() {
   }
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-      <span className="muted" style={{ fontSize: 13 }}>
-        {session.user.email}
-      </span>
-      <button className="secondary" onClick={onSignOut}>
+    <div className="flex items-center gap-3">
+      <span className="text-[13px] text-muted">{session.user.email}</span>
+      <Button variant="secondary" onClick={onSignOut}>
         Sign out
-      </button>
+      </Button>
     </div>
   );
 }
