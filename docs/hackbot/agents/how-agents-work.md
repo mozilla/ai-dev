@@ -71,8 +71,8 @@ This is the rule that makes Hackbot safe to run unattended:
 
 This has consequences for how you write an agent:
 
-- The agent never sees the outcome of its own actions. It can't push to try and then read
-  the results in the same run.
+- The agent never sees the outcome of its own actions. It can't submit a patch and
+  then read the review in the same run.
 - A run that fails halfway leaves nothing half done.
 - Everything it proposes can be reviewed first, along with the reason it gave.
 - When a later action needs something from an earlier one, such as the link to a revision
@@ -81,6 +81,9 @@ This has consequences for how you write an agent:
 Nothing is available by default. Your agent lists each tool and each action it may use. The
 shared ones are in [agent-tools](../platform/agent-tools.md) and in the
 [runtime's actions](../platform/runtime.md#recording-actions).
+
+There is one exception: `build-repair` can push to try during its run, when the person who
+starts it asks for that. Don't take it as a model for a new agent.
 
 **Source changes** work the same way. The agent edits its checkout as you would, and the
 runtime saves the difference as a patch. An action then says what to do with it.
@@ -98,10 +101,20 @@ You decide which reads the broker offers. The reasons and limits are in
 
 ## One agent or several?
 
-Agents can be **chained**: one records that another should start, and the next one gets its
-results. Split the work when the first part is useful on its own, or when most runs end
-there. `test-repair`, for example, gives sheriffs a verdict right away, and only then does
-`test-repair-fix` start on a patch.
+Agents can be **chained**: one records that another should start. Split the work when the
+first part is useful on its own, or when most runs end there. `test-repair`, for example,
+gives sheriffs a verdict right away, and only then does `test-repair-fix` start on a patch.
+
+To chain two agents:
+
+- The first declares which agents it may start, and records the action that starts one.
+- Its registration has to let that action apply by itself. Otherwise the second agent waits for
+  a person.
+- The second accepts a parent run as an input if it needs the first one's results. Without
+  that, it gets only the bug.
+
+[test-repair](../../../agents/test-repair/) and
+[test-repair-fix](../../../agents/test-repair-fix/) show both sides.
 
 If nobody needs the intermediate result, use stages inside one agent instead. A cheap stage
 that decides whether to continue often pays for itself.

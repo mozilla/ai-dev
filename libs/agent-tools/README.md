@@ -13,5 +13,5 @@ How tools work, and how to add one: [the agent tools library](../../docs/hackbot
 
 ```sh
 cd libs/agent-tools
-uv run --extra dev pytest
+uv run --all-extras pytest
 ```

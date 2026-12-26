@@ -21,7 +21,8 @@ By default it serves public bugs only. To
 ## Test it
 
 ```bash
-uv run --package bugzilla-proxy pytest
+cd services/bugzilla-proxy
+uv run --extra dev pytest
 ```
 
 `tests/test_scope.py` is the one to read first: it is where the refusals live.

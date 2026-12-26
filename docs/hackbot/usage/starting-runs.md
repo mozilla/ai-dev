@@ -40,7 +40,8 @@ If the thread names several bugs, it takes the most recent one. The app has to b
 channel.
 
 Some Hackbot messages also have buttons, for example to start a fix from an analysis.
-Clicking one starts that run for you.
+Clicking one starts that run for you. Some of them first post an analysis that was waiting for
+approval, and their label says so.
 
 ## From the Hackbot UI
 
@@ -64,8 +65,8 @@ You don't have to ask for these:
 - **Follow-up work**: an agent can hand its result to another one, as when a failure
   analysis leads to a proposed fix.
 
-To have a triage agent cover your team's components, contact the
-[Hackbot team](../README.md#getting-help).
+To have a triage agent cover your team's components, contact the [Hackbot
+team](../README.md#getting-help).
 
 ## Writing a good request
 
@@ -90,7 +91,7 @@ questions, on changes across many areas, and on anything that needs taste.
 | Check                                                          | Why                                                      |
 | -------------------------------------------------------------- | -------------------------------------------------------- |
 | Is there a run in the [Hackbot UI](https://hackbot.moz.tools)? | It may still be running, or it failed and says why       |
-| Is the bug public?                                             | Requests on restricted bugs are ignored                  |
+| Is the bug public?                                             | A needinfo on a restricted bug is ignored                |
 | Is the revision linked to a bug?                               | A mention on one without a bug is ignored                |
 | Is the mention in new text, not in a quote?                    | Quoted lines don't count                                 |
 | Are you allowed to start runs there?                           | Requests without permission are ignored, without a reply |

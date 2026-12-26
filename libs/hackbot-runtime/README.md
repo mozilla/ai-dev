@@ -12,5 +12,5 @@ and publishing results. An agent's code is only its own logic.
 
 ```sh
 cd libs/hackbot-runtime
-uv run --extra dev pytest
+uv run --all-extras pytest
 ```

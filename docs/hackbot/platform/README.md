@@ -71,10 +71,12 @@ cd services/hackbot-api
 uv run --extra dev pytest
 ```
 
+The shared libraries need `--all-extras` instead of `--extra dev`.
+
 Run `pre-commit run --all-files` before you open a pull request. Small, focused pull
 requests are much easier to review, above all when they touch a trust boundary.
 
-If you are looking for something to do, see the
-[open issues](https://github.com/mozilla/ai-dev/issues), and ask in
+If you are looking for something to do, see the [open
+issues](https://github.com/mozilla/ai-dev/issues), and ask in
 [Matrix](../README.md#getting-help) when something here is unclear. If you had to ask, this
 guide has a gap, and filling it is a good first contribution.

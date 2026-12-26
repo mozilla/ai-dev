@@ -6,8 +6,8 @@ client of the [API](api.md). It has no database.
 ## How it works
 
 **The browser never talks to the API.** It calls the UI's own server, which checks the session
-and then calls the API with its key. So the key stays on the server, and the API can trust who
-the UI says is asking.
+and then calls the API with its key. So the key stays on the server, and the name of the person
+asking comes from their session, not from the browser.
 
 **Sign-in uses Google, for `@mozilla.com` accounts only.** The domain is checked at sign-in,
 and again on every request. The session lives in an encrypted cookie, so every instance of the

@@ -15,8 +15,8 @@ Hackbot needs to know that your agent exists. In
 - **An input schema**, which is your agent's public interface. The API validates requests
   against it and passes each field to your agent. Values that are fixed for a deployment
   aren't inputs.
-- **A registry entry**, with its name, description and
-  [action policy](designing.md#choose-what-happens-to-its-actions).
+- **A registry entry**, with its name, description and [action
+  policy](designing.md#choose-what-happens-to-its-actions).
 
 The UI in [services/hackbot-ui/](../../../services/hackbot-ui/) has its own list of agents
 and a form for their inputs, so add it there too. Add the agent's tests to the CI
@@ -56,21 +56,21 @@ bot gets a worse reception than an expected one.
 
 **When a run looks wrong**, start from its page in the UI:
 
-| Look at        | To learn                                                   |
-| -------------- | ---------------------------------------------------------- |
-| Error          | Why it failed                                              |
-| Findings       | What it concluded                                          |
-| Actions        | What it proposed, and whether applying it worked           |
-| Agent log      | What it did, in order                                      |
-| Traces (Weave) | Every model call and tool call, with its duration and cost |
+| Look at                        | To learn                                                   |
+| ------------------------------ | ---------------------------------------------------------- |
+| Error                          | Why it failed                                              |
+| Findings                       | What it concluded                                          |
+| Actions                        | What it proposed, and whether applying it worked           |
+| `logs/agent.log`, in Artifacts | What it did, in order                                      |
+| Traces (Weave)                 | Every model call and tool call, with its duration and cost |
 
 To reproduce a run, use the same inputs locally. The world may have moved on: the bug can
 have new comments, and the source can have changed.
 
 **Traces** are the best way to see patterns across many runs, such as where time and money
-go or which tool keeps failing. Access is by invitation to the W&B team, so ask a maintainer.
-You can also query them with an AI assistant, through the
-[W&B MCP server](https://docs.coreweave.com/products/wandb/platform/ai-assistants).
+go or which tool keeps failing. Access is by invitation to the W&B team, so ask a
+maintainer. You can also [query them with an AI
+assistant](#querying-traces-with-an-ai-assistant).
 
 **Keep evaluating.** Rerun your examples when you change the prompt, the tools or the model.
 A newer model isn't automatically better at your task. Turn each interesting failure into a

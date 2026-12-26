@@ -36,8 +36,8 @@ An action has two halves, in two packages that are released separately:
 1. **Recording**, in the runtime: what the agent calls. It validates and records.
 2. **Applying**, in the API: a handler that does it for real, with the real credentials.
 
-Release the API first. Otherwise an agent can record actions that nothing knows how to
-apply.
+Release the API first, all the way to production, and only then the agent. Otherwise an agent
+can record actions that nothing knows how to apply.
 
 Design it with these questions:
 
@@ -71,22 +71,21 @@ Update [asking Hackbot for help](../usage/starting-runs.md) in the same pull req
 
 The runtime is built into every agent's image, so agents pick up a change **when they are
 next released**, not all at once. For a while, the API has to work with agents built on both
-the old and the new version. Add before you remove, and keep the summary compatible.
+the old and the new version. Add before you remove, and keep the summary and the
+names of the saved files compatible.
 
 ## Changing the database
 
 Migrations run before the new version of the API starts, while the old version is still
 serving. They only go forward: rolling back the API doesn't undo them. So each one must work
 with the version before it. Add a column in one release, and remove the old one in a later
-release. See the
-[data model](api.md#data-model).
+release. See the [data model](api.md#data-model).
 
 ## Changing an agent's infrastructure
 
-An agent declares its machine in `hackbot.toml`, and the
-[deployment tool](deployment.md) explains what is allowed. Adding
-something is usually safe. Removing or renaming something may cut off rollbacks to earlier
-versions, so first release code that no longer needs it.
+An agent declares its machine in `hackbot.toml`, and the [deployment tool](deployment.md)
+explains what is allowed. Adding something is usually safe. Before removing or renaming
+something, release code that no longer needs it.
 
 ## Reviewing a change
 

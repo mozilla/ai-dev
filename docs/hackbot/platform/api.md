@@ -49,25 +49,27 @@ person asks again. An ID that the source gives to the comment or the flag does b
 ## Applying actions
 
 The actions of a successful run are saved one by one, then applied or held according to the
-agent's policy. Each action keeps its own state, and one that was applied is never applied
-again. So a repeated event, or a second click, continues where the last attempt stopped.
+agent's policy. Each action keeps its own state, and one that is marked as applied is not
+applied again. So a repeated event, or a second click, continues where the last attempt
+stopped. If the API stops between applying an action and saving that, the action can be
+repeated.
 
 **Actions can refer to each other.** A comment may need the link to a revision that doesn't
 exist until it is applied. The agent writes a placeholder, such as
-`{{actions.<action_id>.url}}`, and the API fills it in. If it can't, the action fails with an
-error a person can read, instead of posting broken text.
+`{{actions.<action_id>.url}}`, and the API fills it in. If it can't, because the first
+action failed, the placeholder stays in the text and may be posted that way.
 
 **Related actions are sent together.** Changes to one bug are merged with a comment on it, so
-people get one email instead of several. Inline comments on one GitHub pull request
-become one review.
+people get one email instead of several. A general comment and inline comments on one
+GitHub pull request become one review.
 
-**Bugzilla comments carry a hidden link to their run.** The API adds it when it posts the
+**Comments on a bug carry a hidden link to their run.** The API adds it when it posts the
 comment, so a model can't write or change it. Bugzilla shows it as a link in the comment's
 header.
 
-**The target comes from the registration, not from the agent**, wherever a wrong target would
-be dangerous. A pull request can only be opened on the repository registered for that agent,
-and can't change its workflows, since those would run with the repository's secrets.
+**A pull request can only be opened on the repository registered for the agent**, and can't
+change its workflows, since those would run with the repository's secrets. For other actions,
+the target comes from what the agent recorded, so only the agent's own checks limit it.
 
 ## Data model
 
@@ -93,5 +95,5 @@ fails.
 
 The local database starts with sample runs. Each folder in
 [dev/sample_runs/](../../../services/hackbot-api/dev/sample_runs/) is one. To add your own,
-copy the closest. Editing one that is already loaded has no effect until you start again with
-an empty database, using `docker compose down -v`.
+copy the closest. Editing one that is already loaded has no effect until you start again
+with an empty database, using `docker compose down -v`.

@@ -36,10 +36,10 @@ is one, then choose **Apply pending actions**.
 - It applies **all** of the run's waiting actions. You can't pick some of them.
 - They are posted from Hackbot's account, where others will see them.
 - If you don't agree with them, leave them. Actions that nobody applies never happen.
-- If one fails, the page shows why, and the same button tries it again. What already
+- If one fails, the page shows why, and the button changes to **Retry failed actions**. What already
   succeeded isn't repeated.
 
-Nothing from a failed run is ever applied.
+Nothing from a failed run is posted.
 
 ## Reviewing a patch
 
@@ -53,8 +53,8 @@ review until a person decides it is worth it. To take it further:
    yourself.
 5. Send it through normal review.
 
-If a link to a try push is included, the push started **after** the agent finished. The agent
-hasn't seen those results, so look at them yourself.
+If a link to a try push is included, the push usually started **after** the agent
+finished. The agent hasn't seen those results, so look at them yourself.
 
 ## Reviewing a comment or an analysis
 

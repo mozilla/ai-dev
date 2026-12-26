@@ -26,7 +26,8 @@ agent can't write its results.
 ## 2. Run an existing agent
 
 `perf-fix-scout` is a good first one. It is small, and needs no checkout or build. From the
-root of the repository, with the number of any public, open bug:
+root of the repository, with the number of a public, open bug that has no patch and no
+comment from Hackbot (it skips the others without calling the model):
 
 ```sh
 BUG_ID=1234567 docker compose --env-file .env \
@@ -36,8 +37,7 @@ BUG_ID=1234567 docker compose --env-file .env \
 This calls a real model, so it costs a little. When it ends, look in
 `~/hackbot/artifacts/<run_id>/`:
 
-- `summary.json` is the whole result: its status, findings and recorded actions. This is
-  all that Hackbot would read.
+- `summary.json` is the whole result: its status, findings and recorded actions.
 - `logs/agent.log` shows what the agent did, step by step.
 - `changes/` holds a patch, for agents that edit source.
 
@@ -62,8 +62,9 @@ Then make it yours:
 1. Rename the folder, the package, and every mention of the old name in `pyproject.toml`,
    the `Dockerfile` and `compose.yml`. Run `uv lock`.
 2. Cut `hackbot.toml` down to what you need.
-3. Define your inputs and your result. Decide on the findings before the prompt: they are
-   what you will judge the agent by.
+3. Define your inputs and your result. Each input is an environment variable: `bug_id` is
+   `BUG_ID`. List it in `compose.yml` too, or it never reaches the container. Decide on the
+   findings before the prompt: they are what you will judge the agent by.
 4. Write the prompt. Then allow the tools it needs, and only those.
 5. Leave actions out at first. Read the findings until you agree with them, then add
    actions one at a time.

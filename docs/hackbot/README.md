@@ -27,8 +27,8 @@ investigates, reports what it found, and stops.
   happens                (a run)              (its actions)            Slack, ...
 ```
 
-The important part is the third step. While it runs, an agent **doesn't change anything
-outside its own workspace**. It records what it would like to do, such as posting a comment
+The important part is the third step. While it runs, an agent **doesn't comment, submit
+or land anything itself**. It records what it would like to do, such as posting a comment
 or submitting a patch, and Hackbot does it once the run has succeeded. Depending on the
 agent, that happens automatically or after a person approves it.
 

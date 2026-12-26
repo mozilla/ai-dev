@@ -9,8 +9,9 @@ How it decides what is worth a run: [the pulse listener](../../docs/hackbot/plat
 ## Run it locally
 
 ```bash
+cd services/hackbot-pulse-listener
 export PULSE_USER=... PULSE_PASSWORD=...          # https://pulseguardian.mozilla.org
-export HACKBOT_API_URL=https://hackbot-api.../ HACKBOT_API_KEY=...
+export HACKBOT_API_URL=https://hackbot-api... HACKBOT_API_KEY=...
 export WATCHED_REPOS=autoland
 export DRY_RUN=true                               # log intended calls, don't POST
 uv run --package hackbot-pulse-listener python -m app
@@ -19,7 +20,8 @@ uv run --package hackbot-pulse-listener python -m app
 ## Test it
 
 ```bash
-uv run --package hackbot-pulse-listener pytest services/hackbot-pulse-listener/tests
+cd services/hackbot-pulse-listener
+uv run --extra dev pytest
 ```
 
 ## Deploy it

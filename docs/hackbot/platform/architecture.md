@@ -17,9 +17,8 @@
                        Bugzilla, Phabricator, Slack, ...
 ```
 
-- **hackbot-api** is the control plane, and the only part that knows which agents exist and
-  what state their runs are in. It starts runs, records how they end, and applies their
-  actions.
+- **hackbot-api** is the control plane, and the authority on which agents exist and what
+  state their runs are in. It starts runs, records how they end, and applies their actions.
 - **Agents** are container images. A run is one execution of an agent's image.
 - **hackbot-runtime** is the library inside each agent container. It does what is the same
   for every agent, so that an agent's code is only its own logic.
@@ -52,10 +51,11 @@ irregularly. As one-off jobs they are isolated from each other, cost nothing whe
 can crash without affecting anything else. The price is that nothing survives a run unless
 it is published.
 
-**The summary is the whole contract between an agent and the platform.** Everything after a
-run reads only its summary: status, findings, actions. The API doesn't know what an agent
-does, so adding one doesn't touch the life cycle. Keep it that way: if the platform needs to
-treat an agent differently, make it a declared policy, not a special case in the code.
+**The summary is the contract between an agent and the platform.** What happens after a run
+depends on its summary (status, findings, actions) and on a few files the runtime saves
+under fixed names, such as the patch. The API doesn't know what an agent does, so adding one
+doesn't touch the life cycle. Keep it that way: if the platform needs to treat an agent
+differently, make it a declared policy, not a special case in the code.
 
 **Agents propose, the platform disposes.** An agent records its actions, and the API applies
 them later. This is what makes results reviewable, keeps failed runs from leaving half their

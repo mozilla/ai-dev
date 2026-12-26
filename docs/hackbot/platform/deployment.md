@@ -9,8 +9,9 @@ day-to-day steps are in [operating Hackbot](operations.md). This page explains h
 a **deployment record**: one file for each agent or service in each environment, saying what
 should run there.
 
-A deployment only writes the record. Terraform then applies it, so nothing has changed until
-that step finishes. The record keeps its history, which is what makes rollbacks possible.
+A deployment only writes the record. Terraform then applies it, and on Cloud Run nothing
+changes until that step finishes. Cloud Batch runs take their image straight from the
+record. The record keeps its history, which is what makes rollbacks possible.
 
 ## An agent's shape
 
@@ -22,14 +23,24 @@ An agent has one or more **runners**, the places it can run. Every agent has a d
 on Cloud Run. It can add others for what Cloud Run can't offer, such as a larger machine or
 hardware virtualization. Those run on [Cloud Batch](cloud-batch.md).
 
-Changes to a shape are of two kinds:
+**The time limit is also set in the API.** On Cloud Run, the limit in the agent's registration
+replaces the one in `hackbot.toml`, and without one the API uses its own default.
 
-| Change                                     | Effect                                                             |
-| ------------------------------------------ | ------------------------------------------------------------------ |
-| **Adds** something                         | Safe. Older images still fit, so you can roll back                 |
-| **Removes**, renames or replaces something | Older images may need what is gone, so you can't roll back to them |
+Be careful with changes to a shape that take something away:
+
+| Change                                                       | Effect                                                          |
+| ------------------------------------------------------------ | --------------------------------------------------------------- |
+| **Adds** something, except a broker                          | Safe. Older images still fit                                    |
+| **Removes**, renames or replaces something, or adds a broker | Older images may not fit, and a rollback to them may be refused |
 
 Before you remove something, release code that no longer needs it.
+
+Check a changed table before you merge it, since a bad one blocks the release of **every**
+agent:
+
+```sh
+uv run --package hackbot-deploy python -m hackbot_deploy info <agent>
+```
 
 The fields and their limits are defined in
 [schema.py](../../../tools/hackbot-deploy/hackbot_deploy/schema.py), and an unknown field is
@@ -57,7 +68,8 @@ for an approval.
 
 To roll back, publish the name of the agent or service to the rollbacks topic, then have
 someone approve it. The command is at the top of
-[rollback.yaml](../../../infra/hackbot/rollback.yaml). Doing it twice goes back two versions.
+[rollback.yaml](../../../infra/hackbot/rollback.yaml). Doing it twice goes back two
+versions.
 
 The API's migrations run before its new version is recorded, and a failed migration stops the
 deployment. A rollback never migrates. See the [data model](api.md#data-model).

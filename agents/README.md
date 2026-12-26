@@ -37,19 +37,20 @@ agents/<name>/
 
 ## Running an agent locally
 
-Put your keys in a `.env` file at the repo root, as in
-[your first agent](../docs/hackbot/agents/first-agent.md#1-set-up). Then run the
-agent's Compose service with its inputs:
+Put your keys in a `.env` file at the repo root, as in [your first
+agent](../docs/hackbot/agents/first-agent.md#1-set-up). Then run the agent's Compose file
+with its inputs, from the repo root:
 
 ```sh
-BUG_ID=<bug> docker compose up <name>-agent --build
+BUG_ID=<bug> docker compose --env-file .env \
+  -f agents/<name>/compose.yml up <name>-agent --build
 ```
 
 Each agent's README has its exact command and inputs.
 
 ## The root Compose file
 
-Most agents are included in the root `docker-compose.yml`, so they can run without naming
-their own file. When you add an agent, add its `compose.yml` to that list, unless it requires
-a variable the others don't. Compose checks required variables for every service, so one
-missing variable would stop all of them from starting.
+Most agents are also included in the root `docker-compose.yml`, so they can run without naming
+their own file. Compose checks the required variables of **every** agent it includes, so
+running any of them this way needs `BUG_ID` to be set. When you add an agent there, don't
+require a variable that the others don't.

@@ -29,8 +29,8 @@ The quickest way is to ask about a bug you are working on:
 2. Say what you want in a comment, and request `needinfo?` from `hackbot@mozilla.tld`.
 3. Wait for the reply. Hackbot answers on the bug, and clears the needinfo when it does.
 
-Or sign in to the [Hackbot UI](https://hackbot.moz.tools) with your Mozilla account, choose
-`bug-fix`, and enter the bug number. You can follow the run from there.
+Or sign in to the [Hackbot UI](https://hackbot.moz.tools) with your `@mozilla.com` Google
+account, choose `bug-fix`, and enter the bug number. You can follow the run from there.
 
 ## What to expect
 
@@ -39,8 +39,8 @@ runs take minutes and some take hours. You don't need to wait: the answer arrive
 asked, and the Hackbot UI emails you when a run you started there ends.
 
 **It works alone.** An agent can't stop to ask you a question. It works with what is on the
-bug or in your request, so a clear request matters. To continue the conversation, reply and
-mention it again, which starts a new run.
+bug or in your request, so a clear request matters. To continue the conversation, ask again
+the same way (a new needinfo on a bug, a new mention elsewhere), which starts a new run.
 
 **It can be wrong.** Treat its work like a contribution from someone new to the codebase:
 often useful, sometimes confidently mistaken. A confident tone is not evidence. Check the
@@ -49,10 +49,10 @@ reasoning, and look at what it says it did and didn't test.
 **It doesn't land code.** A patch from Hackbot goes through the same review as any other. A
 person decides whether to take it, change it or drop it, and is responsible for what lands.
 
-**It can't see private bugs.** Hackbot works with public information. It ignores requests on
-security-sensitive or otherwise restricted bugs. Don't paste confidential information into a
-request: results can end up in public places, and people at Mozilla can read runs in the
-Hackbot UI.
+**It can't see private bugs.** Hackbot works with public information. It ignores a needinfo
+on a security-sensitive or otherwise restricted bug, and can't read the bug if you ask from
+anywhere else. Don't paste confidential information into a request: results can end up in
+public places, and people at Mozilla can read runs in the Hackbot UI.
 
 **It has practical limits.** Agents work on Linux, without your hardware or accounts. They
 can't confirm a fix that only shows on Windows, macOS or a particular device, or judge
@@ -64,5 +64,6 @@ whether something _looks_ right.
 - **On Bugzilla and Phabricator**, people with the right permissions can start a run. On
   Bugzilla that means you can edit bugs (`editbugs`). If you can't start one, Hackbot
   stays silent rather than replying.
+- **On Slack**, anyone who can mention the app can start a run.
 
 Anyone can read and respond to what Hackbot posts in public.

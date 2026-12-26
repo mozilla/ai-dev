@@ -12,7 +12,6 @@ containers as on Cloud Run.
 - **The agent and the broker share the machine**, so they aren't sized separately.
 - **Inputs must be small.** An input that is too large could leave a job waiting forever, so
   the API refuses it. Put large data in cloud storage.
-- **A run can't be cancelled.** It ends when it finishes, or at its time limit.
 - **A long wait for a machine can lose results.** Permission to upload them is given when the
   run is requested, and it expires.
 

@@ -20,16 +20,16 @@ column says what happens to the result unless you choose **Review before publish
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------- |
 | [frontend-triage](../../../agents/frontend-triage/) | Finds the root cause of a user-facing Firefox bug and proposes a plan to fix it. It doesn't write the fix.                                                                                                               | New bugs in participating components             | When it is sure. Otherwise a person applies it |
 | [gecko-triage](../../../agents/gecko-triage/)       | Triages a Gecko bug. Each team can add its own rules. With no team, the run uses the shared rules for the bug's component. It reads profiles and logs, asks for missing information, and proposes severity and priority. | New and changed bugs in participating components | When a person applies it                       |
-| [perf-triage](../../../agents/perf-triage/)         | Rates the performance impact of a bug, using an attached profile when there is one.                                                                                                                                      | Bugs waiting for a performance rating            | When it is sure. Otherwise a person applies it |
+| [perf-triage](../../../agents/perf-triage/)         | Rates the performance impact of a bug, using a Firefox profile from the bug when there is one.                                                                                                                           | Bugs waiting for a performance rating            | When it is sure. Otherwise a person applies it |
 | [perf-fix-scout](../../../agents/perf-fix-scout/)   | Decides whether a bug is simple enough for Hackbot to fix alone. If so, it posts its analysis and starts `bug-fix`.                                                                                                      | New bugs in performance testing components       | Only when it says yes                          |
 
 ## Repairing CI failures
 
-| Agent                                               | What it does for you                                                                                                          | Also starts from                         | Its result is posted                                        |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------- |
-| [build-repair](../../../agents/build-repair/)       | Finds the commit that broke a build and proposes a fix to it.                                                                 | New build failures                       | The report is emailed. The patch waits for a person         |
-| [test-repair](../../../agents/test-repair/)         | Tells sheriffs whether a test failure is a regression or an intermittent, which commit caused it, and whether to back it out. | New test failures                        | The report is sent. **A backout always waits for a person** |
-| [test-repair-fix](../../../agents/test-repair-fix/) | Proposes a fix for the regression `test-repair` found, for the author to include when they reland.                            | A `test-repair` run that found the cause | The report is emailed. The patch waits for a person         |
+| Agent                                               | What it does for you                                                                                                          | Also starts from                         | Its result is posted                                         |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------ |
+| [build-repair](../../../agents/build-repair/)       | Finds the commit that broke a build and proposes a fix to it.                                                                 | New build failures                       | If it has a fix, it is emailed. The patch waits for a person |
+| [test-repair](../../../agents/test-repair/)         | Tells sheriffs whether a test failure is a regression or an intermittent, which commit caused it, and whether to back it out. | New test failures                        | The report is sent. **A backout always waits for a person**  |
+| [test-repair-fix](../../../agents/test-repair-fix/) | Proposes a fix for the regression `test-repair` found, for the author to include when they reland.                            | A `test-repair` run that found the cause | If it has a fix, it is emailed. The patch waits for a person |
 
 ## Web compatibility
 
@@ -56,5 +56,4 @@ column says what happens to the result unless you choose **Review before publish
   revision.
 - **A site is broken in Firefox**: `autowebcompat-repro` first, then
   `autowebcompat-diagnosis`.
-- **Nothing fits**: tell us what you need, or
-  [build an agent](../agents/README.md) for it.
+- **Nothing fits**: tell us what you need, or [build an agent](../agents/README.md) for it.

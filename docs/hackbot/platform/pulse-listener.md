@@ -7,15 +7,15 @@ investigating and the reporting.
 
 ## What deserves a run
 
-Most failures don't. In order, it leaves out:
+Most failures don't. It leaves out:
 
 1. **Failures that aren't from this push**: old pushes, and tasks that someone started by hand
    or that ran again.
 2. **Failures already being handled.** A push gets one run for each agent, because the agent
    looks at the push's other failures itself. A test that stays broken isn't investigated
    again on every later push.
-3. **Known problems.** For tests, it waits a while for a sheriff to classify the failure, and
-   drops it if it is intermittent or already fixed.
+3. **Known problems**, which a sheriff has classified as an infrastructure problem, intermittent
+   or already fixed. For tests, it waits a while for that classification.
 4. **Inherited failures.** It looks at earlier pushes to see whether the failure was already
    there.
 
@@ -23,8 +23,8 @@ Test runs also have a daily limit.
 
 ## Decisions to know
 
-**When a check can't be made, it starts the run.** An unnecessary run costs some money. A
-missed regression costs more. This is the opposite of the rule for
+**When it can't tell whether a failure deserves a run, it starts one.** An unnecessary run
+costs some money. A missed regression costs more. This is the opposite of the rule for
 [permissions](security.md#the-rules).
 
 **It skips the wait for reliable tests.** Waiting for a sheriff delays the failures that

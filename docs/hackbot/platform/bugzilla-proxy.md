@@ -1,7 +1,7 @@
 # The Bugzilla proxy
 
-> **Status:** being rolled out, for public bugs only. Agents can't read private bugs through
-> it yet.
+> **Status:** being rolled out, for public bugs only. `bug-fix` is the only agent set up to use
+> it, and its permission covers every public bug.
 
 The [Bugzilla proxy](../../../services/bugzilla-proxy/) stands between agents and Bugzilla. It
 gives each run its own narrow, temporary permission to read.
@@ -14,11 +14,13 @@ anything private. Some useful agents would need private bugs. Giving their key m
 would open everything that key can see to every run.
 
 With the proxy, the keys stay in one service. Each run gets a **token** that says what it may
-read, and that expires with the run. Access can be limited, recorded and revoked in one place.
+read, and that expires soon after the longest the run could last. Access is limited and
+recorded in one place. A single token can't be revoked, but the proxy's access can.
 
 ## The scope
 
 A token's scope is set by the agent's registration in the API. **A caller can't ask for one.**
+A scope can be written to include the run's own bug, and that number does come from the caller.
 
 - **It is a list of grants**, each saying which bugs, and how much of them. Rules inside a
   grant only ever narrow it.
@@ -27,14 +29,17 @@ A token's scope is set by the agent's registration in the API. **A caller can't 
 - **Private bugs are opt-in.** A bug in a security group is refused unless the grant names that
   group, and so is one whose groups the proxy can't see.
 
-The people who can start an agent with private access would already be able to see those bugs.
-The scope is still kept narrow, because everything a run reads can end up with the model, in
-its results and in its traces.
+The people who can start an agent with private access will have to be able to see those bugs
+already. The scope still has to be narrow, because everything a run reads can end up with
+the model, in its results and in its traces.
 
 ## How it answers
 
-- **It refuses, and never adjusts.** If it can't do exactly what was asked, it says what to
-  change. It doesn't quietly return less.
+- **It never changes a request.** If it can't do exactly what was asked, it refuses and says
+  what to change.
+- **It leaves things out silently only where Bugzilla does.** A search skips bugs the run can't
+  see, and lists skip private comments and attachments. So an empty search doesn't prove that
+  no such bug exists.
 - **A refusal reveals nothing.** A bug that doesn't exist and a bug that isn't allowed get the
   same answer. The real reason goes to the log.
 - **Searching can leak.** A match in a private comment reveals something even if the comment is
@@ -58,7 +63,11 @@ the audience were a Google address, the token would give full control of the API
 the least trusted part of the system.
 
 So the audience is a constant in the code, not a setting. The address the proxy gets
-certificates from is a constant too: whoever controls it could sign tokens for any run.
+certificates from is a constant too, apart from the API's account name, which is a setting.
+Whoever controls that address or that account can sign tokens for any run.
+
+The API gives the token to the broker. It would be simpler for the broker to get its own, but
+the agent shares the broker's cloud identity, so it could get the same token.
 
 ## Before agents can read private bugs
 
@@ -68,7 +77,8 @@ be in place first:
 - **We know who is asking.** Today a caller of the API says who the person is, and is
   trusted.
 - **Runs can be confidential.** Their page, files, traces and notifications have to be
-  restricted, and their actions kept from posting in public.
+  restricted, and their actions kept from posting in public. **A scope can already be marked
+  `confidential`, but that does none of this yet.**
 - **Untrusted text is filtered**, because a comment could try to make an agent leak what it
   read.
 - **The right people have agreed**: the security team, the Bugzilla team, and those
@@ -76,10 +86,10 @@ be in place first:
 
 ## Running an agent locally
 
-An agent whose `compose.yml` includes the proxy's reads Bugzilla through it, with your own
-key. By default it sees public bugs only, whatever your key can see.
+An agent whose `compose.yml` includes the proxy's reads Bugzilla through it. By default
+it sees public bugs only, and your key isn't used.
 
-To let it read a private bug, name the bug's security groups:
+To let it read a private bug with your key, name the bug's security groups:
 
 ```sh
 BUG_ID=1899123 BUGZILLA_GROUPS=core-security \
