@@ -3,7 +3,7 @@
 // Sessions are stateless cookies signed with BETTER_AUTH_SECRET, and browsers
 // share localhost cookies across ports. So this server, holding the same local
 // secret, can issue a session the UI accepts, and the UI itself needs no login
-// bypass. It is run by compose.yml and is not part of the production build.
+// bypass. It is run by compose.yml and is not part of the production image.
 import { createServer } from "node:http";
 
 import { betterAuth } from "better-auth";
