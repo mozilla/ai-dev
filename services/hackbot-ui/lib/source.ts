@@ -1,3 +1,4 @@
+import { remarkMdxMermaid } from "fumadocs-core/mdx-plugins";
 import { loader, update } from "fumadocs-core/source";
 import { pageSchema } from "fumadocs-core/source/schema";
 import { applyMdxPreset } from "fumadocs-mdx/config";
@@ -15,7 +16,11 @@ const docs = defineDocs({
     postprocess: { includeProcessedMarkdown: false },
     schema: pageSchema.partial({ title: true }),
     mdxOptions: applyMdxPreset({
-      remarkPlugins: (plugins) => [remarkRepoDocs, ...plugins],
+      remarkPlugins: (plugins) => [
+        remarkRepoDocs,
+        remarkMdxMermaid,
+        ...plugins,
+      ],
       valueToExport: ["title"],
     }),
   },

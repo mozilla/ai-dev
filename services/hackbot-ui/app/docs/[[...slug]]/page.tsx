@@ -8,6 +8,7 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { Mermaid } from "@/components/Mermaid";
 import { source } from "@/lib/source";
 
 type PageProps = { params: Promise<{ slug?: string[] }> };
@@ -41,7 +42,7 @@ export default async function Page({ params }: PageProps) {
       <DocsTitle>{title}</DocsTitle>
       <DocsDescription>{description}</DocsDescription>
       <DocsBody>
-        <Content components={defaultMdxComponents} />
+        <Content components={{ ...defaultMdxComponents, Mermaid }} />
       </DocsBody>
     </DocsPage>
   );

@@ -32,6 +32,9 @@ GitHub, so [the site adapts to them](../../../services/hackbot-ui/lib/docs-markd
   page of its folder.
 - Links between these docs stay on the site. Links to anything else in the repository go to
   GitHub.
+- Diagrams are `mermaid` code blocks, which GitHub draws too. The site
+  [draws them at build time](../../../services/hackbot-ui/components/Mermaid.tsx) with a
+  different renderer, so check a new one in both. It leaves out half of a two-way arrow.
 - `meta.json` sets the order of a folder's pages. Pages it doesn't list come last.
 
 The pages are built into the image, so a change to them appears with the next release of the

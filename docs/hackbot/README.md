@@ -21,10 +21,14 @@ An **agent** is a program that uses an AI model to do one kind of job. Each time
 that is a **run**: it starts with a small set of inputs (often just a bug number),
 investigates, reports what it found, and stops.
 
-```
-  someone asks,          an agent             Hackbot applies
-  or something     ──>   investigates   ──>   what it proposed   ──>   Bugzilla, Phabricator,
-  happens                (a run)              (its actions)            Slack, ...
+```mermaid
+flowchart LR
+  ask["Someone asks,<br/>or something happens"]
+  run["An agent investigates<br/>(a run)"]
+  apply["Hackbot applies what<br/>it proposed (its actions)"]
+  out["Bugzilla, Phabricator,<br/>Slack, ..."]
+
+  ask --> run --> apply --> out
 ```
 
 The important part is the third step. While it runs, an agent **doesn't comment, submit

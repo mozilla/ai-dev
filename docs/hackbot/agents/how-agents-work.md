@@ -2,10 +2,15 @@
 
 ## A run, from the agent's side
 
-```
-  inputs  ──>  the platform     ──>  your code     ──>  the platform      ──>  actions
-               prepares what         investigates,      saves findings,        applied after
-               you declared          records actions    logs and changes       the run succeeds
+```mermaid
+flowchart LR
+  inputs["Inputs"]
+  prepare["The platform<br/>prepares what<br/>you declared"]
+  code["Your code<br/>investigates and<br/>records actions"]
+  save["The platform<br/>saves findings,<br/>logs and changes"]
+  actions["Actions<br/>are applied after<br/>the run succeeds"]
+
+  inputs --> prepare --> code --> save --> actions
 ```
 
 An agent is a container that starts, does one piece of work and exits. **Nothing survives
