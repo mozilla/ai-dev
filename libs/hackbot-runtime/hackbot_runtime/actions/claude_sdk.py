@@ -47,3 +47,14 @@ def actions_to_tool_names(types: list[str]) -> list[str]:
     builds (same server name + tool-name mapping).
     """
     return [f"mcp__{ACTIONS_SERVER_NAME}__{tool_name_for(t)}" for t in types]
+
+
+def remind_before_stop(reminder: str):
+    """A Stop hook that sends ``reminder`` once before the agent finishes."""
+
+    async def hook(input_data: dict, tool_use_id: str | None, context) -> dict:
+        if input_data["stop_hook_active"]:
+            return {}
+        return {"decision": "block", "reason": reminder}
+
+    return hook

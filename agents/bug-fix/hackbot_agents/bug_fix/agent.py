@@ -17,13 +17,18 @@ from claude_agent_sdk import (
     AgentDefinition,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    HookMatcher,
     McpServerConfig,
     ResultMessage,
 )
 from hackbot_runtime import ActionsRecorder, AgentError, HackbotAgentResult
-from hackbot_runtime.actions import ACTIONS_SERVER_NAME
+from hackbot_runtime.actions import ACTIONS_SERVER_NAME, feedback
 from hackbot_runtime.actions.bugzilla import update_bug
-from hackbot_runtime.actions.claude_sdk import actions_server_for, actions_to_tool_names
+from hackbot_runtime.actions.claude_sdk import (
+    actions_server_for,
+    actions_to_tool_names,
+    remind_before_stop,
+)
 from hackbot_runtime.actions.slack import REPLY_ACTION_TYPE, reply_in_thread
 from hackbot_runtime.claude import Reporter
 
@@ -228,6 +233,9 @@ async def run_bug_fix(
         model=model,
         max_turns=max_turns,
         **({"effort": effort} if effort else {}),
+        hooks={
+            "Stop": [HookMatcher(hooks=[remind_before_stop(feedback.REPORT_REMINDER)])]
+        },
         thinking={"type": "adaptive", "display": "summarized"},
         # Loads the Firefox tree's CLAUDE.md, which imports its AGENTS.md.
         setting_sources=["project"],
