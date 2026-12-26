@@ -6,8 +6,7 @@ triggers the environment's Spacelift stack so that apply happens now, and
 waits for it, so the build fails if the apply does.
 
 Which stack, and which API key, the build's trigger passes in
-(webservices-infra, hackbot/tf/modules/resources/build.tf). A trigger that
-passes none yet triggers nothing.
+(webservices-infra, hackbot/tf/modules/resources/build.tf).
 
 The key is an OIDC one: the build exchanges a Google ID token for its own
 service account (the environment's release account) for a Spacelift token, so

@@ -326,8 +326,9 @@ def _ship(
 def check_shape(agent: str, shape: dict[str, Any]) -> None:
     """Refuse a shape that isn't exactly what a valid ``[deploy]`` table produces.
 
-    Shapes come from the repository, or from records written from it; this
-    catches a record edited by hand, or one from a newer or older tool.
+    Only this tool writes shapes, but a promotion or a rollback can carry one
+    recorded under other limits, and a shape Terraform refuses blocks every
+    apply in the environment.
     """
     try:
         config = DeployConfig.model_validate(shape)
@@ -394,7 +395,7 @@ def deploy_agent(
 
     if rollback:
         target = _rollback_target(current, key, env)
-        images, shape = dict(target["images"]), target.get("shape")
+        images, shape = dict(target["images"]), target["shape"]
     if not images or "agent" not in images:
         raise DeployError("an agent image is required")
     for ref in images.values():
@@ -403,13 +404,6 @@ def deploy_agent(
     image_hash, labels = _image_hash(cloud, images)
 
     if shape is None:
-        # Terraform builds the agent from the record's shape, so a record
-        # without one would leave it nothing to build.
-        if rollback:
-            raise DeployError(
-                f"can't roll {agent} back in {env.name}: the deployment before the "
-                "current one has no shape recorded, and Terraform needs one"
-            )
         raise DeployError(
             f"{agent} in {env.name}: no shape given; Terraform builds the agent from its record's shape"
         )
@@ -427,7 +421,7 @@ def deploy_agent(
         raise DeployError(
             f"{agent} runs containers {sorted(required)}, but images were given for {sorted(images)}"
         )
-    if current and current.get("images") == images and current.get("shape") == shape:
+    if current and current["images"] == images and current["shape"] == shape:
         return Result(key, env.name, "unchanged", images, image_hash, current)
     _refuse_stale(
         current, labels.get(LABEL_CREATED), agent, env, rollback=rollback, force=force
@@ -552,9 +546,7 @@ def promote(
         return deploy_service(
             cloud, name, target, next(iter(images.values())), **kwargs
         )
-    return deploy_agent(
-        cloud, name, target, images, shape=record.get("shape"), **kwargs
-    )
+    return deploy_agent(cloud, name, target, images, shape=record["shape"], **kwargs)
 
 
 def rollback(

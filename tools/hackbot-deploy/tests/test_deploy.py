@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,7 +14,7 @@ from hackbot_deploy.deploy import (
 )
 from hackbot_deploy.schema import DeployConfig, config_hash
 
-DEV, STAGE = ENVIRONMENTS["dev"], ENVIRONMENTS["stage"]
+DEV, STAGE, PROD = (ENVIRONMENTS[name] for name in ("dev", "stage", "prod"))
 REPO = "us-docker.pkg.dev/moz-fx-hackbot-prod/hackbot-prod"
 
 # bug-fix's shape, unless a test says otherwise.
@@ -1062,25 +1063,6 @@ def test_a_shape_is_required() -> None:
         ship_shaped(FakeCloud(), 1, None)
 
 
-def test_a_rollback_refuses_a_deployment_without_a_shape() -> None:
-    cloud = FakeCloud()
-    ship_shaped(cloud, 2, SHAPE)
-    record = cloud.record(DEV, "agents/bug-fix")
-    record["history"] = [
-        {
-            "images": {
-                "agent": cloud.build(image("bug-fix-agent", 1), "h1"),
-                "broker": cloud.build(image("bug-fix-broker", 1), "h1"),
-            },
-            "config_hash": "h1",
-        }
-    ]
-    cloud.put(DEV.registry_bucket, "deployments/agents/bug-fix.json", record)
-
-    with pytest.raises(DeployError, match="no shape recorded"):
-        deploy.rollback(cloud, "agents/bug-fix", DEV, actor="test")
-
-
 def test_the_images_must_be_built_for_the_shape() -> None:
     cloud = FakeCloud()
     with pytest.raises(DeployError, match="built for shape"):
@@ -1139,3 +1121,85 @@ def test_deploy_cli_records_the_checkouts_shape(tmp_path, monkeypatch) -> None:
 
     assert exit_.value.code == 0
     assert cloud.record(DEV, "agents/bug-fix")["shape"] == shape
+
+
+# --- Something new, from its first release to a rollback ----------------------
+
+
+def release_to_stage(
+    cloud: FakeCloud, root: Path, digests: Path, name: str, n: int, version: str
+) -> list[str]:
+    """What a stage build does for ``name``: plan it, build it, release it."""
+    (root / name / "VERSION").write_text(f"{version}\n")
+    planned = release.plan(cloud, STAGE, root, names=[name], pusher="someone")
+    for item in planned:
+        short = name.split("/")[1]
+        containers = [short]
+        if name.startswith("agents/"):
+            containers = [f"{short}-agent"] + [f"{short}-broker"] * item.has_broker
+        for container in containers:
+            ref = cloud.build(
+                image(container, n),
+                item.config_hash or "",
+                f"2026-10-09T1{n}:00:00Z",
+                version,
+            )
+            (digests / f"{container}.digest").write_text(ref + "\n")
+    released, failed = release.run(
+        cloud, STAGE, planned, digests, actor="test", root=root
+    )
+    assert failed == []
+    return released
+
+
+@pytest.mark.parametrize("broker", [False, True])
+def test_a_new_agent_reaches_prod_and_rolls_back(tmp_path: Path, broker: bool) -> None:
+    cloud, root = FakeCloud(), tmp_path / "repo"
+    name = "agents/brand-new"
+    write_agent(root, "brand-new", "0.1.0", broker=broker)
+
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == [
+        f"{name} 0.1.0"
+    ]
+    assert promote(cloud, name, STAGE, PROD, revision="abc123").action == "deployed"
+    first = cloud.record(PROD, name)
+    assert first["shape"] == release.agent_shape(root, "brand-new")
+    assert set(first["images"]) == ({"agent", "broker"} if broker else {"agent"})
+    assert first["history"] == []
+    with pytest.raises(DeployError, match="no earlier deployment"):
+        deploy.rollback(cloud, name, PROD)
+
+    # The same version again releases nothing.
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == []
+
+    release_to_stage(cloud, root, tmp_path, name, 2, "0.2.0")
+    promote(cloud, name, STAGE, PROD)
+    deploy.rollback(cloud, name, PROD)
+    back = cloud.record(PROD, name)
+    assert (back["version"], back["images"], back["shape"]) == (
+        "0.1.0",
+        first["images"],
+        first["shape"],
+    )
+
+
+def test_a_new_service_reaches_prod_and_rolls_back(tmp_path: Path) -> None:
+    cloud, root = FakeCloud(), tmp_path / "repo"
+    name = "services/brand-new"
+    (root / name).mkdir(parents=True)
+
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == [
+        f"{name} 0.1.0"
+    ]
+    assert promote(cloud, name, STAGE, PROD, revision="abc123").action == "deployed"
+    first = cloud.record(PROD, name)
+    # Terraform looks the image up by the service's name.
+    assert first["images"] == {"brand-new": image("brand-new", 1)}
+    assert "shape" not in first
+
+    release_to_stage(cloud, root, tmp_path, name, 2, "0.2.0")
+    promote(cloud, name, STAGE, PROD)
+    deploy.rollback(cloud, name, PROD)
+    assert cloud.record(PROD, name)["images"] == first["images"]
+    # Without an entry in MIGRATIONS, no migration Job is expected.
+    assert cloud.calls == []
