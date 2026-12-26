@@ -33,7 +33,7 @@ services:
   # Signs you in without a Google OAuth client. See dev/login.ts.
   hackbot-ui-login:
     <<: *ui
-    command: node dev/login.ts
+    command: node --watch dev/login.ts
     environment:
       BETTER_AUTH_URL: http://localhost:3000
       BETTER_AUTH_SECRET: *secret
