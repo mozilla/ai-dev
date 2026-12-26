@@ -93,14 +93,19 @@ needs an infrastructure change, apply that change first.
 its first release writes its record, and Terraform creates what it runs on from that. It also has
 to be [registered](../agents/shipping.md#1-register-it) before Hackbot can start it.
 
-**A service** needs both repositories, in this order:
+**A service** needs both repositories, webservices-infra first:
 
-1. In webservices-infra, add its Cloud Run service, and add it to `service_builds`, which creates
-   its release triggers. It has no record yet, so create the service only once it has
-   one. Otherwise Terraform fails, for everything in that environment.
-2. Here, add `services/<service>/cloudbuild.yaml`, copied from another service, and a `VERSION`
-   file. Its container must have the service's name.
+1. **In webservices-infra**, define its Cloud Run service like the existing ones, and add it to
+   `service_builds` with `new = true`, which also creates its release triggers. Once applied, the
+   service runs a placeholder image in every environment. The container must have the service's
+   name.
+2. **Here**, merge the service with a `cloudbuild.yaml`, copied from another service, and a
+   `VERSION` file. That releases it like any other version: to staging, then to production once
+   approved. Each release replaces the placeholder there. To put it on dev, push a
+   `dev/services/<service>` branch.
+3. **In webservices-infra**, remove `new = true` once the service is released to every environment.
+   From then on, a missing record is an error instead of bringing the placeholder back.
 
-Merging the `VERSION` file is the first release. If the service has a database, also add it to
-`MIGRATIONS` in [deploy.py](../../../tools/hackbot-deploy/hackbot_deploy/deploy.py), and create
-its migration job in webservices-infra first.
+If the service has database migrations, define its migration job in step 1 too, with the same image
+and the same permissions as the API's, and add it to `MIGRATIONS` in
+[deploy.py](../../../tools/hackbot-deploy/hackbot_deploy/deploy.py) in step 2.
