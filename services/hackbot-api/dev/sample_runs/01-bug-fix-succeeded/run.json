@@ -1,0 +1,31 @@
+{
+  "run_id": "00000001-0000-0000-0000-000000000000",
+  "agent": "bug-fix",
+  "status": "succeeded",
+  "minutes_ago": 5,
+  "inputs": { "bug_id": 1900001 },
+  "requested_by": "local-developer@mozilla.com",
+  "findings": {
+    "bug_id": 1900001,
+    "result": "## Fix\n\n`updateTitle` read from a browser that no longer exists once its tab starts closing.\n\n- Return early for closing tabs\n- Added a **browser test** that covers it"
+  },
+  "actions": [
+    {
+      "type": "phabricator.submit_patch",
+      "params": {
+        "bug_id": 1900001,
+        "title": "Bug 1900001 - Skip title updates for closing tabs",
+        "summary": "The browser is gone once the tab starts closing."
+      },
+      "status": "pending"
+    },
+    {
+      "type": "bugzilla.add_comment",
+      "params": {
+        "bug_id": 1900001,
+        "text": "I found the cause and proposed a patch."
+      },
+      "status": "pending"
+    }
+  ]
+}

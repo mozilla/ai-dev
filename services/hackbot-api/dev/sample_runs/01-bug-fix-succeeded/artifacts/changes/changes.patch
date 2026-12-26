@@ -1,0 +1,26 @@
+diff --git a/browser/components/tabbrowser/content/tabbrowser.js b/browser/components/tabbrowser/content/tabbrowser.js
+--- a/browser/components/tabbrowser/content/tabbrowser.js
++++ b/browser/components/tabbrowser/content/tabbrowser.js
+@@ -100,5 +100,9 @@
+     updateTitle(tab) {
+       const browser = this.getBrowserForTab(tab);
+-      const title = browser.contentTitle;
++      // The browser is gone once the tab starts closing.
++      if (!browser || tab.closing) {
++        return false;
++      }
++      const title = browser.contentTitle.trim();
+       return this._setTabLabel(tab, title);
+     }
+diff --git a/browser/components/tabbrowser/test/browser/browser_title_on_close.js b/browser/components/tabbrowser/test/browser/browser_title_on_close.js
+new file mode 100644
+--- /dev/null
++++ b/browser/components/tabbrowser/test/browser/browser_title_on_close.js
+@@ -0,0 +1,7 @@
++"use strict";
++
++add_task(async function test_title_update_while_closing() {
++  const tab = await BrowserTestUtils.openNewForegroundTab(gBrowser);
++  BrowserTestUtils.removeTab(tab);
++  ok(!gBrowser.updateTitle(tab), "A closing tab's title is not updated");
++});

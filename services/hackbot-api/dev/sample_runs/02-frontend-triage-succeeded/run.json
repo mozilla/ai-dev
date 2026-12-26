@@ -1,0 +1,40 @@
+{
+  "run_id": "00000002-0000-0000-0000-000000000000",
+  "agent": "frontend-triage",
+  "status": "succeeded",
+  "minutes_ago": 55,
+  "inputs": { "bug_id": 1900002 },
+  "requested_by": "colleague@mozilla.com",
+  "findings": {
+    "bug_id": 1900002,
+    "product": "Firefox",
+    "component": "Address Bar",
+    "summary": "Pasting a URL with a trailing newline searches for it.",
+    "root_cause": "The pasted text is classified before it is trimmed, so the newline makes a valid URL look like a search query.",
+    "proposed_fix": "Trim the pasted value before classifying it.",
+    "target_files": ["browser/components/urlbar/UrlbarInput.sys.mjs"],
+    "confidence": "high",
+    "actionable": true,
+    "regressor_node": null,
+    "severity_assessment": {
+      "severity": "S3",
+      "rationale": "Annoying, but there is an easy workaround."
+    }
+  },
+  "actions": [
+    {
+      "type": "bugzilla.add_comment",
+      "params": { "bug_id": 1900002, "text": "**Triage:** likely S3." },
+      "status": "applied",
+      "result": {
+        "url": "https://bugzilla.mozilla.org/show_bug.cgi?id=1900002"
+      }
+    },
+    {
+      "type": "bugzilla.update_bug",
+      "params": { "bug_id": 1900002, "changes": { "severity": "S3" } },
+      "status": "failed",
+      "error": "Sample error: not authorized to edit this bug"
+    }
+  ]
+}

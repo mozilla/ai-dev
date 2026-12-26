@@ -1,0 +1,8 @@
+{
+  "run_id": "00000004-0000-0000-0000-000000000000",
+  "agent": "bug-fix",
+  "status": "running",
+  "minutes_ago": 155,
+  "inputs": { "bug_id": 1900003 },
+  "requested_by": "local-developer@mozilla.com"
+}

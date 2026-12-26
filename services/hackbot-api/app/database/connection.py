@@ -3,6 +3,7 @@ import logging
 from collections.abc import AsyncGenerator
 
 from google.cloud.sql.connector import Connector
+from sqlalchemy import URL
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import settings
@@ -18,21 +19,32 @@ async def init_db():
     """Initialize database connection. Call this on app startup."""
     global connector, engine, async_session_maker
 
-    loop = asyncio.get_running_loop()
-    connector = Connector(loop=loop)
-
-    async def get_connection():
-        return await connector.connect_async(
-            settings.cloud_sql_instance,
-            "asyncpg",
-            user=settings.db_user,
+    if settings.db_host:
+        url = URL.create(
+            "postgresql+asyncpg",
+            username=settings.db_user,
             password=settings.db_pass,
-            db=settings.db_name,
-            ip_type=settings.cloud_sql_ip_type,
+            host=settings.db_host,
+            database=settings.db_name,
         )
+        get_connection = None
+    else:
+        url = "postgresql+asyncpg://"
+        loop = asyncio.get_running_loop()
+        connector = Connector(loop=loop)
+
+        async def get_connection():
+            return await connector.connect_async(
+                settings.cloud_sql_instance,
+                "asyncpg",
+                user=settings.db_user,
+                password=settings.db_pass,
+                db=settings.db_name,
+                ip_type=settings.cloud_sql_ip_type,
+            )
 
     engine = create_async_engine(
-        "postgresql+asyncpg://",
+        url,
         async_creator=get_connection,
         pool_pre_ping=True,
         pool_size=5,

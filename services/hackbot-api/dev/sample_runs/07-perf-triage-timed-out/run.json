@@ -1,0 +1,9 @@
+{
+  "run_id": "00000007-0000-0000-0000-000000000000",
+  "agent": "perf-triage",
+  "status": "timed_out",
+  "minutes_ago": 305,
+  "inputs": { "bug_id": 1900005 },
+  "requested_by": "local-developer@mozilla.com",
+  "error": "Execution was cancelled or timed out"
+}
