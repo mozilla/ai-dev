@@ -2,32 +2,56 @@
 
 ## Environments
 
-| Environment | Purpose                                           |
-| ----------- | ------------------------------------------------- |
-| Development | Trying branches. Shared: the last deployment wins |
-| Staging     | The merged state, before it reaches people        |
-| Production  | [hackbot.moz.tools](https://hackbot.moz.tools)    |
+| Environment | Purpose                                           | UI                                                         | API                                                                     |
+| ----------- | ------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Development | Trying branches. Shared: the last deployment wins | [hackbot-dev.allizom.org](https://hackbot-dev.allizom.org) | [api.hackbot-dev.allizom.org](https://api.hackbot-dev.allizom.org/docs) |
+| Staging     | The merged state, before it reaches people        | [hackbot.allizom.org](https://hackbot.allizom.org)         | [api.hackbot.allizom.org](https://api.hackbot.allizom.org/docs)         |
+| Production  | Real use                                          | [hackbot.moz.tools](https://hackbot.moz.tools)             | [hackbot-api.moz.tools](https://hackbot-api.moz.tools/docs)             |
 
-Infrastructure is defined in mozilla/webservices-infra and applied by Terraform. The images
-are built from this repository.
+Development and staging use the matching test instances of Bugzilla, Phabricator and Lando,
+so nothing they do reaches the real ones.
+
+They also share one Google Cloud project, `moz-fx-hackbot-nonprod`, where every name ends in
+`-dev` or `-stage`. Production has its own, `moz-fx-hackbot-prod`, with no suffix. Everything
+runs in `us-west1`.
+
+The infrastructure is defined with Terraform in
+[mozilla/webservices-infra](https://github.com/mozilla/webservices-infra/tree/main/hackbot)
+(Mozilla only). Its README covers what isn't here: permissions, secrets, networks and setting
+up an environment.
 
 ## Releasing
 
-A release is a change to a `VERSION` file. Merging it builds the image and releases it to
-staging. What happens next depends on what it is:
+| To...                      | Do this                                                     | Then                                                           |
+| -------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------- |
+| Try a branch               | Push it to `dev/agents/<agent>` or `dev/services/<service>` | It replaces what development runs                              |
+| Release an **agent**       | Merge a change to `agents/<agent>/VERSION`                  | It goes to staging, then to production **on its own**          |
+| Release a **service**      | Merge a change to `services/<service>/VERSION`              | It goes to staging, then waits for a maintainer to approve it  |
+| Release the same one again | Run its [staging trigger][triggers] by hand                 | It is released whatever its version is, and continues as above |
 
-- **Agents** continue to production on their own.
-- **Services**, such as the API and the UI, wait for a maintainer to approve the promotion.
+The services are `hackbot-api`, `hackbot-ui` and `bugzilla-proxy`. Merging a change without
+bumping a version releases nothing.
 
-A promotion reuses the images that staging ran. Nothing is rebuilt. The pipeline writes down
-which version an environment should run, and Terraform makes it so, which means a deployment
-isn't finished when the build is, but when Terraform has applied it.
+[triggers]: https://console.cloud.google.com/cloud-build/triggers;region=us-west1?project=moz-fx-hackbot-nonprod
 
-To try a branch in development, push it to the branch name reserved for that agent or
-service. The names, the commands and the rules are in the [deployment page](deployment.md).
+**To try a branch**, push it to mozilla/ai-dev, not to a fork:
 
-The CI listener isn't part of this pipeline. It has its own [deployment
-script](../../../services/hackbot-pulse-listener/deploy.sh).
+```sh
+git push -f upstream HEAD:dev/agents/bug-fix
+git push -f upstream HEAD:dev/services/hackbot-api
+```
+
+You can add a suffix, such as `dev/agents/bug-fix/my-fix`, so you don't overwrite someone
+else's branch. It still deploys to the same place. `dev/agents/all` releases every agent.
+
+**To approve a service**, open the link posted in `#hackbot-alerts` on Slack, or find the
+waiting build in [production's build history][prod-builds]. Check it in staging first. Reject
+the ones for `bugzilla-proxy`, which isn't in production yet.
+
+[prod-builds]: https://console.cloud.google.com/cloud-build/builds;region=us-west1?project=moz-fx-hackbot-prod
+
+**To release agents by hand**, set `_AGENTS` on the `stage-agents` trigger to their names,
+separated by commas. Without it, the trigger releases all of them.
 
 **When a change spans several parts**, release them in the order that keeps each step
 working: infrastructure that adds something, then the API, then the agents, then the UI.
@@ -38,15 +62,28 @@ the agent would reach production while the API waits for approval.
 the version already recorded, releases nothing and passes. Run the staging trigger by hand
 instead, which releases whatever the version is.
 
+This is only for staging. A failed build in development or production can be retried.
+
+**The CI listener isn't part of this pipeline.** It isn't in the projects above yet
+([#7766](https://github.com/mozilla/ai-dev/issues/7766)), and is deployed by hand with its own
+[script](../../../services/hackbot-pulse-listener/deploy.sh).
+
 **The shared libraries** in `libs/` have a `VERSION` too, but changing it
 [publishes them to PyPI](../../../.github/workflows/publish-libs.yml). It doesn't release any
 agent.
 
 ## Rolling back
 
-Rolling back production returns an agent or a service to the version it ran before, and
-needs an approval. The request and its approval are described in the [deployment
-page](deployment.md#prod).
+Rolling back production returns an agent or a service to the version it ran before. Ask for it
+by name, then have someone approve the build, as for a service:
+
+```sh
+gcloud pubsub topics publish hackbot-rollbacks --project moz-fx-hackbot-prod \
+  --message '{"name": "agents/bug-fix"}'
+```
+
+Doing it twice goes back two versions. This is only for production. In staging, revert the change
+and release it as a new version.
 
 - Rolling back the API **doesn't undo database migrations**. Fix a bad one with a new one.
 - Rolling back an agent doesn't undo what it already posted.
@@ -67,6 +104,34 @@ Start with the run's page in the UI. Then:
 | Why didn't the container start, or finish? | The logs of that execution in Google Cloud                              |
 | Was a request ignored?                     | The API's logs, and its response to the webhook, which gives the reason |
 | Which version is running?                  | The deployment records, and the build history                           |
+
+| What               | Development               | Staging                      | Production                 |
+| ------------------ | ------------------------- | ---------------------------- | -------------------------- |
+| Traces             | [hackbot-dev][weave-dev]  | [hackbot-stage][weave-stage] | [hackbot-prod][weave-prod] |
+| Logs               | [nonprod][logs-nonprod]   | [nonprod][logs-nonprod]      | [prod][logs-prod]          |
+| Agents' jobs       | [nonprod][jobs-nonprod]   | [nonprod][jobs-nonprod]      | [prod][jobs-prod]          |
+| Builds             | [nonprod][builds-nonprod] | [nonprod][builds-nonprod]    | [prod][prod-builds]        |
+| Deployment records | [dev][records-dev]        | [stage][records-stage]       | [prod][records-prod]       |
+| Terraform runs     | [hackbot-dev][stack-dev]  | [hackbot-stage][stack-stage] | [hackbot-prod][stack-prod] |
+
+In [Sentry](https://mozilla.sentry.io/projects/), each service has a project named after it, the
+agents share one, and errors are tagged with their environment. Failed builds are posted in
+`#hackbot-alerts`.
+
+[weave-dev]: https://wandb.ai/moz-bugbug/hackbot-dev/weave/agents
+[weave-stage]: https://wandb.ai/moz-bugbug/hackbot-stage/weave/agents
+[weave-prod]: https://wandb.ai/moz-bugbug/hackbot-prod/weave/agents
+[logs-nonprod]: https://console.cloud.google.com/logs/query?project=moz-fx-hackbot-nonprod
+[logs-prod]: https://console.cloud.google.com/logs/query?project=moz-fx-hackbot-prod
+[jobs-nonprod]: https://console.cloud.google.com/run/jobs?project=moz-fx-hackbot-nonprod
+[jobs-prod]: https://console.cloud.google.com/run/jobs?project=moz-fx-hackbot-prod
+[builds-nonprod]: https://console.cloud.google.com/cloud-build/builds;region=us-west1?project=moz-fx-hackbot-nonprod
+[records-dev]: https://console.cloud.google.com/storage/browser/moz-fx-hackbot-nonprod-registry-dev/deployments
+[records-stage]: https://console.cloud.google.com/storage/browser/moz-fx-hackbot-nonprod-registry-stage/deployments
+[records-prod]: https://console.cloud.google.com/storage/browser/moz-fx-hackbot-prod-registry/deployments
+[stack-dev]: https://mozilla.app.spacelift.io/stack/hackbot-dev
+[stack-stage]: https://mozilla.app.spacelift.io/stack/hackbot-stage
+[stack-prod]: https://mozilla.app.spacelift.io/stack/hackbot-prod
 
 Each run has one ID, which appears in the UI, the traces and the error reports. How traces
 are organized is in the [runtime page](runtime.md#tracing-weave).

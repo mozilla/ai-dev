@@ -36,10 +36,13 @@ So for an agent, **a merged version bump reaches production without another appr
 a risky change in development first, and bump the version only when you mean to release.
 Merging without a bump releases nothing.
 
-The machine your agent needs is declared in its `hackbot.toml`. Changing code or prompts is
-an ordinary release, but changing that declaration changes infrastructure and may need a
-maintainer. **So does an agent's first deployment**, so plan for it with them. The
-commands and rules are in [deployment](../platform/deployment.md).
+The machine your agent needs is declared in its `hackbot.toml`, and a change to it ships with a
+release, like code. The first deployment is also an ordinary release, but Hackbot can't start your
+agent until the API and the UI that know about it are released, and **a maintainer has to approve
+those**.
+
+The commands are in [operating Hackbot](../platform/operations.md#releasing), and the rules for
+`hackbot.toml` in [deployment](../platform/deployment.md#an-agents-shape).
 
 ## 3. Introduce it gradually
 

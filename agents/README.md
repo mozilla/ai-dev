@@ -3,14 +3,15 @@
 Each subdirectory is one self-contained agent: its logic, its image and its local setup live
 together, so you can understand one without reading the others.
 
-| You want to...                            | Read                                                      |
-| ----------------------------------------- | --------------------------------------------------------- |
-| Know what each agent does                 | [The agents](../docs/hackbot/usage/catalog.md)            |
-| Create or change an agent                 | [Building agents](../docs/hackbot/agents/README.md)       |
-| Run one on your machine                   | [Your first agent](../docs/hackbot/agents/first-agent.md) |
-| Look up what the runtime offers           | [hackbot-runtime](../docs/hackbot/platform/runtime.md)    |
-| Look up the tools an agent can use        | [agent-tools](../docs/hackbot/platform/agent-tools.md)    |
-| Declare an agent's machine, or release it | [hackbot-deploy](../docs/hackbot/platform/deployment.md)  |
+| You want to...                     | Read                                                                  |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| Know what each agent does          | [The agents](../docs/hackbot/usage/catalog.md)                        |
+| Create or change an agent          | [Building agents](../docs/hackbot/agents/README.md)                   |
+| Run one on your machine            | [Your first agent](../docs/hackbot/agents/first-agent.md)             |
+| Look up what the runtime offers    | [hackbot-runtime](../docs/hackbot/platform/runtime.md)                |
+| Look up the tools an agent can use | [agent-tools](../docs/hackbot/platform/agent-tools.md)                |
+| Release an agent                   | [Operating Hackbot](../docs/hackbot/platform/operations.md#releasing) |
+| Declare an agent's machine         | [Deployment](../docs/hackbot/platform/deployment.md#an-agents-shape)  |
 
 ## What's in an agent folder
 

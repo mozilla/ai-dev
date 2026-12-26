@@ -84,8 +84,8 @@ release. See the [data model](api.md#data-model).
 ## Changing an agent's infrastructure
 
 An agent declares its machine in `hackbot.toml`, and the [deployment tool](deployment.md)
-explains what is allowed. Adding something is usually safe. Before removing or renaming
-something, release code that no longer needs it.
+explains what is allowed. The change ships with the agent's next release, in the same step as its
+code. Before removing or renaming a runner, make sure nothing still asks for it.
 
 ## Reviewing a change
 
