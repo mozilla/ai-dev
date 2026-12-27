@@ -25,6 +25,7 @@ def _ctx(artifacts=None):
         agent="build-repair",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=object(),
     )
 
 
@@ -140,7 +141,11 @@ async def test_the_patch_is_read_once_for_both_uses():
     from app.action_handlers import ApplyContext
 
     ctx = ApplyContext(
-        run_id="r", agent="a", download_artifact=download, hackbot_client=object()
+        run_id="r",
+        agent="a",
+        download_artifact=download,
+        hackbot_client=object(),
+        phabricator_client=object(),
     )
     await email_handler.SendEmailHandler().apply(
         _params(

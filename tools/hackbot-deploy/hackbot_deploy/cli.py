@@ -1,7 +1,6 @@
 """Command line for hackbot deploys: agents, and the API and UI.
 
-Exit codes: 0 done (or nothing to do), 1 failed, 3 waiting for infra. A build
-pipeline should treat 3 as "skip the remaining environments", not as a failure.
+Exit codes: 0 done (or nothing to do), 1 failed.
 """
 
 import io
@@ -10,7 +9,7 @@ import os
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 
@@ -23,8 +22,7 @@ from hackbot_deploy import (
     spacelift,
 )
 from hackbot_deploy.gcp import GoogleCloud
-
-EXIT_WAITING_FOR_INFRA = 3
+from hackbot_deploy.schema import config_hash
 
 app = typer.Typer(
     help=__doc__,
@@ -100,43 +98,6 @@ def _report(result: deploy.Result, output: Path | None = None) -> None:
         output.write_text(json.dumps(summary, indent=2) + "\n")
 
 
-def _read_json(path: Path | None) -> Any:
-    return json.loads(path.read_text()) if path else None
-
-
-@app.command("manifest")
-def manifest_(
-    previous: Annotated[
-        Path | None,
-        typer.Option(help="The agents.json currently in webservices-infra."),
-    ] = None,
-    output: Annotated[
-        str | None, typer.Option(help="Where to write it (default: stdout).")
-    ] = None,
-    check: Annotated[
-        Path | None,
-        typer.Option(help="Exit 1 if this file differs from what would be generated."),
-    ] = None,
-    agents_dir: AgentsDir = Path("agents"),
-) -> None:
-    """Generate agents.json from every agent's [deploy] table."""
-    result, changes = manifest.build_manifest(
-        manifest.load_configs(agents_dir),
-        _read_json(previous),
-    )
-    text = manifest.dumps(result)
-    for name, change in sorted(changes.items()):
-        print(f"{change:>9}  {name}", file=sys.stderr)
-    if check:
-        if check.read_text() != text:
-            print(f"{check} is out of date", file=sys.stderr)
-            raise typer.Exit(1)
-    elif output in (None, "-"):
-        sys.stdout.write(text)
-    else:
-        Path(output).write_text(text)
-
-
 @app.command()
 def info(agent: str, agents_dir: AgentsDir = Path("agents")) -> None:
     """Print an agent's config hash and shape, shell-sourceable."""
@@ -146,7 +107,7 @@ def info(agent: str, agents_dir: AgentsDir = Path("agents")) -> None:
         raise typer.Exit(1)
     entry = config.manifest_entry()
     runners = ",".join(f"{r['name']}:{r['runtime']}" for r in entry["runner"])
-    print(f"CONFIG_HASH={manifest.config_hash(agent, entry)}")
+    print(f"CONFIG_HASH={config_hash(agent, entry)}")
     print(f"RUNNERS={runners}")
     print(f"HAS_BROKER={'true' if config.has_broker else 'false'}")
 
@@ -443,28 +404,6 @@ def deploy_(
     _report(result)
 
 
-@app.command("backfill-shapes")
-def backfill_shapes(
-    env: EnvOption,
-    dry_run: DryRun = False,
-    agents_dir: AgentsDir = Path("agents"),
-) -> None:
-    """Add each agent's shape to its records in an environment, where they lack one.
-
-    One-off, before Terraform reads shapes from records. Shapes come from
-    this checkout's hackbot.toml files, and go only where a record's (or
-    history entry's) config_hash says its images were built for that shape.
-    """
-    shapes = {
-        name: config.manifest_entry()
-        for name, config in manifest.load_configs(agents_dir).items()
-    }
-    for line in deploy.backfill_shapes(
-        GoogleCloud(), deploy.ENVIRONMENTS[env], shapes, dry_run=dry_run
-    ):
-        print(line)
-
-
 @app.command()
 def rollback(
     name: Name,
@@ -537,9 +476,6 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(line_buffering=True)
     try:
         app(args=argv, prog_name="hackbot-deploy")
-    except deploy.WaitingForInfra as exc:
-        print(f"waiting for infra: {exc}", file=sys.stderr)
-        return EXIT_WAITING_FOR_INFRA
     except (
         deploy.DeployError,
         manifest.ManifestError,

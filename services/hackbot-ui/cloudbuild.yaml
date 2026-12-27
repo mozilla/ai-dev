@@ -11,8 +11,6 @@
 #                     always.
 # Prod is a separate promotion: a stage release only asks prod to follow
 # (Promote), and prod's own triggers promote it.
-# services/cloudbuild.yaml is hackbot-dev's older config and goes away at
-# cutover.
 #
 # `release-plan` decides whether to release, `release` writes its deployment
 # record and `spacelift-apply` applies the environment's Terraform, which puts
@@ -80,7 +78,7 @@ steps:
         docker push "$$image"
         docker inspect --format='{{index .RepoDigests 0}}' "$$image" > /workspace/hackbot-ui.digest
 
-  # Services have no shape gate: their infrastructure is written by hand in
+  # Services have no shape: their infrastructure is written by hand in
   # webservices-infra and changes there first.
   - id: Release
     name: ghcr.io/astral-sh/uv:python3.14-bookworm-slim

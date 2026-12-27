@@ -1,0 +1,18 @@
+# The proxy between a local agent and Bugzilla, limiting what your own key can
+# read. Included by the compose.yml of each agent that uses it; see README.md.
+services:
+  bugzilla-proxy:
+    build:
+      context: ../..
+      dockerfile: services/bugzilla-proxy/Dockerfile
+    command: python -m bugzilla_proxy.dev
+    environment:
+      BUGZILLA_API_URL: ${BUGZILLA_API_URL}
+      BUGZILLA_API_KEY: ${BUGZILLA_API_KEY:?error}
+      # What the agent may read: public bugs unless one of these opens more.
+      BUG_ID: ${BUG_ID:-}
+      BUGZILLA_GROUPS: ${BUGZILLA_GROUPS:-}
+      BUGZILLA_SCOPE: ${BUGZILLA_SCOPE:-}
+    # Not published to the host: it checks no tokens.
+    expose:
+      - "8080"

@@ -123,7 +123,7 @@ class Task(ABC, Generic[ResultT]):
     result_cls: type[ResultT]
     result_server_name: str
 
-    def __init__(self, task_config: TaskConfig, run_tracker: RunTracker):
+    def __init__(self, task_config: TaskConfig, run_tracker: RunTracker) -> None:
         self.task_config = task_config
         self.run_tracker = run_tracker
         self.result_collector = ResultCollector(self.result_cls)

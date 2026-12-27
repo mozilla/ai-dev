@@ -49,7 +49,7 @@ async def submit_comment(
     comment: CommentRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    """Store a person's free-text feedback on a run, or on one of its actions."""
+    """Store a person's text and/or categories on a run, or on one of its actions."""
     account_id = await find_or_create_account(db, comment.identity)
     feedback_comment = RunFeedbackComment(
         run_id=comment.run_id,
@@ -57,6 +57,7 @@ async def submit_comment(
         source=source,
         account_id=account_id,
         text=comment.text,
+        categories=comment.categories,
     )
     db.add(feedback_comment)
     await db.commit()

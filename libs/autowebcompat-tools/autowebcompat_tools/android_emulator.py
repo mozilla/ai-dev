@@ -115,7 +115,7 @@ class AndroidEmulator:
         self.start()
         return self
 
-    def __exit__(self, *args) -> None:
+    def __exit__(self, *args: object) -> None:
         self.stop()
 
     def start(self) -> None:

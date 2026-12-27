@@ -8,9 +8,8 @@ every agent has.
 
 Everything here is part of the agent's *shape*. Terraform applies it, and
 changing any field changes the agent's ``config_hash``. A release records the
-shape with the images built for it (deploy.py); while Terraform still reads
-agents.json instead, a change goes through an infra PR first. The image is
-deliberately absent: one build serves every runner.
+shape with the images built for it (deploy.py), so a change ships like any
+other. The image is deliberately absent: one build serves every runner.
 
 There is no plain environment here. A constant belongs in the image (an ``ENV``
 in its Dockerfile), and anything that differs per environment comes from the
@@ -148,21 +147,16 @@ MachineType = Literal[BATCH_MACHINE_TYPES]  # type: ignore[valid-type]
 Timeout = Annotated[int, Field(gt=0, le=MAX_TIMEOUT_SECONDS)]
 
 
-# Keys an agents.json entry carries besides the shape itself.
-_BOOKKEEPING = ("config_hash", "compatible")
-
-
 def config_hash(name: str, entry: dict[str, Any]) -> str:
     """Hash an agent's shape.
 
-    sha256 over the canonical JSON of the entry with the agent's name added and
-    the bookkeeping keys removed: sorted keys, no whitespace, UTF-8, first 16
-    hex characters. The name is included so one agent's image can never pass
-    another agent's gate. webservices-infra documents this same algorithm, and
-    the two must never drift.
+    sha256 over the canonical JSON of the entry with the agent's name added:
+    sorted keys, no whitespace, UTF-8, first 16 hex characters. The name is
+    included so one agent's image can never pass for another's. Images and
+    deployment records carry this hash, so changing the algorithm would cut
+    off promotions and rollbacks of everything already built.
     """
-    body = {k: v for k, v in entry.items() if k not in _BOOKKEEPING}
-    body["name"] = name
+    body = {**entry, "name": name}
     canonical = json.dumps(
         body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
@@ -363,10 +357,10 @@ class DeployConfig(_Strict):
         return any(r.broker is not None for r in self.runner)
 
     def manifest_entry(self) -> dict[str, Any]:
-        """Return this agent's ``agents.json`` entry, minus the bookkeeping keys.
+        """Return this agent's shape in canonical form, as its record holds it.
 
         Field order is fixed, map keys are sorted and runners are sorted by
-        name, so reordering a TOML file never churns the generated one. Empty
+        name, so reordering a TOML file never changes the shape. Empty
         maps and keys at their "off" value are omitted, so writing a default
         out and leaving it out describe the same shape and hash the same.
         """

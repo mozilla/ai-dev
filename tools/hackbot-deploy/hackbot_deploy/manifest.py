@@ -1,61 +1,27 @@
-"""Generate ``agents.json`` from every agent's ``[deploy]`` table.
+"""Read what the repository says about each deployable.
 
-``agents.json`` is what the Terraform in mozilla/webservices-infra reads to
-create agent infrastructure. An entry mirrors the ``[deploy]`` table: the
-agent-wide ``secret_env`` and the ``runner`` list (sorted by name), so the
-Terraform can later read ``hackbot.toml`` itself with the same code. Each
-entry carries two bookkeeping keys besides the shape itself:
-
-- ``config_hash`` identifies the shape. Cloud Build bakes it into the agent's
-  image as a label, and the deploy script only puts an image onto
-  infrastructure whose applied hash matches.
-- ``compatible`` lists the shapes the current infrastructure can still run.
-  A rollback is allowed onto any image whose hash is in it.
-
-An agent without a ``[deploy]`` table isn't deployed yet and is left out.
+An agent's ``[deploy]`` table, in its ``hackbot.toml``, and the version of an
+agent or a service, in its ``VERSION`` file. An agent without a ``[deploy]``
+table isn't deployed yet and is left out.
 """
 
-import json
 import re
 import tomllib
-from enum import StrEnum
 from pathlib import Path
-from typing import Any
 
 from pydantic import ValidationError
 
 from hackbot_deploy.deploy import ENVIRONMENTS
-from hackbot_deploy.schema import NAME_PATTERN, DeployConfig, config_hash
+from hackbot_deploy.schema import NAME_PATTERN, DeployConfig
 
 # A Cloud Run Job name is a DNS label, so at most 63 characters (tested: Cloud
 # Run creates and runs a Job with a 63-character name, shortening its
 # executions' names to fit). 49 is the limit for services, not Jobs.
 MAX_JOB_NAME = 63
 
-# 2: the shape is a list of runners.
-SCHEMA_VERSION = 2
-HASH_ALGORITHM = "sha256-canonical-json-v1"
-GENERATOR = "hackbot-deploy"
-
-# How many shapes back a rollback can reach. Every expand appends one; a
-# contract resets the list. Older shapes fall off the front.
-MAX_COMPATIBLE = 20
-
 
 class ManifestError(Exception):
-    """An agent's ``[deploy]`` table, or the previous manifest, is invalid."""
-
-
-class Change(StrEnum):
-    """What a regeneration does to one agent."""
-
-    ADDED = "added"
-    REMOVED = "removed"
-    UNCHANGED = "unchanged"
-    # Infrastructure the old image still runs on: rollback stays possible.
-    EXPAND = "expand"
-    # Infrastructure the old image may not run on: rollback is cut off.
-    CONTRACT = "contract"
+    """An agent's ``[deploy]`` table, or a ``VERSION`` file, is invalid."""
 
 
 def load_config(path: Path) -> DeployConfig | None:
@@ -120,118 +86,3 @@ def check_names(configs: dict[str, DeployConfig]) -> None:
                         f"{agent}'s {runner.name!r} runner would need the {len(name)}-character "
                         f"name {name!r}; the limit is {MAX_JOB_NAME}, so shorten the runner's name"
                     )
-
-
-def classify(previous: dict[str, Any], current: dict[str, Any]) -> Change:
-    """Decide whether moving from one shape to another is an expand or a contract.
-
-    A contract is anything an image built for the old shape might not survive:
-    a runner taken away, or one that changed runtime, container set (a broker
-    added or removed) or VM image, or lost KVM; a workspace taken away; or a
-    secret it may read taken away or pointed at a different secret. So is a
-    change to the images the agent needs, even through an added runner: a
-    build from before the agent's first broker has no broker image to roll
-    back to. Everything
-    else, added runners, sizing and added secrets included, is an expand.
-    """
-    if _secret_removed_or_changed(previous, current):
-        return Change.CONTRACT
-    if required_containers(previous) != required_containers(current):
-        return Change.CONTRACT
-    after = {r["name"]: r for r in current["runner"]}
-    for old in previous["runner"]:
-        new = after.get(old["name"])
-        if new is None or _runner_contracts(old, new):
-            return Change.CONTRACT
-    return Change.EXPAND
-
-
-def _secret_removed_or_changed(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    before, after = old.get("secret_env", {}), new.get("secret_env", {})
-    return any(after.get(name) != secret for name, secret in before.items())
-
-
-def _runner_contracts(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    if old.get("runtime") != new.get("runtime"):
-        return True
-    if old.get("host_image") != new.get("host_image"):
-        return True
-    if old.get("nested_virtualization") and not new.get("nested_virtualization"):
-        return True
-    if ("broker" in old) != ("broker" in new):
-        return True
-    if "workspace" in old and "workspace" not in new:
-        return True
-    return _secret_removed_or_changed(old.get("broker", {}), new.get("broker", {}))
-
-
-def _agents_of(manifest: dict[str, Any] | None, what: str) -> dict[str, Any]:
-    if manifest is None:
-        return {}
-    version = manifest.get("schema_version")
-    if version != SCHEMA_VERSION:
-        raise ManifestError(
-            f"{what} manifest has schema_version {version}; expected {SCHEMA_VERSION}"
-        )
-    return manifest.get("agents", {})
-
-
-def required_containers(entry: dict[str, Any]) -> set[str]:
-    """The images an agent needs. One build serves every runner."""
-    has_broker = any("broker" in runner for runner in entry["runner"])
-    return {"agent", "broker"} if has_broker else {"agent"}
-
-
-def build_manifest(
-    configs: dict[str, DeployConfig],
-    previous: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Change]]:
-    """Build ``agents.json`` and say what changed for each agent.
-
-    ``previous`` is the manifest currently in webservices-infra. It is needed
-    to carry each agent's ``compatible`` list forward; without it every agent
-    starts fresh, which is only right the first time.
-    """
-    previous_agents = _agents_of(previous, "previous")
-
-    agents: dict[str, Any] = {}
-    changes: dict[str, Change] = {}
-    for name in sorted(configs):
-        entry = configs[name].manifest_entry()
-        digest = config_hash(name, entry)
-        before = previous_agents.get(name)
-
-        if before is None:
-            change, compatible = Change.ADDED, [digest]
-        elif before["config_hash"] == digest:
-            change, compatible = Change.UNCHANGED, list(before["compatible"])
-        else:
-            change = classify(before, entry)
-            if change is Change.EXPAND:
-                compatible = [h for h in before["compatible"] if h != digest] + [digest]
-                compatible = compatible[-MAX_COMPATIBLE:]
-            else:
-                compatible = [digest]
-
-        agents[name] = {**entry, "config_hash": digest, "compatible": compatible}
-        changes[name] = change
-
-    for name in previous_agents.keys() - configs.keys():
-        changes[name] = Change.REMOVED
-
-    manifest = {
-        "schema_version": SCHEMA_VERSION,
-        "generator": GENERATOR,
-        "hash_algorithm": HASH_ALGORITHM,
-        "agents": agents,
-    }
-    return manifest, changes
-
-
-def dumps(manifest: dict[str, Any]) -> str:
-    """Serialise a manifest exactly as webservices-infra's pretty-format-json hook would.
-
-    4-space indent, key order kept, non-ASCII escaped. Anything else and the
-    hook rewrites the file on every copy.
-    """
-    return json.dumps(manifest, indent=4) + "\n"

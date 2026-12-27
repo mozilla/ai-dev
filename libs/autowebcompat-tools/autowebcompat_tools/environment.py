@@ -36,6 +36,6 @@ class Environment:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *args, **kwargs) -> None:
+    def __exit__(self, *args: object, **kwargs: object) -> None:
         for process in self.started_processes:
             terminate(process)

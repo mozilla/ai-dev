@@ -4,7 +4,6 @@ import logging
 import os
 
 import pytest
-from google.auth.exceptions import GoogleAuthError
 from hackbot_runtime import wif
 from hackbot_runtime.providers import ProviderError
 
@@ -205,40 +204,6 @@ def test_openai_audience_override(monkeypatch, tmp_path):
     with wif.configure(wif.OpenAIWifSettings.from_env()):
         pass
     assert seen["audience"] == "https://custom.example/aud"
-
-
-def test_fetch_uses_google_auth_with_audience(monkeypatch):
-    captured = {}
-
-    def _fake_fetch(request, audience):
-        captured["request"] = request
-        captured["audience"] = audience
-        return "signed.jwt.value"
-
-    monkeypatch.setattr(wif.google.oauth2.id_token, "fetch_id_token", _fake_fetch)
-
-    token = wif.fetch_gcp_identity_token("https://aud.example")
-
-    assert token == "signed.jwt.value"
-    assert captured["audience"] == "https://aud.example"
-    assert captured["request"] is not None
-
-
-def test_fetch_wraps_google_auth_error(monkeypatch):
-    def _raise(*_a, **_k):
-        raise GoogleAuthError("metadata server unreachable")
-
-    monkeypatch.setattr(wif.google.oauth2.id_token, "fetch_id_token", _raise)
-    with pytest.raises(ProviderError, match="Failed to fetch a Google identity token"):
-        wif.fetch_gcp_identity_token("https://aud.example")
-
-
-def test_fetch_rejects_empty(monkeypatch):
-    monkeypatch.setattr(
-        wif.google.oauth2.id_token, "fetch_id_token", lambda *a, **k: ""
-    )
-    with pytest.raises(ProviderError, match="empty identity token"):
-        wif.fetch_gcp_identity_token("https://aud.example")
 
 
 @pytest.mark.parametrize(

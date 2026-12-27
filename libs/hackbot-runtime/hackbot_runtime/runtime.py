@@ -127,7 +127,9 @@ def _resolve_config(entrypoint: Callable, config: ConfigArg) -> HackbotConfig:
         parsed = config
     else:
         path = config if isinstance(config, Path) else _discover_config_path(entrypoint)
-        parsed = load_config(path) if path else HackbotConfig.empty()
+        if path is None:
+            raise FileNotFoundError(f"Could not find {_CONFIG_NAME}")
+        parsed = load_config(path)
     parsed.agent_name = resolve_agent_name(entrypoint)
     return parsed
 
@@ -137,7 +139,7 @@ def _load_hackbot(entrypoint: Callable, config: ConfigArg) -> HackbotContext | N
 
     ``config`` may be a path to a ``hackbot.toml``, an already-parsed
     :class:`HackbotConfig`, or ``None`` to auto-discover the toml (cwd or above
-    the entry point's module), falling back to an empty config when there's none.
+    the entry point's module).
     """
     parsed = _resolve_config(entrypoint, config)
     try:

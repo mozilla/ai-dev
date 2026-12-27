@@ -92,7 +92,13 @@ def _is_transient(exc: BaseException, *, is_read: bool) -> bool:
 
 
 class BugzillaClient:
-    def __init__(self, settings: BugzillaSettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: BugzillaSettings | None = None,
+        *,
+        auth: httpx.Auth | None = None,
+    ) -> None:
+        """``auth`` is for a server that needs more than the API key, if any."""
         self._settings = settings or BugzillaSettings.from_env()
         headers = {
             "X-Bugzilla-API-Key": self._settings.api_key,
@@ -103,6 +109,7 @@ class BugzillaClient:
         self._http = httpx.AsyncClient(
             base_url=f"{self.api_url}/",
             headers=headers,
+            auth=auth,
             timeout=self._settings.timeout_seconds,
         )
         # One resource per section from the REST API docs.
@@ -130,8 +137,8 @@ class BugzillaClient:
         return self._settings.api_url.rstrip("/")
 
     def bug_url(self, bug_id: int) -> str:
-        site = self.api_url.removesuffix("/rest")
-        return f"{site}/show_bug.cgi?id={bug_id}"
+        site = self._settings.site_url or self.api_url.removesuffix("/rest")
+        return f"{site.rstrip('/')}/show_bug.cgi?id={bug_id}"
 
     @retry(
         retry=_should_retry,

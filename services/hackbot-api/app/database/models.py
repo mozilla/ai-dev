@@ -179,7 +179,7 @@ class RunFeedbackRating(Base):
 
 
 class RunFeedbackComment(Base):
-    """A person's free-text feedback on a run, or on one of its actions."""
+    """A person's text and/or categories on a run, or on one of its actions."""
 
     __tablename__ = "run_feedback_comments"
     __table_args__ = (
@@ -197,7 +197,10 @@ class RunFeedbackComment(Base):
     account_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("accounts.id"), nullable=False
     )
-    text: Mapped[str] = mapped_column(Text, nullable=False)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    categories: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

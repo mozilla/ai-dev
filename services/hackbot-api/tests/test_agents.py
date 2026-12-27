@@ -53,6 +53,18 @@ def test_bugzilla_needinfo_flag_id_selects_follow_up_mode():
     assert env["COMMENT"] == inputs.comment
 
 
+def test_a_slack_thread_is_passed_as_the_comment():
+    inputs = BugFixInputs(
+        bug_id=1,
+        comment="U0ASKER: <@U0HACKBOT> fix bug 1",
+        slack_channel="C0TRIAGE",
+        slack_thread_ts="1700000000.000100",
+    )
+    env = model_to_env(inputs)
+    assert env["COMMENT"] == inputs.comment
+    assert env["SLACK_THREAD_TS"] == "1700000000.000100"
+
+
 def test_bugzilla_needinfo_requires_comment_context():
     with pytest.raises(ValidationError, match="comment"):
         BugFixInputs(bug_id=1, bugzilla_needinfo_flag_id=2187233)

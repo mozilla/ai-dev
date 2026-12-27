@@ -66,11 +66,13 @@ class LLMProviderConfig(BaseModel):
 
 
 class HackbotConfig(BaseModel):
-    """Parsed ``hackbot.toml``. Every table but ``[deploy]`` is optional.
+    """Parsed ``hackbot.toml``.
+
+    The file is mandatory, but every table except ``[deploy]`` is optional.
 
     An agent that does not operate on a repo omits ``[source]``; one that does
     not need Firefox omits ``[firefox]``; one that calls only Anthropic omits
-    ``[[llm_provider]]``. A missing file yields an empty config.
+    ``[[llm_provider]]``.
     """
 
     source: SourceConfig | None = None
@@ -81,11 +83,6 @@ class HackbotConfig(BaseModel):
     llm_provider: list[LLMProviderConfig] = [LLMProviderConfig(name="anthropic")]
     # Set by the runtime from the entry point, not read from the toml.
     agent_name: str | None = None
-
-    @classmethod
-    def empty(cls) -> HackbotConfig:
-        """The config of an agent without a ``hackbot.toml``."""
-        return cls(deploy=DeployConfig(runner=[]))
 
     @property
     def has_broker(self) -> bool:
@@ -103,13 +100,7 @@ class HackbotConfig(BaseModel):
 
 
 def load_config(path: Path) -> HackbotConfig:
-    """Load and validate ``hackbot.toml`` at ``path``.
-
-    Strict: the file must exist. The "agent declares no capabilities" fallback is
-    handled by discovery (``_resolve_config`` returns an empty
-    :class:`HackbotConfig` when no toml is found), which never passes a missing
-    path here.
-    """
+    """Load and validate ``hackbot.toml`` at ``path``."""
     if not path.exists():
         raise FileNotFoundError(f"Config file {path} does not exist")
 

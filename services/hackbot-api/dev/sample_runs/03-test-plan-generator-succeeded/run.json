@@ -1,0 +1,77 @@
+{
+  "run_id": "00000003-0000-0000-0000-000000000000",
+  "agent": "test-plan-generator",
+  "status": "succeeded",
+  "minutes_ago": 105,
+  "inputs": {
+    "feature_name": "Tab groups",
+    "feature_description": "Lets people organize tabs into named groups.",
+    "test_scope": "Creating, collapsing and restoring groups."
+  },
+  "requested_by": "local-developer@mozilla.com",
+  "findings": {},
+  "actions": [
+    {
+      "type": "testrail.submit_test_plan",
+      "params": {
+        "feature": "Tab groups",
+        "summary": "Three cases generated: one passed, one failed, one unsuitable.",
+        "build": {
+          "channel": "nightly",
+          "version": "150.0a1",
+          "build_id": "20260301093000",
+          "repository": "https://hg.mozilla.org/mozilla-central",
+          "revision": "0123456789abcdef0123456789abcdef01234567"
+        },
+        "generated_test_cases": [
+          {
+            "id": 1,
+            "title": "Create a group from two tabs",
+            "preconditions": "Two tabs are open.",
+            "steps": [
+              {
+                "action": "Drag one tab onto the other.",
+                "expectation": "A new group containing both tabs is created."
+              }
+            ],
+            "result": {
+              "status": "passed",
+              "summary": "The group was created."
+            }
+          },
+          {
+            "id": 2,
+            "title": "A collapsed group survives a restart",
+            "preconditions": null,
+            "steps": [
+              { "action": "Collapse a tab group.", "expectation": null },
+              {
+                "action": "Restart Firefox and restore the session.",
+                "expectation": "The group is still collapsed."
+              }
+            ],
+            "result": {
+              "status": "failed",
+              "summary": "The state was lost.",
+              "failure_reason": "The group was expanded after the restart."
+            }
+          },
+          {
+            "id": 3,
+            "title": "Groups sync to a second device",
+            "preconditions": "Two devices are signed in to the same account.",
+            "steps": [
+              { "action": "Save a group.", "expectation": "It syncs." }
+            ],
+            "result": {
+              "status": "unsuitable",
+              "summary": "Not automatable.",
+              "failure_reason": "Needs a second device."
+            }
+          }
+        ]
+      },
+      "status": "pending"
+    }
+  ]
+}

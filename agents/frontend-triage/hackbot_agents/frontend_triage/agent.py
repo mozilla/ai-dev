@@ -77,7 +77,7 @@ _FEEDBACK_TAGS = (
 )
 
 # Repeats the `bugzilla_webhook.bot_login` default in hackbot-api, which this agent
-# does not import; docs/hackbot/triggers.md covers what the needinfo starts.
+# does not import; docs/hackbot/usage/starting-runs.md covers what the needinfo starts.
 _PATCH_REQUEST = (
     "Needinfo hackbot@mozilla.tld to have a patch generated for this bug, "
     "include any questions or directions as needed in your comment."

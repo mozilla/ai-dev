@@ -12,14 +12,21 @@
     "scopes": {
       "bot": [
         "app_mentions:read",
+        "channels:history",
         "chat:write",
         "chat:write.public",
-        "reactions:read"
+        "groups:history",
+        "reactions:read",
+        "reactions:write"
       ]
     },
     "pkce_enabled": false
   },
   "settings": {
+    "event_subscriptions": {
+      "request_url": "https://hackbot-api.moz.tools/webhooks/slack",
+      "bot_events": ["app_mention"]
+    },
     "interactivity": {
       "is_enabled": true,
       "request_url": "https://hackbot-api.moz.tools/webhooks/slack"

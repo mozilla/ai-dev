@@ -90,3 +90,28 @@ def test_comment_is_stored(client, db):
     )
     assert db.statements == []
     assert db.commits == 1
+
+
+def test_comment_with_only_categories_is_stored(client, db):
+    response = client.post(
+        "/feedback/bugzilla/comment",
+        json={
+            "run_id": str(RUN_ID),
+            "action_id": 42,
+            "categories": ["wrong-file", "shallow-fix"],
+            "identity": IDENTITY,
+        },
+    )
+
+    assert response.status_code == 204
+    (comment,) = db.added
+    assert (comment.text, comment.categories) == (None, ["wrong-file", "shallow-fix"])
+
+
+def test_comment_without_text_or_categories_is_rejected(client):
+    response = client.post(
+        "/feedback/bugzilla/comment",
+        json={"run_id": str(RUN_ID), "identity": IDENTITY},
+    )
+
+    assert response.status_code == 422

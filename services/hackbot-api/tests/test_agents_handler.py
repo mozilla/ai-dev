@@ -41,6 +41,7 @@ async def test_the_chained_run_is_keyed_by_its_parent():
         agent="first-agent",
         download_artifact=_no_download,
         hackbot_client=_FakeHackbotClient(calls, child),
+        phabricator_client=object(),
     )
 
     result = await agents_handler.StartRunHandler().apply({"agent": "next-agent"}, ctx)
@@ -58,6 +59,7 @@ async def test_a_recorded_bug_is_passed_to_the_chained_run():
         agent="first-agent",
         download_artifact=_no_download,
         hackbot_client=_FakeHackbotClient(calls, uuid.uuid4()),
+        phabricator_client=object(),
     )
 
     await agents_handler.StartRunHandler().apply(
@@ -89,6 +91,7 @@ async def test_a_child_that_failed_to_start_is_retried_under_a_new_key():
         agent="first-agent",
         download_artifact=_no_download,
         hackbot_client=_FakeHackbotClient(calls, child, failed),
+        phabricator_client=object(),
     )
 
     result = await agents_handler.StartRunHandler().apply({"agent": "next-agent"}, ctx)
@@ -114,6 +117,7 @@ async def test_a_child_that_failed_to_start_three_times_fails_the_action():
         agent="first-agent",
         download_artifact=_no_download,
         hackbot_client=_FakeHackbotClient([], uuid.uuid4(), failed),
+        phabricator_client=object(),
     )
 
     result = await agents_handler.StartRunHandler().apply({"agent": "next-agent"}, ctx)

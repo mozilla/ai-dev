@@ -70,7 +70,7 @@ class Task(BaseTask[ResultT]):
         task_config: TaskConfig,
         run_tracker: RunTracker,
         emulator: AndroidEmulator | None = None,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker)
         self.allowed_tools.insert(1, "Write")
         self.android = emulator is not None
@@ -177,7 +177,7 @@ class DiagnosisPlan(Task):
         run_tracker: RunTracker,
         input_data: AutoWebcompatInput,
         bugzilla_mcp_server: McpServerConfig,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker)
         self.input_data = input_data
         self.script_path = self.work_dir / "reproduction.mjs"
@@ -244,7 +244,7 @@ class ReproScript(Task):
         chrome: Browser,
         plan_result: DiagnosisPlanResult,
         emulator: AndroidEmulator | None = None,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker, emulator)
         self.firefox = firefox
         self.chrome = chrome
@@ -337,7 +337,7 @@ class Diagnosis(Task):
         plan_result: DiagnosisPlanResult,
         repro_result: ReproScriptResult,
         emulator: AndroidEmulator | None = None,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker, emulator)
         self.firefox = firefox
         self.chrome = chrome
@@ -431,7 +431,9 @@ Here are the steps to reproduce it:
 
 
 class DiagnosisResults:
-    def __init__(self, publish_file: PublishFile, repro_result: ReproScriptResult):
+    def __init__(
+        self, publish_file: PublishFile, repro_result: ReproScriptResult
+    ) -> None:
         self.publish_file = publish_file
         self.repro_result = repro_result
         self.diagnosis_result: DiagnosisResult | None = None

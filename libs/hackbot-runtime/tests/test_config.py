@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from hackbot_runtime.config import HackbotConfig, load_config
+from hackbot_runtime.config import load_config
 from pydantic import ValidationError
 
 FULL_TOML = """
@@ -34,8 +34,6 @@ def test_load_full_config(tmp_path):
 
 
 def test_missing_file_raises(tmp_path):
-    # load_config is strict; the "no config" fallback lives in discovery
-    # (_resolve_config), which never hands a missing path to load_config.
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "does-not-exist.toml")
 
@@ -107,7 +105,6 @@ def test_an_agent_without_a_broker_has_none(tmp_path):
     path.write_text(FULL_TOML + RUNNER)
 
     assert not load_config(path).has_broker
-    assert not HackbotConfig.empty().has_broker
 
 
 def test_a_config_without_a_runner_does_not_load(tmp_path):

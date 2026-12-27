@@ -23,13 +23,13 @@ def _hb(tmp_path, config: HackbotConfig) -> HackbotContext:
 
 
 async def test_source_repo_without_declaration_raises(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
     with pytest.raises(RuntimeError, match="\\[source\\]"):
         await hb.prepare_repo()
 
 
 def test_firefox_without_declaration_raises(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
     with pytest.raises(RuntimeError, match="\\[firefox\\]"):
         _ = hb.firefox
 
@@ -166,7 +166,7 @@ async def test_checkout_moves_the_base_the_diff_is_taken_against(tmp_path, monke
 
 
 def test_checkout_needs_a_prepared_repo(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
     with pytest.raises(RuntimeError, match="not prepared"):
         hb.checkout("earlier")
 
@@ -182,7 +182,7 @@ def test_runner_comes_from_hackbot_runner(monkeypatch):
 
 
 def test_results_plumbing(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
 
     assert hb.run_id == "local-test"
 
@@ -396,7 +396,7 @@ def test_publish_changes_skips_phabricator_diff_without_action(tmp_path, monkeyp
 
 
 def test_source_changed_is_false_for_an_agent_that_touched_no_source(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
     assert hb.source_changed is False
 
 
@@ -425,7 +425,7 @@ def test_source_changed_is_false_when_the_agent_changed_nothing(tmp_path, monkey
 
 
 def test_a_run_without_a_parent_has_no_parent_artifacts(tmp_path):
-    hb = _hb(tmp_path, HackbotConfig.empty())
+    hb = _hb(tmp_path, HackbotConfig(deploy=NO_RUNNERS))
     with pytest.raises(RuntimeError, match="not started by another run"):
         _ = hb.parent_artifacts_dir
 

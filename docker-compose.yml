@@ -7,7 +7,6 @@ include:
   - path: agents/autowebcompat-etp/compose.yml
   - path: agents/perf-triage/compose.yml
   - path: agents/autowebcompat-diagnosis/compose.yml
-  - path: agents/bug-fix/compose.yml
   - path: agents/build-repair/compose.yml
   - path: agents/test-repair/compose.yml
   - path: agents/test-repair-fix/compose.yml

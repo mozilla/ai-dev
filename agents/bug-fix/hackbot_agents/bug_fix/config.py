@@ -29,6 +29,7 @@ BUG_FIX_ACTIONS = [
     "phabricator.add_comment",
     "phabricator.add_inline_comment",
     "phabricator.mark_inline_comment_done",
+    "slack.reply",
     "feedback.report_problem",
 ]
 

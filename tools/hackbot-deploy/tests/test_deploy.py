@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -7,17 +8,42 @@ from hackbot_deploy.deploy import (
     ENVIRONMENTS,
     DeployError,
     StoredObject,
-    WaitingForInfra,
     deploy_agent,
     deploy_service,
     promote,
 )
-from hackbot_deploy.schema import config_hash
+from hackbot_deploy.schema import DeployConfig, config_hash
 
-DEV, STAGE = ENVIRONMENTS["dev"], ENVIRONMENTS["stage"]
+DEV, STAGE, PROD = (ENVIRONMENTS[name] for name in ("dev", "stage", "prod"))
 REPO = "us-docker.pkg.dev/moz-fx-hackbot-prod/hackbot-prod"
-# The runner a test agent gets unless the test says otherwise.
-DEFAULT_WITH_BROKER = {"name": "default", "runtime": "cloud_run_job", "broker": {}}
+
+# bug-fix's shape, unless a test says otherwise.
+SHAPE = {
+    "runner": [
+        {
+            "name": "default",
+            "runtime": "cloud_run_job",
+            "cpu": "1",
+            "memory": "1Gi",
+            "timeout_seconds": 7200,
+            "broker": {"cpu": "1", "memory": "512Mi"},
+        }
+    ]
+}
+SHAPE2 = {
+    "secret_env": {"WANDB_API_KEY": "wandb-api-key"},  # pragma: allowlist secret
+    "runner": [
+        {
+            "name": "android",
+            "runtime": "cloud_batch",
+            "machine_type": "n2-standard-8",
+            "timeout_seconds": 7200,
+            "broker": {},
+        },
+        {**SHAPE["runner"][0], "memory": "2Gi"},
+    ],
+}
+HASH = config_hash("bug-fix", SHAPE)
 
 
 def image(name: str, n: int) -> str:
@@ -29,30 +55,12 @@ class FakeCloud:
         self.objects: dict[tuple[str, str], StoredObject] = {}
         self.labels: dict[str, dict[str, str]] = {}
         self.jobs: dict[str, dict[str, Any]] = {}
-        self.services: set[str] = set()
         self.updates: list[tuple[str, dict[str, str]]] = []
         self.builds: list[dict[str, Any]] = []
         self.calls: list[str] = []
         self.failing_jobs: set[str] = set()
 
     # --- setup helpers ---
-    def apply(
-        self,
-        env: deploy.Environment,
-        agent: str,
-        applied: str,
-        compatible: list[str] | None = None,
-        runners: list[dict[str, Any]] | None = None,
-    ) -> None:
-        # Without runners, a default Cloud Run runner with a broker.
-        entry: dict[str, Any] = {
-            "runner": runners or [DEFAULT_WITH_BROKER],
-            "applied": applied,
-            "compatible": compatible or [applied],
-        }
-        body = {"agents": {agent: entry}}
-        self.put(env.registry_bucket, "applied.json", body)
-
     def build(
         self,
         ref: str,
@@ -94,11 +102,6 @@ class FakeCloud:
     def image_labels(self, ref: str) -> dict[str, str]:
         return self.labels.get(ref, {})
 
-    def get_service(self, project: str, region: str, name: str) -> dict[str, Any]:
-        if name not in self.services:
-            raise DeployError(f"reading Cloud Run service {name}: 404 not found")
-        return {"name": name}
-
     def set_job_images(
         self, project: str, region: str, name: str, images: dict[str, str]
     ) -> None:
@@ -138,23 +141,20 @@ class FakeCloud:
 
 @pytest.fixture
 def cloud() -> FakeCloud:
-    fake = FakeCloud()
-    fake.apply(DEV, "bug-fix", "h2", ["h1", "h2"])
-    return fake
+    return FakeCloud()
 
 
 def ship(
     cloud: FakeCloud,
     n: int,
-    config_hash: str = "h2",
     created: str = "2026-10-09T10:00:00Z",
     **kw: Any,
 ):
     images = {
-        "agent": cloud.build(image("bug-fix-agent", n), config_hash, created),
-        "broker": cloud.build(image("bug-fix-broker", n), config_hash, created),
+        "agent": cloud.build(image("bug-fix-agent", n), HASH, created),
+        "broker": cloud.build(image("bug-fix-broker", n), HASH, created),
     }
-    return deploy_agent(cloud, "bug-fix", DEV, images, actor="test", **kw)
+    return deploy_agent(cloud, "bug-fix", DEV, images, shape=SHAPE, actor="test", **kw)
 
 
 def test_deploys_and_records(cloud: FakeCloud) -> None:
@@ -164,23 +164,11 @@ def test_deploys_and_records(cloud: FakeCloud) -> None:
     record = cloud.record(DEV, "agents/bug-fix")
     assert record["images"] == result.images
     assert (record["config_hash"], record["revision"], record["history"]) == (
-        "h2",
+        HASH,
         "abc123",
         [],
     )
-
-
-def test_waits_for_infra_when_the_shape_is_not_applied(cloud: FakeCloud) -> None:
-    with pytest.raises(WaitingForInfra, match="h3"):
-        ship(cloud, 1, config_hash="h3")
-    assert (DEV.registry_bucket, "deployments/agents/bug-fix.json") not in cloud.objects
-
-
-def test_waits_for_infra_when_the_agent_is_not_applied(cloud: FakeCloud) -> None:
-    with pytest.raises(WaitingForInfra):
-        deploy_agent(
-            cloud, "new-agent", DEV, {"agent": cloud.build(image("new-agent", 1), "h1")}
-        )
+    assert record["shape"] == SHAPE
 
 
 def test_refuses_tags(cloud: FakeCloud) -> None:
@@ -190,7 +178,7 @@ def test_refuses_tags(cloud: FakeCloud) -> None:
 
 def test_refuses_images_built_for_different_shapes(cloud: FakeCloud) -> None:
     images = {
-        "agent": cloud.build(image("bug-fix-agent", 1), "h2"),
+        "agent": cloud.build(image("bug-fix-agent", 1), HASH),
         "broker": cloud.build(image("bug-fix-broker", 1), "h1"),
     }
     with pytest.raises(DeployError, match="different shapes"):
@@ -213,7 +201,8 @@ def test_the_container_set_must_match_the_runners(cloud: FakeCloud) -> None:
             cloud,
             "bug-fix",
             DEV,
-            {"agent": cloud.build(image("bug-fix-agent", 1), "h2")},
+            {"agent": cloud.build(image("bug-fix-agent", 1), HASH)},
+            shape=SHAPE,
         )
 
 
@@ -286,27 +275,6 @@ def test_rollback_cli_takes_no_images(flags: list[str]) -> None:
     assert exc.value.code == 2
 
 
-def test_rollback_onto_a_compatible_older_shape(cloud: FakeCloud) -> None:
-    cloud.apply(DEV, "bug-fix", "h1")
-    old = ship(cloud, 1, config_hash="h1").images
-    # An expand moves the applied shape to h2; h1 stays compatible.
-    cloud.apply(DEV, "bug-fix", "h2", ["h1", "h2"])
-    ship(cloud, 2, config_hash="h2", created="2026-10-09T11:00:00Z")
-
-    assert deploy_agent(cloud, "bug-fix", DEV, rollback=True).images == old
-
-
-def test_rollback_is_refused_past_a_contract(cloud: FakeCloud) -> None:
-    cloud.apply(DEV, "bug-fix", "h1")
-    ship(cloud, 1, config_hash="h1")
-    # A contract resets compatible to the new shape alone.
-    cloud.apply(DEV, "bug-fix", "h2", ["h2"])
-    ship(cloud, 2, config_hash="h2", created="2026-10-09T11:00:00Z")
-
-    with pytest.raises(DeployError, match="contract"):
-        deploy_agent(cloud, "bug-fix", DEV, rollback=True)
-
-
 def test_dry_run_changes_nothing(cloud: FakeCloud) -> None:
     result = ship(cloud, 1, dry_run=True)
     assert result.action == "would be deployed"
@@ -330,19 +298,11 @@ def test_a_concurrent_deploy_is_detected(cloud: FakeCloud) -> None:
 
 def test_promote_records_the_source_environment_images(cloud: FakeCloud) -> None:
     images = ship(cloud, 1).images
-    cloud.apply(STAGE, "bug-fix", "h2")
 
     result = promote(cloud, "agents/bug-fix", DEV, STAGE, actor="test")
     assert (result.action, result.images) == ("deployed", images)
     assert cloud.record(STAGE, "agents/bug-fix")["images"] == images
     assert promote(cloud, "agents/bug-fix", DEV, STAGE).action == "unchanged"
-
-
-def test_promote_waits_for_infra_in_the_target(cloud: FakeCloud) -> None:
-    ship(cloud, 1)
-    cloud.apply(STAGE, "bug-fix", "h1")
-    with pytest.raises(WaitingForInfra):
-        promote(cloud, "agents/bug-fix", DEV, STAGE)
 
 
 def test_environment_names_match_the_terraform() -> None:
@@ -352,8 +312,6 @@ def test_environment_names_match_the_terraform() -> None:
         ENVIRONMENTS["stage"].registry_bucket == "moz-fx-hackbot-nonprod-registry-stage"
     )
     assert ENVIRONMENTS["prod"].registry_bucket == "moz-fx-hackbot-prod-registry"
-    assert ENVIRONMENTS["stage"].service_name("hackbot-api") == "hackbot-api-stage"
-    assert ENVIRONMENTS["prod"].service_name("hackbot-ui") == "hackbot-ui"
 
 
 # --- Services ----------------------------------------------------------------
@@ -363,10 +321,6 @@ def test_environment_names_match_the_terraform() -> None:
 def services() -> FakeCloud:
     fake = FakeCloud()
     for env in (DEV, STAGE):
-        fake.services |= {
-            env.service_name("hackbot-api"),
-            env.service_name("hackbot-ui"),
-        }
         # The API's migration Job, with a container named like the service's.
         fake.jobs[env.migration_job_name("hackbot-api")] = {
             "template": {
@@ -380,12 +334,12 @@ def services() -> FakeCloud:
 
 def api_image(cloud: FakeCloud, n: int, created: str = "2026-10-09T10:00:00Z") -> str:
     ref = f"{REPO}/hackbot-api@sha256:{n:064x}"
-    # Service images carry no config hash: services have no gate.
+    # Service images carry no config hash: services have no shape.
     cloud.labels[ref] = {deploy.LABEL_CREATED: created, deploy.LABEL_REVISION: "abc123"}
     return ref
 
 
-def test_service_deploys_without_a_gate(services: FakeCloud) -> None:
+def test_service_deploys_without_a_shape(services: FakeCloud) -> None:
     result = deploy_service(
         services, "hackbot-api", DEV, api_image(services, 1), actor="test"
     )
@@ -663,15 +617,15 @@ def repo(tmp_path, cloud: FakeCloud):
     """bug-fix 1.0.0 already in stage, test-repair 2.0.0 never deployed."""
     write_agent(tmp_path, "bug-fix", "1.0.0", broker=True)
     write_agent(tmp_path, "test-repair", "2.0.0")
-    cloud.apply(STAGE, "bug-fix", "h2")
     deploy_agent(
         cloud,
         "bug-fix",
         STAGE,
         {
-            "agent": cloud.build(image("bug-fix-agent", 1), "h2"),
-            "broker": cloud.build(image("bug-fix-broker", 1), "h2"),
+            "agent": cloud.build(image("bug-fix-agent", 1), HASH),
+            "broker": cloud.build(image("bug-fix-broker", 1), HASH),
         },
+        shape=SHAPE,
     )
     return tmp_path
 
@@ -749,31 +703,28 @@ def test_release_deploys_what_built_and_names_what_failed(
     write_agent(root, "test-repair", "2.1.0")
     shape = release.agent_shape(root, "bug-fix")
     digest = config_hash("bug-fix", shape)
-    # Dev has applied bug-fix's shape, not test-repair's.
-    cloud.apply(DEV, "bug-fix", digest)
     (digests / "bug-fix-agent.digest").write_text(
         cloud.build(image("bug-fix-agent", 2), digest) + "\n"
     )
     (digests / "bug-fix-broker.digest").write_text(
         cloud.build(image("bug-fix-broker", 2), digest) + "\n"
     )
-    test_repair = config_hash("test-repair", release.agent_shape(root, "test-repair"))
+    # test-repair's image was built for another shape than the checkout's.
     (digests / "test-repair-agent.digest").write_text(
-        cloud.build(image("test-repair-agent", 2), test_repair) + "\n"
+        cloud.build(image("test-repair-agent", 2), "h1") + "\n"
     )
     planned = [
         release.Planned("agents/bug-fix", "1.1.0", None, digest, True),
-        release.Planned("agents/test-repair", "2.1.0", None, test_repair, False),
+        release.Planned("agents/test-repair", "2.1.0", None, "h1", False),
         release.Planned("agents/build-repair", "3.0.0", None, "h3", False),
     ]
     released, failed = release.run(
         cloud, DEV, planned, digests, actor="test", root=root
     )
     assert released == ["agents/bug-fix 1.1.0"]
-    assert failed == [
-        "agents/test-repair: its shape isn't applied in dev; apply the infra PR, then rerun",
-        "agents/build-repair: its images didn't build",
-    ]
+    assert len(failed) == 2
+    assert failed[0].startswith("agents/test-repair: test-repair: the image was built")
+    assert failed[1] == "agents/build-repair: its images didn't build"
     record = cloud.record(DEV, "agents/bug-fix")
     assert record["images"]["agent"] == image("bug-fix-agent", 2)
     assert record["shape"] == shape
@@ -875,15 +826,15 @@ DEFAULT = {"name": "default", "runtime": "cloud_run_job", "cpu": "6", "memory": 
 ANDROID = {"name": "android", "runtime": "cloud_batch", "machine_type": "n2-standard-8"}
 
 
-def runner_cloud(*runners: dict[str, Any]) -> FakeCloud:
-    """Repro with ``runners`` applied at h1."""
-    fake = FakeCloud()
-    fake.apply(DEV, "repro", "h1", runners=list(runners))
-    return fake
+def repro_shape(*runners: dict[str, Any]) -> dict[str, Any]:
+    return DeployConfig.model_validate({"runner": list(runners)}).manifest_entry()
 
 
-def repro_images(cloud: FakeCloud, n: int, *containers: str) -> dict[str, str]:
-    return {c: cloud.build(image(f"repro-{c}", n), "h1") for c in containers}
+def repro_images(
+    cloud: FakeCloud, n: int, shape: dict[str, Any], *containers: str
+) -> dict[str, str]:
+    digest = config_hash("repro", shape)
+    return {c: cloud.build(image(f"repro-{c}", n), digest) for c in containers}
 
 
 def test_a_runner_job_name_adds_the_runner() -> None:
@@ -894,13 +845,11 @@ def test_a_runner_job_name_adds_the_runner() -> None:
 
 def test_a_batch_runner_is_deployed_by_the_record() -> None:
     broker = {"cpu": "1", "memory": "512Mi"}
-    cloud = runner_cloud(
-        {**DEFAULT, "broker": broker},
-        {**ANDROID, "broker": {}},
-    )
-    images = repro_images(cloud, 1, "agent", "broker")
+    cloud = FakeCloud()
+    shape = repro_shape({**DEFAULT, "broker": broker}, {**ANDROID, "broker": {}})
+    images = repro_images(cloud, 1, shape, "agent", "broker")
 
-    result = deploy_agent(cloud, "repro", DEV, images, actor="test")
+    result = deploy_agent(cloud, "repro", DEV, images, shape=shape, actor="test")
 
     assert result.action == "deployed"
     # The record is what the API reads for the Batch runner.
@@ -911,19 +860,28 @@ def test_a_batch_runner_is_deployed_by_the_record() -> None:
 
 
 def test_a_broker_only_on_a_batch_runner_still_needs_its_image() -> None:
-    cloud = runner_cloud(DEFAULT, {**ANDROID, "broker": {}})
+    cloud = FakeCloud()
+    shape = repro_shape(DEFAULT, {**ANDROID, "broker": {}})
     with pytest.raises(DeployError, match=r"runs containers \['agent', 'broker'\]"):
-        deploy_agent(cloud, "repro", DEV, repro_images(cloud, 1, "agent"))
+        deploy_agent(
+            cloud, "repro", DEV, repro_images(cloud, 1, shape, "agent"), shape=shape
+        )
 
-    images = repro_images(cloud, 1, "agent", "broker")
-    deploy_agent(cloud, "repro", DEV, images, actor="test")
+    images = repro_images(cloud, 1, shape, "agent", "broker")
+    deploy_agent(cloud, "repro", DEV, images, shape=shape, actor="test")
     assert cloud.record(DEV, "agents/repro")["images"] == images
 
 
-def test_a_service_terraform_does_not_manage_is_refused(services: FakeCloud) -> None:
-    with pytest.raises(DeployError, match="hackbot-iu-dev: 404"):
-        deploy_service(services, "hackbot-iu", DEV, api_image(services, 1))
-    assert not [k for k in services.objects if k[1].startswith("deployments/")]
+def test_a_services_first_release_writes_its_record() -> None:
+    cloud = FakeCloud()
+    image = api_image(cloud, 1)
+
+    result = deploy_service(cloud, "bugzilla-proxy", DEV, image, actor="test")
+
+    assert result.action == "deployed"
+    record = cloud.record(DEV, "services/bugzilla-proxy")
+    assert record["images"] == {"bugzilla-proxy": image}
+    assert record["history"] == []
 
 
 # --- Prod's promotions and rollbacks -----------------------------------------
@@ -1056,32 +1014,6 @@ def test_a_deploy_after_a_rollback_forgets_its_request(services: FakeCloud) -> N
 
 # --- Shapes in records -------------------------------------------------------
 
-SHAPE = {
-    "runner": [
-        {
-            "name": "default",
-            "runtime": "cloud_run_job",
-            "cpu": "1",
-            "memory": "1Gi",
-            "timeout_seconds": 7200,
-            "broker": {"cpu": "1", "memory": "512Mi"},
-        }
-    ]
-}
-SHAPE2 = {
-    "secret_env": {"WANDB_API_KEY": "wandb-api-key"},  # pragma: allowlist secret
-    "runner": [
-        {
-            "name": "android",
-            "runtime": "cloud_batch",
-            "machine_type": "n2-standard-8",
-            "timeout_seconds": 7200,
-            "broker": {},
-        },
-        {**SHAPE["runner"][0], "memory": "2Gi"},
-    ],
-}
-
 
 def ship_shaped(
     cloud: FakeCloud,
@@ -1099,7 +1031,7 @@ def ship_shaped(
     return deploy_agent(cloud, "bug-fix", env, images, shape=shape, actor="test", **kw)
 
 
-def test_without_applied_json_a_shape_change_ships_with_a_release() -> None:
+def test_a_shape_change_ships_with_a_release() -> None:
     cloud = FakeCloud()
     ship_shaped(cloud, 1, SHAPE)
     result = ship_shaped(cloud, 2, SHAPE2, force=True)
@@ -1126,28 +1058,9 @@ def test_a_rollback_restores_the_shape_with_the_images() -> None:
     assert record["runners"] == {"default": "cloud_run_job"}
 
 
-def test_without_applied_json_a_shape_is_required() -> None:
+def test_a_shape_is_required() -> None:
     with pytest.raises(DeployError, match="no shape given"):
         ship_shaped(FakeCloud(), 1, None)
-
-
-def test_a_rollback_refuses_a_deployment_without_a_shape() -> None:
-    cloud = FakeCloud()
-    ship_shaped(cloud, 2, SHAPE)
-    record = cloud.record(DEV, "agents/bug-fix")
-    record["history"] = [
-        {
-            "images": {
-                "agent": cloud.build(image("bug-fix-agent", 1), "h1"),
-                "broker": cloud.build(image("bug-fix-broker", 1), "h1"),
-            },
-            "config_hash": "h1",
-        }
-    ]
-    cloud.put(DEV.registry_bucket, "deployments/agents/bug-fix.json", record)
-
-    with pytest.raises(DeployError, match="no shape recorded"):
-        deploy.rollback(cloud, "agents/bug-fix", DEV, actor="test")
 
 
 def test_the_images_must_be_built_for_the_shape() -> None:
@@ -1170,29 +1083,6 @@ def test_a_shape_must_be_valid_and_canonical(shape, error) -> None:
         ship_shaped(FakeCloud(), 1, shape)
 
 
-def test_with_applied_json_the_gate_holds_and_the_shape_is_recorded() -> None:
-    cloud = FakeCloud()
-    cloud.apply(DEV, "bug-fix", config_hash("bug-fix", SHAPE))
-    ship_shaped(cloud, 1, SHAPE)
-    assert cloud.record(DEV, "agents/bug-fix")["shape"] == SHAPE
-
-    with pytest.raises(WaitingForInfra):
-        ship_shaped(cloud, 2, SHAPE2, force=True)
-
-
-def test_the_same_images_again_add_a_missing_shape() -> None:
-    cloud = FakeCloud()
-    cloud.apply(DEV, "bug-fix", config_hash("bug-fix", SHAPE))
-    ship_shaped(cloud, 1, None, built_for=SHAPE)
-    assert "shape" not in cloud.record(DEV, "agents/bug-fix")
-
-    result = ship_shaped(cloud, 1, SHAPE)
-
-    assert result.action == "deployed"
-    record = cloud.record(DEV, "agents/bug-fix")
-    assert (record["shape"], record["history"]) == (SHAPE, [])
-
-
 def test_a_promotion_carries_the_shape() -> None:
     cloud = FakeCloud()
     ship_shaped(cloud, 1, SHAPE2)
@@ -1201,73 +1091,6 @@ def test_a_promotion_carries_the_shape() -> None:
 
     assert result.action == "deployed"
     assert cloud.record(STAGE, "agents/bug-fix")["shape"] == SHAPE2
-
-
-def _unshaped_record(cloud: FakeCloud, digest: str, history: list[str]) -> None:
-    cloud.put(
-        DEV.registry_bucket,
-        "deployments/agents/bug-fix.json",
-        {
-            "images": {"agent": image("bug-fix-agent", 9)},
-            "config_hash": digest,
-            "history": [
-                {"images": {"agent": image("bug-fix-agent", i)}, "config_hash": h}
-                for i, h in enumerate(history)
-            ],
-        },
-    )
-
-
-def test_backfill_adds_the_shape_where_the_hash_matches() -> None:
-    cloud = FakeCloud()
-    digest = config_hash("bug-fix", SHAPE)
-    _unshaped_record(cloud, digest, [digest, "older"])
-
-    report = deploy.backfill_shapes(
-        cloud, DEV, {"bug-fix": SHAPE, "test-repair": SHAPE}
-    )
-
-    record = cloud.record(DEV, "agents/bug-fix")
-    assert record["shape"] == SHAPE
-    assert record["history"][0]["shape"] == SHAPE
-    assert "shape" not in record["history"][1]
-    assert report == [
-        "agents/bug-fix: shape added; 1 history entries filled; "
-        "1 history entries left without (can't be rolled back to)",
-        "agents/test-repair: no record in dev",
-    ]
-    # Run again, nothing left to do but report.
-    assert deploy.backfill_shapes(cloud, DEV, {"bug-fix": SHAPE}) == [
-        "agents/bug-fix: has a shape; 1 history entries left without (can't be rolled back to)"
-    ]
-
-
-def test_backfill_skips_a_record_built_for_another_shape() -> None:
-    cloud = FakeCloud()
-    _unshaped_record(cloud, "other", [])
-    generation = cloud.objects[
-        (DEV.registry_bucket, "deployments/agents/bug-fix.json")
-    ].generation
-
-    [line] = deploy.backfill_shapes(cloud, DEV, {"bug-fix": SHAPE})
-
-    assert line.startswith("agents/bug-fix: skipped: runs shape other")
-    assert (
-        cloud.objects[
-            (DEV.registry_bucket, "deployments/agents/bug-fix.json")
-        ].generation
-        == generation
-    )
-
-
-def test_backfill_dry_run_writes_nothing() -> None:
-    cloud = FakeCloud()
-    _unshaped_record(cloud, config_hash("bug-fix", SHAPE), [])
-
-    [line] = deploy.backfill_shapes(cloud, DEV, {"bug-fix": SHAPE}, dry_run=True)
-
-    assert line == "agents/bug-fix: would be shape added"
-    assert "shape" not in cloud.record(DEV, "agents/bug-fix")
 
 
 def test_deploy_cli_records_the_checkouts_shape(tmp_path, monkeypatch) -> None:
@@ -1300,24 +1123,83 @@ def test_deploy_cli_records_the_checkouts_shape(tmp_path, monkeypatch) -> None:
     assert cloud.record(DEV, "agents/bug-fix")["shape"] == shape
 
 
-def test_backfill_shapes_cli(tmp_path, monkeypatch, capsys) -> None:
-    cloud = FakeCloud()
-    monkeypatch.setattr(cli, "GoogleCloud", lambda: cloud)
-    write_agent(tmp_path, "bug-fix", "1.0.0", broker=True)
-    shape = release.agent_shape(tmp_path, "bug-fix")
-    _unshaped_record(cloud, config_hash("bug-fix", shape), [])
+# --- Something new, from its first release to a rollback ----------------------
 
-    with pytest.raises(SystemExit) as exit_:
-        cli.main(
-            [
-                "backfill-shapes",
-                "--env",
-                "dev",
-                "--agents-dir",
-                str(tmp_path / "agents"),
-            ]
-        )
 
-    assert exit_.value.code == 0
-    assert capsys.readouterr().out == "agents/bug-fix: shape added\n"
-    assert cloud.record(DEV, "agents/bug-fix")["shape"] == shape
+def release_to_stage(
+    cloud: FakeCloud, root: Path, digests: Path, name: str, n: int, version: str
+) -> list[str]:
+    """What a stage build does for ``name``: plan it, build it, release it."""
+    (root / name / "VERSION").write_text(f"{version}\n")
+    planned = release.plan(cloud, STAGE, root, names=[name], pusher="someone")
+    for item in planned:
+        short = name.split("/")[1]
+        containers = [short]
+        if name.startswith("agents/"):
+            containers = [f"{short}-agent"] + [f"{short}-broker"] * item.has_broker
+        for container in containers:
+            ref = cloud.build(
+                image(container, n),
+                item.config_hash or "",
+                f"2026-10-09T1{n}:00:00Z",
+                version,
+            )
+            (digests / f"{container}.digest").write_text(ref + "\n")
+    released, failed = release.run(
+        cloud, STAGE, planned, digests, actor="test", root=root
+    )
+    assert failed == []
+    return released
+
+
+@pytest.mark.parametrize("broker", [False, True])
+def test_a_new_agent_reaches_prod_and_rolls_back(tmp_path: Path, broker: bool) -> None:
+    cloud, root = FakeCloud(), tmp_path / "repo"
+    name = "agents/brand-new"
+    write_agent(root, "brand-new", "0.1.0", broker=broker)
+
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == [
+        f"{name} 0.1.0"
+    ]
+    assert promote(cloud, name, STAGE, PROD, revision="abc123").action == "deployed"
+    first = cloud.record(PROD, name)
+    assert first["shape"] == release.agent_shape(root, "brand-new")
+    assert set(first["images"]) == ({"agent", "broker"} if broker else {"agent"})
+    assert first["history"] == []
+    with pytest.raises(DeployError, match="no earlier deployment"):
+        deploy.rollback(cloud, name, PROD)
+
+    # The same version again releases nothing.
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == []
+
+    release_to_stage(cloud, root, tmp_path, name, 2, "0.2.0")
+    promote(cloud, name, STAGE, PROD)
+    deploy.rollback(cloud, name, PROD)
+    back = cloud.record(PROD, name)
+    assert (back["version"], back["images"], back["shape"]) == (
+        "0.1.0",
+        first["images"],
+        first["shape"],
+    )
+
+
+def test_a_new_service_reaches_prod_and_rolls_back(tmp_path: Path) -> None:
+    cloud, root = FakeCloud(), tmp_path / "repo"
+    name = "services/brand-new"
+    (root / name).mkdir(parents=True)
+
+    assert release_to_stage(cloud, root, tmp_path, name, 1, "0.1.0") == [
+        f"{name} 0.1.0"
+    ]
+    assert promote(cloud, name, STAGE, PROD, revision="abc123").action == "deployed"
+    first = cloud.record(PROD, name)
+    # Terraform looks the image up by the service's name.
+    assert first["images"] == {"brand-new": image("brand-new", 1)}
+    assert "shape" not in first
+
+    release_to_stage(cloud, root, tmp_path, name, 2, "0.2.0")
+    promote(cloud, name, STAGE, PROD)
+    deploy.rollback(cloud, name, PROD)
+    assert cloud.record(PROD, name)["images"] == first["images"]
+    # Without an entry in MIGRATIONS, no migration Job is expected.
+    assert cloud.calls == []

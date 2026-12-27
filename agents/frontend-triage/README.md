@@ -252,7 +252,7 @@ Two further hooks shape the comment text as it is recorded:
   brace group, `ai-triage-{wrong-file, wrong-cause, …}`, so the list stays one
   line as it grows. The same hook closes the
   comment by asking for a `needinfo?` on `hackbot@mozilla.tld`, which triggers a
-  `bug-fix` run ([triggers.md](../../docs/hackbot/triggers.md)).
+  `bug-fix` run ([starting-runs.md](../../docs/hackbot/usage/starting-runs.md#from-a-bug)).
 
 The tags go under the runtime's shared footer inviting a 👍 or 👎 reaction, which
 `bugzilla.add_comment` has already appended by the time the hook runs. Those

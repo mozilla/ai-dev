@@ -10,8 +10,6 @@ One bucket per environment (``settings.registry_bucket``):
   runner: the static part of its job (VM, service account, runnables with
   their shared environment and secrets, notifications). The API adds the
   images and the run's own environment.
-- ``applied.json``, written by Terraform while it still reads agents.json:
-  only read for a record written before records carried a shape.
 
 Only runs on a non-default runner read it: the default one is always the
 agent's own Cloud Run Job.
@@ -54,12 +52,7 @@ async def _runners(agent: str) -> list[dict[str, Any]] | None:
     record = await _record(agent)
     if record is None:
         return None
-    if "shape" in record:
-        return record["shape"]["runner"]
-    # A record from before records carried a shape: what Terraform applied.
-    applied = await _read_json("applied.json")
-    entry = (applied or {}).get("agents", {}).get(agent)
-    return entry["runner"] if entry else None
+    return record["shape"]["runner"]
 
 
 async def deployed_runner(agent: str, runner: str) -> dict[str, Any] | None:
