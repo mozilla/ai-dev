@@ -68,8 +68,7 @@ This is only for staging. A failed build in development or production can be ret
 [script](../../../services/hackbot-pulse-listener/deploy.sh).
 
 **The shared libraries** in `libs/` have a `VERSION` too, but changing it
-[publishes them to PyPI](../../../.github/workflows/publish-libs.yml). It doesn't release any
-agent.
+[publishes them to PyPI](../../../libs/README.md#releasing). It doesn't release any agent.
 
 ## Rolling back
 
