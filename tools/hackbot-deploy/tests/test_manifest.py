@@ -126,3 +126,52 @@ def test_package_versions(tmp_path: Path) -> None:
         manifest.package_version(tmp_path, "services/none")
     with pytest.raises(manifest.ManifestError, match="one version"):
         manifest.package_version(tmp_path, "services/two")
+
+
+def _agent(root: Path, table: str, schema: str | None = None) -> tuple[Path, Path]:
+    toml, inputs = root / "hackbot.toml", root / "my-agent.inputs.json"
+    toml.write_text(table)
+    (root / "pyproject.toml").write_text('[project]\ndescription = "Mine."\n')
+    if schema is not None:
+        inputs.write_text(schema)
+    return toml, inputs
+
+
+def test_the_definition_carries_the_whole_file_but_the_shape(tmp_path: Path) -> None:
+    table = (
+        "[actions]\nauto_apply = true\n[actions.github]\nrepository = 'a/b'\n"
+        "[not_known_here]\nx = 1\n"
+        "[[deploy.runner]]\nname = 'default'\n"
+    )
+    assert manifest.load_definition(*_agent(tmp_path, table, '{"type": "object"}')) == {
+        "description": "Mine.",
+        "input_schema": {"type": "object"},
+        "config": {
+            "actions": {"auto_apply": True, "github": {"repository": "a/b"}},
+            "not_known_here": {"x": 1},
+        },
+    }
+
+
+def test_an_empty_actions_table_is_enough(tmp_path: Path) -> None:
+    definition = manifest.load_definition(*_agent(tmp_path, "[actions]\n", "{}"))
+    assert definition and definition["config"] == {"actions": {}}
+
+
+def test_an_agent_without_the_table_has_no_definition(tmp_path: Path) -> None:
+    assert manifest.load_definition(*_agent(tmp_path, "[source]\n")) is None
+
+
+@pytest.mark.parametrize("schema", [None, "not json"])
+def test_a_definition_needs_the_input_schema(
+    tmp_path: Path, schema: str | None
+) -> None:
+    with pytest.raises(manifest.ManifestError, match="no usable input schema"):
+        manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
+
+
+def test_a_definition_needs_a_description(tmp_path: Path) -> None:
+    toml, inputs = _agent(tmp_path, "[actions]\n", "{}")
+    (tmp_path / "pyproject.toml").write_text("[project]\n")
+    with pytest.raises(manifest.ManifestError, match="no project description"):
+        manifest.load_definition(toml, inputs)

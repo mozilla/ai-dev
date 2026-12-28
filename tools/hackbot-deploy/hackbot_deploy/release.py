@@ -2,9 +2,9 @@
 
 A release is a version bump. A build plans which deployables to release into
 its environment (``plan``), builds their images, then records them one after
-another (``run``), an agent's with its shape from the same checkout; one
-failing doesn't stop the rest. The environment's
-Terraform apply, which the build runs next, is what deploys them.
+another (``run``), an agent's with its shape from the same checkout and its
+inputs' JSON Schema from the image; one failing doesn't stop the rest. The
+environment's Terraform apply, which the build runs next, is what deploys them.
 
 The plan is a text file the build config reads too, one deployable per line:
 ``name version previous-commit config-hash broker``, "-" for none.
@@ -172,7 +172,18 @@ def run(
                 deploy.deploy_service(cloud, short, env, images[short], **common)
             else:
                 shape = agent_shape(root, short)
-                deploy.deploy_agent(cloud, short, env, images, shape=shape, **common)
+                definition = manifest.load_definition(
+                    root / item.name / "hackbot.toml", digests / f"{short}.inputs.json"
+                )
+                deploy.deploy_agent(
+                    cloud,
+                    short,
+                    env,
+                    images,
+                    shape=shape,
+                    definition=definition,
+                    **common,
+                )
         except (deploy.DeployError, manifest.ManifestError) as exc:
             failed.append(f"{item.name}: {exc}")
         else:

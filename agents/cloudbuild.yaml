@@ -64,9 +64,11 @@ steps:
       - uv run --frozen --package hackbot-deploy python -m hackbot_deploy build-tokens --plan /workspace/plan.txt --output /github-tokens
 
   # Every image carries the shape it was built for (hackbot.config_hash) and
-  # its version. An agent whose images don't build gets no digest files, and
-  # `release` reports it. An agent with a token gets it as the `github_token`
-  # BuildKit secret; the tokens are removed once the images are built.
+  # its version. The agent image also prints its inputs' JSON Schema, for
+  # `release` to record. An agent whose images don't build gets no digest files,
+  # and `release` reports it. An agent with a token gets it as the
+  # `github_token` BuildKit secret; the tokens are removed once the images are
+  # built.
   - id: Build
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
@@ -99,6 +101,12 @@ steps:
               break
             fi
             docker inspect --format='{{index .RepoDigests 0}}' "$$image" > "/workspace/$$agent-$$target.digest"
+            # `release` fails an agent that needs the schema and has no valid one.
+            if [ "$$target" = agent ]; then
+              docker run --rm --network none --entrypoint python "$$image" \
+                -m hackbot_runtime.input_schema "$$agent" < /dev/null > "/workspace/$$agent.inputs.json" \
+                || echo "$$agent: no input schema"
+            fi
           done
         done < /workspace/plan.txt
 

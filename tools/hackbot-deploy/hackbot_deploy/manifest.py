@@ -1,13 +1,15 @@
 """Read what the repository says about each deployable.
 
-An agent's ``[deploy]`` table, in its ``hackbot.toml``, and the version of an
+An agent's ``hackbot.toml``, checking its ``[deploy]`` table, and the version of an
 agent or a service, in its ``VERSION`` file. An agent without a ``[deploy]``
 table isn't deployed yet and is left out.
 """
 
+import json
 import re
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -34,6 +36,41 @@ def load_config(path: Path) -> DeployConfig | None:
         return DeployConfig.model_validate(data["deploy"])
     except ValidationError as exc:
         raise ManifestError(f"{path}: invalid [deploy] table\n{exc}") from exc
+
+
+def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | None:
+    """Return what hackbot-api needs to know about the agent of a ``hackbot.toml``.
+
+    The description in the ``pyproject.toml`` next to it, its inputs' JSON Schema,
+    which its image printed into ``input_schema`` (hackbot_runtime/input_schema.py),
+    and, as ``config``, the file itself. What the config means is the API's concern,
+    so a new setting needs no change here. ``[deploy]`` is left out: the record has
+    it as the shape.
+    """
+    with path.open("rb") as fh:
+        config = tomllib.load(fh)
+    # TODO: Require it once hackbot-api's AGENT_REGISTRY is dropped. Until then, an
+    # agent without it is one that is still registered there.
+    if "actions" not in config:
+        return None
+    config.pop("deploy", None)
+    pyproject = path.with_name("pyproject.toml")
+    try:
+        with pyproject.open("rb") as fh:
+            description = tomllib.load(fh)["project"]["description"]
+    except (OSError, KeyError) as exc:
+        raise ManifestError(f"{pyproject}: no project description ({exc})") from exc
+    if not input_schema:
+        raise ManifestError(f"{path}: an [actions] table needs the inputs' JSON Schema")
+    try:
+        schema = json.loads(input_schema.read_text())
+    except (OSError, ValueError) as exc:
+        raise ManifestError(f"{path}: no usable input schema: {exc}") from exc
+    return {
+        "description": description,
+        "input_schema": schema,
+        "config": config,
+    }
 
 
 def package_version(root: Path, deployable: str) -> str:

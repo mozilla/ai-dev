@@ -24,6 +24,10 @@ agent image carries the ``config_hash`` of the shape it was built for (the
 images and shape in a record always belong together. Each history entry keeps
 its shape, so a rollback restores the shape with the images.
 
+The record also carries the agent's *definition*, which hackbot-api reads: its
+description, its inputs' JSON Schema and the rest of its ``hackbot.toml``. It is released, promoted and rolled
+back with the shape, but Terraform has no use for it, so it isn't part of it.
+
 Services have no shape. Their infrastructure is written by hand in
 webservices-infra and changes there first, so an infra change that new code
 depends on is simply applied before the code ships.
@@ -204,6 +208,7 @@ def _summary(record: dict[str, Any]) -> dict[str, Any]:
         for k in (
             "images",
             "shape",
+            "definition",
             "config_hash",
             "version",
             "revision",
@@ -286,6 +291,7 @@ def _ship(
     migrate: Callable[[], None] | None = None,
     runners: dict[str, str] | None = None,
     shape: dict[str, Any] | None = None,
+    definition: dict[str, Any] | None = None,
     request: str | None = None,
 ) -> Result:
     """Build the deployment record, run any migrations, and write the record."""
@@ -296,6 +302,7 @@ def _ship(
         **({"runners": runners} if runners else {}),
         "images": images,
         **({"shape": shape} if shape is not None else {}),
+        **({"definition": definition} if definition else {}),
         "config_hash": config_hash,
         "version": labels.get(LABEL_VERSION),
         "revision": labels.get(LABEL_REVISION),
@@ -374,6 +381,7 @@ def deploy_agent(
     images: dict[str, str] | None = None,
     *,
     shape: dict[str, Any] | None = None,
+    definition: dict[str, Any] | None = None,
     rollback: bool = False,
     force: bool = False,
     dry_run: bool = False,
@@ -385,8 +393,9 @@ def deploy_agent(
     ``images`` maps container name to image digest: ``agent``, plus ``broker``
     for agents with a broker on any runner. ``shape`` is the agent's
     ``[deploy]`` table in canonical form; the images must have been built
-    for it. With ``rollback``, leave both out to go back to the deployment
-    before the current one, images and shape.
+    for it. ``definition`` is what hackbot-api needs to know about the agent, if
+    it isn't registered there by hand. With ``rollback``, leave them all out to
+    go back to the deployment before the current one.
     """
     if rollback and (images is not None or shape is not None):
         raise DeployError(_ROLLBACK_WITH_IMAGES)
@@ -396,6 +405,7 @@ def deploy_agent(
     if rollback:
         target = _rollback_target(current, key, env)
         images, shape = dict(target["images"]), target["shape"]
+        definition = target.get("definition")
     if not images or "agent" not in images:
         raise DeployError("an agent image is required")
     for ref in images.values():
@@ -421,7 +431,12 @@ def deploy_agent(
         raise DeployError(
             f"{agent} runs containers {sorted(required)}, but images were given for {sorted(images)}"
         )
-    if current and current["images"] == images and current["shape"] == shape:
+    if (
+        current
+        and current["images"] == images
+        and current["shape"] == shape
+        and current.get("definition") == definition
+    ):
         return Result(key, env.name, "unchanged", images, image_hash, current)
     _refuse_stale(
         current, labels.get(LABEL_CREATED), agent, env, rollback=rollback, force=force
@@ -436,6 +451,7 @@ def deploy_agent(
         runtime=_default_runtime(runners),
         runners={r["name"]: r["runtime"] for r in runners},
         shape=shape,
+        definition=definition,
         labels=labels,
         current=current,
         generation=generation,
@@ -529,7 +545,7 @@ def promote(
     revision: str | None = None,
     **kwargs: Any,
 ) -> Result:
-    """Deploy to ``target`` exactly the images (and, for an agent, the shape) ``deployable`` has in ``source``.
+    """Deploy to ``target`` exactly the images (and, for an agent, the shape and definition) ``deployable`` has in ``source``.
 
     With ``revision``, only if ``source`` still runs what that commit
     released: a promotion asked for before ``source`` moved on is superseded,
@@ -546,7 +562,15 @@ def promote(
         return deploy_service(
             cloud, name, target, next(iter(images.values())), **kwargs
         )
-    return deploy_agent(cloud, name, target, images, shape=record["shape"], **kwargs)
+    return deploy_agent(
+        cloud,
+        name,
+        target,
+        images,
+        shape=record["shape"],
+        definition=record.get("definition"),
+        **kwargs,
+    )
 
 
 def rollback(

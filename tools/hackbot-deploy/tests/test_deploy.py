@@ -236,6 +236,55 @@ def test_rollback_goes_back_one_deployment_at_a_time(cloud: FakeCloud) -> None:
     ]
 
 
+def test_the_definition_moves_with_the_shape(cloud: FakeCloud) -> None:
+    old, new = ({"description": d, "input_schema": {}} for d in ("old", "new"))
+    ship(cloud, 1, definition=old)
+    ship(cloud, 2, created="2026-10-09T11:00:00Z", definition=new)
+    assert cloud.record(DEV, "agents/bug-fix")["definition"] == new
+
+    deploy_agent(cloud, "bug-fix", DEV, rollback=True)
+    assert cloud.record(DEV, "agents/bug-fix")["definition"] == old
+
+    stage = deploy.ENVIRONMENTS["stage"]
+    deploy.promote(cloud, "agents/bug-fix", DEV, stage)
+    assert cloud.record(stage, "agents/bug-fix")["definition"] == old
+
+
+def test_a_release_records_the_schema_the_image_printed(
+    cloud: FakeCloud, tmp_path: Path
+) -> None:
+    agent = tmp_path / "agents" / "scout"
+    agent.mkdir(parents=True)
+    (agent / "hackbot.toml").write_text(
+        "[actions]\n"
+        '[[deploy.runner]]\nname = "default"\nruntime = "cloud_run_job"\n'
+        'cpu = 1\nmemory = "1Gi"\n'
+    )
+    (agent / "pyproject.toml").write_text('[project]\ndescription = "Mine."\n')
+    digest = config_hash("scout", release.agent_shape(tmp_path, "scout"))
+    ref = cloud.build(image("scout-agent", 1), digest)
+    (tmp_path / "scout-agent.digest").write_text(ref)
+    planned = [release.Planned("agents/scout", "1.0.0", None, digest)]
+
+    # Its schema couldn't be made: the release says so, and records nothing.
+    released, failed = release.run(
+        cloud, DEV, planned, tmp_path, actor="test", root=tmp_path
+    )
+    assert not released
+    assert "no usable input schema" in failed[0]
+
+    (tmp_path / "scout.inputs.json").write_text('{"type": "object"}')
+    released, failed = release.run(
+        cloud, DEV, planned, tmp_path, actor="test", root=tmp_path
+    )
+    assert (released, failed) == (["agents/scout 1.0.0"], [])
+    assert cloud.record(DEV, "agents/scout")["definition"] == {
+        "description": "Mine.",
+        "input_schema": {"type": "object"},
+        "config": {"actions": {}},
+    }
+
+
 def test_rollback_keeps_earlier_deployments_of_the_same_images(
     cloud: FakeCloud,
 ) -> None:
