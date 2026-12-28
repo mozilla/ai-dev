@@ -20,7 +20,6 @@ logger = logging.getLogger("autowebcompat-repro")
 
 
 class AgentInputs(BaseSettings):
-    broker_url: str
     bug_data: str | None = None
     bug_id: int | None = None
     model: str | None = None
@@ -33,13 +32,21 @@ class AgentInputs(BaseSettings):
         | Literal["max"]
         | None
     ) = None
+
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        json_schema_extra={
+            "anyOf": [{"required": ["bug_data"]}, {"required": ["bug_id"]}]
+        },
+    )
+
+
+class LocalSettings(BaseSettings):
+    """Options for local runs, which callers can't set."""
+
     headless: bool = False
 
     model_config = SettingsConfigDict(extra="ignore")
-
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/mcp"
 
 
 class AutowebcompatResult(HackbotAgentResult):
@@ -65,13 +72,13 @@ async def main(ctx: HackbotContext) -> AutowebcompatResult:
             effort=inputs.effort,
             log=ctx.log_path,
             verbose=True,
-            headless=inputs.headless,
+            headless=LocalSettings().headless,
         ),
         tracker,
         input_data,
         bugzilla_mcp_server={
             "type": "http",
-            "url": inputs.bugzilla_mcp_url,
+            "url": ctx.broker_endpoint("/mcp"),
         },
         publish_file=ctx.publish_file,
     )
