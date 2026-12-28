@@ -59,7 +59,7 @@ whole in the container (deployed with 8Gi for that reason).
 
 ### Environment variables
 
-`hackbot-api` derives them from the input schema. Locally they come from `.env`,
+`hackbot-api` sets the ones in `AgentInputs`. Locally they come from `.env`,
 `compose.yml`, or the command line. Every `AgentInputs` field must also be listed
 in `compose.yml`, or Docker drops it and the default applies silently.
 
