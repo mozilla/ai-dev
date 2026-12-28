@@ -36,9 +36,8 @@ local `.env`.
   `release` or `esr` (the newest ESR).
 - `MODEL`, `MAX_TURNS`, `EFFORT` (optional) - Claude settings.
 
-The same fields are the agent's input schema in hackbot-api
-(`TestPlanGeneratorInputs` in
-[schemas.py](../../services/hackbot-api/app/schemas.py)).
+They are the fields of `AgentInputs` in
+[`__main__.py`](hackbot_agents/test_plan_generator/__main__.py).
 
 ## Output
 
