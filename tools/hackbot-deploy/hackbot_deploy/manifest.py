@@ -42,7 +42,7 @@ def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | N
     """Return what hackbot-api needs to know about the agent of a ``hackbot.toml``.
 
     The description in the ``pyproject.toml`` next to it, its inputs' JSON Schema,
-    which its image printed into ``input_schema`` (hackbot_runtime/input_schema.py),
+    which its image printed into ``input_schema`` (scripts/input_schema.py),
     and, as ``config``, the file itself. What the config means is the API's concern,
     so a new setting needs no change here. ``[deploy]`` is left out: the record has
     it as the shape.

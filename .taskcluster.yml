@@ -251,6 +251,8 @@ tasks:
                     uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
                     cd ../uplift-resolve &&
                     uv run --locked --extra dev pytest --cov=hackbot_agents --cov-append tests/ &&
+                    cd ../../tools/hackbot-deploy &&
+                    uv run --locked --extra dev pytest tests/ &&
                     cd ../.. &&
                     bash <(curl -s https://codecov.io/bash)"
               metadata:
