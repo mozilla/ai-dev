@@ -1,5 +1,7 @@
+from typing import Annotated
+
 from hackbot_runtime import HackbotContext, checkout_revision, run_async
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agent import BugFixResult, run_bug_fix
@@ -7,34 +9,43 @@ from .agent import BugFixResult, run_bug_fix
 
 class AgentInputs(BaseSettings):
     bug_id: int
-    broker_url: str
+    # When following up on an existing Phabricator revision (e.g. triggered by a
+    # webhook), the revision to update and the comment that mentioned Hackbot.
+    # Both are omitted for a plain "fix this bug" run and for Bugzilla needinfo.
     revision_id: int | None = None
-    comment: str | None = None
-    bugzilla_needinfo_flag_id: int | None = None
+    comment: Annotated[str | None, Field(min_length=1)] = None
+    # Set only by a Bugzilla flag.needinfo webhook. Its presence selects the
+    # follow-up mode and lets the API clear that exact flag after the response.
+    bugzilla_needinfo_flag_id: Annotated[int | None, Field(gt=0)] = None
+    # Set only by a Slack mention: the thread it was written in. The comment
+    # is then the mention and the messages of that thread.
     slack_channel: str | None = None
     slack_thread_ts: str | None = None
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None
 
-    model_config = SettingsConfigDict(extra="ignore")
-
-    def broker_endpoint(self, path: str) -> str:
-        return f"{self.broker_url.rstrip('/')}/{path.lstrip('/')}"
-
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return self.broker_endpoint("/bugzilla/mcp")
-
-    @property
-    def phabricator_mcp_url(self) -> str:
-        """The broker's Phabricator MCP endpoint.
-
-        Derived from the broker URL rather than taken as its own input: both
-        endpoints are served by the same sidecar, so there is nothing for a
-        caller to configure independently.
-        """
-        return self.broker_endpoint("/phabricator/mcp")
+    # Which of these go together, for hackbot-api to check before it starts a run.
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        json_schema_extra={
+            "not": {"required": ["bugzilla_needinfo_flag_id", "revision_id"]},
+            "dependentRequired": {
+                "bugzilla_needinfo_flag_id": ["comment"],
+                "revision_id": ["comment"],
+                "slack_thread_ts": ["comment"],
+            },
+            "dependentSchemas": {
+                "comment": {
+                    "anyOf": [
+                        {"required": ["revision_id"]},
+                        {"required": ["bugzilla_needinfo_flag_id"]},
+                        {"required": ["slack_thread_ts"]},
+                    ]
+                }
+            },
+        },
+    )
 
     @model_validator(mode="after")
     def _validate_mode(self) -> AgentInputs:
@@ -59,21 +70,20 @@ class AgentInputs(BaseSettings):
 
 async def main(ctx: HackbotContext) -> BugFixResult:
     inputs = AgentInputs()
+    bugzilla_mcp_server = {"type": "http", "url": ctx.broker_endpoint("/bugzilla/mcp")}
+    phabricator_mcp_server = {
+        "type": "http",
+        "url": ctx.broker_endpoint("/phabricator/mcp"),
+    }
 
     if inputs.revision_id:
-        await checkout_revision(ctx, inputs.revision_id, inputs.broker_url)
+        await checkout_revision(ctx, inputs.revision_id, ctx.broker_url)
     else:
         await ctx.prepare_repo()
 
     return await run_bug_fix(
-        bugzilla_mcp_server={
-            "type": "http",
-            "url": inputs.bugzilla_mcp_url,
-        },
-        phabricator_mcp_server={
-            "type": "http",
-            "url": inputs.phabricator_mcp_url,
-        },
+        bugzilla_mcp_server=bugzilla_mcp_server,
+        phabricator_mcp_server=phabricator_mcp_server,
         source_repo=ctx.repo_path,
         fx_ctx=ctx.firefox,
         bug=inputs.bug_id,

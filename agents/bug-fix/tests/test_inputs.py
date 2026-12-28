@@ -3,39 +3,31 @@
 import pytest
 from hackbot_agents.bug_fix.__main__ import AgentInputs
 from hackbot_agents.bug_fix.agent import select_workflow
+from hackbot_runtime.input_schema import input_schema
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
-
-
-def test_broker_url_required(monkeypatch):
-    # Every run mounts the broker's Phabricator tools, follow-up or not.
-    monkeypatch.delenv("BROKER_URL", raising=False)
-    with pytest.raises(ValidationError, match="broker_url"):
-        AgentInputs(bug_id=1)
 
 
 def test_revision_requires_comment():
     with pytest.raises(ValidationError, match="comment"):
         AgentInputs(
             bug_id=1,
-            broker_url="http://broker",
             revision_id=42,
         )
 
 
-def test_revision_with_broker_url_ok():
+def test_revision_with_comment_ok():
     inputs = AgentInputs(
         bug_id=1,
-        broker_url="http://broker",
         revision_id=42,
         comment="@hackbot please fix",
     )
-    assert inputs.broker_url == "http://broker"
+    assert inputs.revision_id == 42
 
 
 def test_no_revision_ok_without_comment():
     inputs = AgentInputs(
         bug_id=1,
-        broker_url="http://broker",
     )
     assert inputs.revision_id is None
     assert inputs.comment is None
@@ -45,7 +37,6 @@ def test_bugzilla_needinfo_rejects_phabricator_context():
     with pytest.raises(ValidationError, match="cannot be combined"):
         AgentInputs(
             bug_id=1,
-            broker_url="http://broker",
             revision_id=42,
             comment="@hackbot please fix",
             bugzilla_needinfo_flag_id=123,
@@ -56,7 +47,6 @@ def test_bugzilla_needinfo_requires_comment_context():
     with pytest.raises(ValidationError, match="comment"):
         AgentInputs(
             bug_id=1,
-            broker_url="http://broker",
             bugzilla_needinfo_flag_id=123,
         )
 
@@ -99,10 +89,25 @@ def test_slack_mention_gets_its_request_and_thread_in_the_slack_prompt(tmp_path)
     assert messages in prompt
 
 
-def test_mcp_urls_derived_from_broker_url():
-    inputs = AgentInputs(
-        bug_id=1,
-        broker_url="http://broker:8765/",
-    )
-    assert inputs.bugzilla_mcp_url == "http://broker:8765/bugzilla/mcp"
-    assert inputs.phabricator_mcp_url == "http://broker:8765/phabricator/mcp"
+@pytest.mark.parametrize(
+    ("extra", "valid"),
+    [
+        ({}, True),
+        ({"revision_id": 42, "comment": "fix"}, True),
+        ({"bugzilla_needinfo_flag_id": 1, "comment": "fix"}, True),
+        ({"slack_channel": "C1", "slack_thread_ts": "1.2", "comment": "fix"}, True),
+        ({"revision_id": 42}, False),
+        ({"revision_id": 42, "comment": ""}, False),
+        ({"bugzilla_needinfo_flag_id": 1}, False),
+        ({"bugzilla_needinfo_flag_id": 0, "comment": "fix"}, False),
+        ({"slack_thread_ts": "1.2"}, False),
+        ({"comment": "fix"}, False),
+        (
+            {"revision_id": 42, "bugzilla_needinfo_flag_id": 1, "comment": "fix"},
+            False,
+        ),
+    ],
+)
+def test_the_schema_has_the_rules_between_inputs(extra, valid):
+    validator = Draft202012Validator(input_schema(AgentInputs))
+    assert validator.is_valid({"bug_id": 1, **extra}) is valid

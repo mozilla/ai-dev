@@ -1,3 +1,12 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+auto_apply = true
+# A run that records no action, or leaves a patch without a patch action, is an error.
+expected = true
+
+[bugzilla]
+scope = "public_read_with_attachments"
+
 [source]
 repo_url = "https://github.com/mozilla-firefox/firefox.git"
 checkout_path = "/workspace/firefox"

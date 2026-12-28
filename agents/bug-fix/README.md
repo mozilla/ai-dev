@@ -60,7 +60,7 @@ attachments and new bugs, `phabricator.submit_patch` / `update_patch` /
 
 In production, hackbot-api applies them automatically when the run succeeds, and
 reports a run that records no action as an error
-([`agents.py`](../../services/hackbot-api/app/agents.py)).
+([`hackbot.toml`](hackbot.toml)).
 
 ## Test the agent
 
