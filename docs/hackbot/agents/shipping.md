@@ -36,12 +36,11 @@ nothing to generate or commit. To see what callers will be able to set, run this
 agent's folder:
 
 ```sh
-uv run python -m hackbot_runtime.input_schema <name>
+uv run python ../../tools/hackbot-deploy/scripts/input_schema.py <name>
 ```
 
-It fails if an input can't be offered to callers, which would also fail your release. Run it in
-a test, as [perf-fix-scout](../../../agents/perf-fix-scout/tests/test_agent.py) does, to find out
-earlier.
+It fails if an input can't be offered to callers. CI runs it for every agent, so you find out
+before your release does.
 
 The API checks what a JSON Schema can express: types, required fields, choices, patterns. A
 rule in a pydantic validator, such as "one of these two", only runs in your agent, so
