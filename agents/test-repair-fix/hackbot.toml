@@ -1,5 +1,6 @@
 # What happens to the actions a run records. It ships with the agent's next release.
 [actions]
+auto_apply = false
 always_apply = ["email.send"]
 
 [source]
