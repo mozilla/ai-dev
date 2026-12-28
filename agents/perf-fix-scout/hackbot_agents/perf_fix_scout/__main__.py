@@ -11,22 +11,17 @@ DEFAULT_MAX_TURNS = 30
 
 class AgentInputs(BaseSettings):
     bug_id: int
-    broker_url: str
     model: str = DEFAULT_MODEL
     max_turns: int = DEFAULT_MAX_TURNS
     effort: str | None = None
 
     model_config = SettingsConfigDict(extra="ignore")
 
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/mcp"
-
 
 async def main(ctx: HackbotContext) -> PerfFixScoutResult:
     inputs = AgentInputs()
     return await run_perf_fix_scout(
-        bugzilla_mcp_server={"type": "http", "url": inputs.bugzilla_mcp_url},
+        bugzilla_mcp_server={"type": "http", "url": ctx.broker_endpoint("/mcp")},
         bug=inputs.bug_id,
         actions_recorder=ctx.actions,
         model=inputs.model,

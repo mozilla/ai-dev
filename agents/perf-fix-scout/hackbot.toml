@@ -1,3 +1,10 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+# A run records its comment and the bug-fix hand-off only when it judged the bug simple
+# enough, and vouches for exactly those runs with `findings.auto_apply`.
+auto_apply = true
+requires_consent = true
+
 # Nothing to prepare: no [source] checkout, no [firefox] build. The bug is read
 # through the Bugzilla broker and the code through Searchfox; the fix itself is
 # the bug-fix agent's, in a run of its own.
