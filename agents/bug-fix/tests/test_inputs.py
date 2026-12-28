@@ -3,7 +3,6 @@
 import pytest
 from hackbot_agents.bug_fix.__main__ import AgentInputs
 from hackbot_agents.bug_fix.agent import select_workflow
-from hackbot_runtime.input_schema import input_schema
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
@@ -109,5 +108,5 @@ def test_slack_mention_gets_its_request_and_thread_in_the_slack_prompt(tmp_path)
     ],
 )
 def test_the_schema_has_the_rules_between_inputs(extra, valid):
-    validator = Draft202012Validator(input_schema(AgentInputs))
+    validator = Draft202012Validator(AgentInputs.model_json_schema())
     assert validator.is_valid({"bug_id": 1, **extra}) is valid
