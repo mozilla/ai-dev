@@ -93,6 +93,9 @@ class HackbotContext(BaseSettings):
     # The runner this run executes on, from the agent's [[deploy.runner]]
     # list: what the request asked for, "default" otherwise.
     runner: Annotated[str, Field(validation_alias="HACKBOT_RUNNER")] = "default"
+    # The broker beside the agent, for agents with one. Set by the deployment, or by
+    # compose.yml locally, so it is here and not one of the agent's inputs.
+    broker_url: str | None = None
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -132,6 +135,12 @@ class HackbotContext(BaseSettings):
         return self._config
 
     # --- Platform capabilities (declared in hackbot.toml) ------------- #
+
+    def broker_endpoint(self, path: str) -> str:
+        """The URL of ``path`` on the agent's broker, such as ``/mcp``."""
+        if not self.broker_url:
+            raise RuntimeError("BROKER_URL is not set; no broker is available")
+        return f"{self.broker_url.rstrip('/')}/{path.lstrip('/')}"
 
     async def prepare_repo(
         self, ref: str | None = None, depth: int | None = None

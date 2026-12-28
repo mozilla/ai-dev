@@ -21,6 +21,7 @@ one, the API treats the run as failed.
 | ------------------------------- | ------------------------------------------------------------------------------------ |
 | The source code                 | A checkout, prepared when you ask for it. If you need its history, ask for the depth |
 | Firefox                         | The paths needed to build and run it from that checkout                              |
+| The broker                      | The URL of each of its endpoints. It is set by the deployment, so it isn't an input  |
 | To propose a change             | The action recorder                                                                  |
 | To keep a file                  | Publishing, under a name you choose                                                  |
 | The results of the previous run | A folder with its files, for a chained run                                           |

@@ -547,3 +547,14 @@ def test_publish_changes_names_the_agents_commit_after_a_github_title(
     hb.publish_changes()
 
     assert messages == ["Fix it"]
+
+
+def test_the_broker_comes_from_the_deployment(monkeypatch):
+    monkeypatch.setenv("BROKER_URL", "http://127.0.0.1:8765/")
+    assert HackbotContext().broker_endpoint("/mcp") == "http://127.0.0.1:8765/mcp"
+
+
+def test_an_agent_without_a_broker_has_no_endpoint(monkeypatch):
+    monkeypatch.delenv("BROKER_URL", raising=False)
+    with pytest.raises(RuntimeError, match="BROKER_URL is not set"):
+        HackbotContext().broker_endpoint("/mcp")
