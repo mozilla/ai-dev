@@ -10,7 +10,10 @@ import sys
 
 from hackbot_runtime import run_async
 
+from .inputs import AgentInputs
 from .team_pick import pick_team
+
+__all__ = ["AgentInputs"]
 
 
 def set_team() -> None:

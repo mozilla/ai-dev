@@ -535,7 +535,7 @@ OPTIONAL_TEAM = (
 @pytest.mark.parametrize(
     "path",
     [
-        "services/hackbot-api/app/agents.py",
+        "agents/gecko-triage/pyproject.toml",
         "docs/hackbot/usage/catalog.md",
         "agents/gecko-triage/README.md",
         "agents/gecko-triage/hackbot_agents/gecko_triage/agent.py",

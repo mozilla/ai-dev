@@ -55,7 +55,6 @@ from .config import (
     CAPTURE_PLACEHOLDER,
     ENABLED_ACTION_TYPES,
     ISSUE_TYPES,
-    LIMITS,
     MOZILLA_VCS_TOOLS,
     MOZREGRESSION_BLOCK,
     MOZREGRESSION_PLACEHOLDER,
@@ -75,6 +74,7 @@ from .hooks import (
 )
 from .investigations import INVESTIGATOR, Investigations, spawn_counter
 from .isolation import hidden_env, make_undumpable
+from .limits import LIMITS
 from .preflight import reporter_audience
 from .prompting import description, render
 from .state import TriageState
@@ -370,7 +370,7 @@ def may_apply_unattended(
     ``close_verification`` gives. A ``close_warning`` (see `close_mismatch`) always
     withholds consent. A run with no team, or a team without `auto_apply`, always waits
     for a person. Whether a vouched run reaches the bug with no person is the agent's
-    `auto_apply_actions` in hackbot-api: `False` holds every run for a person.
+    `auto_apply` in `hackbot.toml`: `false` holds every run for a person.
     """
     if TEAM is None or not TEAM.auto_apply:
         return False
