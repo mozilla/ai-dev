@@ -22,6 +22,8 @@ REPO_PATH = Path("/workspace/firefox")
 class StubContext:
     """A stand-in ``HackbotContext`` recording how source is prepared."""
 
+    broker_url = "http://localhost:8765"
+
     def __init__(self) -> None:
         self.prepare_calls: list[dict] = []
         self.log_path = Path("/artifacts/agent.log")
@@ -29,6 +31,9 @@ class StubContext:
     async def prepare_repo(self, ref: str | None = None, depth: int | None = None):
         self.prepare_calls.append({"ref": ref, "depth": depth})
         return REPO_PATH
+
+    def broker_endpoint(self, path: str) -> str:
+        return f"{self.broker_url}{path}"
 
     def publish_file(self, name: str, path: Path, content_type: str | None) -> str:
         return f"published://{name}"
@@ -51,7 +56,6 @@ def recorded_run(monkeypatch) -> dict:
 def agent_env(monkeypatch) -> None:
     monkeypatch.setenv("TARGET_BRANCH", "beta")
     monkeypatch.setenv("SOURCES", '[{"kind": "git", "commit": "' + "a" * 40 + '"}]')
-    monkeypatch.setenv("BROKER_URL", "http://localhost:8765")
     for name in (
         "BUG_ID",
         "MODEL",
@@ -176,7 +180,7 @@ async def test_inputs_parse_mixed_sources_from_the_environment(monkeypatch, agen
 async def test_the_broker_serves_the_bugzilla_and_phabricator_tools(
     agent_env, recorded_run
 ):
-    """Both MCP endpoints come from `BROKER_URL`, as `bug-fix` derives them."""
+    """Both MCP endpoints are the broker's, as in `bug-fix`."""
     await entrypoint.main(StubContext())
 
     assert recorded_run["bugzilla_mcp_server"] == {

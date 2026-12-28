@@ -7,7 +7,7 @@ does not build Firefox.
 
 ## Input
 
-Set per run (see `UpliftInputs` in hackbot-api for the full schema):
+Set per run (see `AgentInputs` in [`__main__.py`](hackbot_agents/uplift_resolve/__main__.py) for all of them):
 
 - `TARGET_BRANCH` — branch to uplift onto, e.g. `beta`, `esr128`.
 - `TARGET_COMMIT` — optional full-SHA commit on that branch, for reproducing a
