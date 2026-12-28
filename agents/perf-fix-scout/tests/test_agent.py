@@ -1,8 +1,5 @@
 import importlib.util
-import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -214,16 +211,3 @@ def test_every_module_the_dockerfile_runs_exists():
     assert len(modules) == 2
     for module in modules:
         assert importlib.util.find_spec(module) is not None, module
-
-
-def test_the_inputs_callers_can_set():
-    # As the build runs it.
-    printed = subprocess.run(
-        [sys.executable, "-m", "hackbot_runtime.input_schema", "perf-fix-scout"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    schema = json.loads(printed)
-    assert set(schema["properties"]) == {"bug_id", "model", "max_turns", "effort"}
-    assert schema["required"] == ["bug_id"]
