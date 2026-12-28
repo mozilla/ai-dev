@@ -1,3 +1,7 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+always_apply = ["email.send"]
+
 [source]
 repo_url = "https://github.com/mozilla-firefox/firefox.git"
 checkout_path = "/workspace/firefox"
