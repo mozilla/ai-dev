@@ -55,7 +55,7 @@ Bustage is backed out, so the revision is not meant to land on its own: the deve
 applies the action from the Hackbot UI, pulls their revision and the child with
 `moz-phab patch`, squashes the fix in, resubmits and relands -- the email spells out
 the steps. Unlike the email, the action waits for a human -- only `email.send`
-auto-applies, see [`agents.py`](../../services/hackbot-api/app/agents.py). Eval runs
+auto-applies, see [`hackbot.toml`](hackbot.toml). Eval runs
 pass no actions recorder and no checkout, so they never record it.
 
 A run whose blamed commit names no bug (a "No bug" commit, a backout) produces the fix
