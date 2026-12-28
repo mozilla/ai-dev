@@ -1,3 +1,6 @@
+# Every action a run records waits for a person.
+[actions]
+
 # The `harness` input picks Claude Code or Codex per run, so set up both.
 [[llm_provider]]
 name = "anthropic"
