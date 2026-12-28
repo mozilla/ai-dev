@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-frontend-triage"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the frontend-triage agent for hackbot-api"
+description = "Triage a user-facing Firefox bug (read-only): desktop frontend, Firefox for Android, the Windows installer, or the application updater. Produce a root-cause analysis and proposed fix plan."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",

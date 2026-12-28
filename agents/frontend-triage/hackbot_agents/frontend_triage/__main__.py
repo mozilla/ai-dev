@@ -26,21 +26,16 @@ DEFAULT_EFFORT = "high"
 
 class AgentInputs(BaseSettings):
     bug_id: int
-    broker_url: str
     model: str = DEFAULT_MODEL
     max_turns: int | None = None
     effort: str = DEFAULT_EFFORT
 
     model_config = SettingsConfigDict(extra="ignore")
 
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/mcp"
-
 
 async def main(ctx: HackbotContext) -> FrontendTriageResult:
     inputs = AgentInputs()
-    bugzilla_mcp_server = {"type": "http", "url": inputs.bugzilla_mcp_url}
+    bugzilla_mcp_server = {"type": "http", "url": ctx.broker_endpoint("/mcp")}
 
     # Ahead of `prepare_repo`: a bug already being worked on should cost neither
     # the mozilla-central checkout nor a model turn.
