@@ -7,16 +7,46 @@
 - Its limits are enforced in code and covered by tests.
 - Its README is written, and someone has agreed to own it.
 
-## 1. Register it
+## 1. Describe it
 
-Hackbot needs to know that your agent exists. In
-[services/hackbot-api/](../../../services/hackbot-api/), add:
+Your agent tells Hackbot about itself, so the API needs no change. Three things in its folder
+make up its **definition**:
 
-- **An input schema**, which is your agent's public interface. The API validates requests
-  against it and passes each field to your agent. Values that are fixed for a deployment
-  aren't inputs.
-- **A registry entry**, with its name, description and [action
-  policy](designing.md#choose-what-happens-to-its-actions).
+- **`AgentInputs`**, in `__main__.py`, is its public interface. The API validates requests
+  against it and passes each field to your agent. Every field is
+  an input that callers can set. What the deployment sets isn't one: get it from the runtime, such
+  as the broker with `ctx.broker_endpoint("/mcp")`. Keep any other setting, such as an option for
+  local runs, in a separate settings class.
+- **The description** in `pyproject.toml` says what it does, in a sentence.
+- **`hackbot.toml`** has, among others, an `[actions]` table with its [action
+  policy](designing.md#choose-what-happens-to-its-actions):
+
+  ```toml
+  [actions]
+  auto_apply = true
+  requires_consent = true
+  ```
+
+  The settings are listed in [agents.py](../../../services/hackbot-api/app/agents.py)
+  (`AgentConfig`). The table
+  is required, but can be empty: every action then waits for a person.
+
+A release turns `AgentInputs` into a JSON Schema and stores it with the other two, so there is
+nothing to generate or commit. To see what callers will be able to set, run this in the
+agent's folder:
+
+```sh
+uv run python -m hackbot_runtime.input_schema <name>
+```
+
+It fails if an input can't be offered to callers, which would also fail your release. Run it in
+a test, as [perf-fix-scout](../../../agents/perf-fix-scout/tests/test_agent.py) does, to find out
+earlier.
+
+The API checks what a JSON Schema can express: types, required fields, choices, patterns. A
+rule in a pydantic validator, such as "one of these two", only runs in your agent, so
+breaking it fails the run instead of the request. To have the API check it too, write it as
+JSON Schema in `model_config`, with `json_schema_extra`.
 
 The UI in [services/hackbot-ui/](../../../services/hackbot-ui/) has its own list of agents
 and a form for their inputs, so add it there too. Add the agent's tests to the CI
@@ -37,9 +67,9 @@ a risky change in development first, and bump the version only when you mean to 
 Merging without a bump releases nothing.
 
 The machine your agent needs is declared in its `hackbot.toml`, and a change to it ships with a
-release, like code. The first deployment is also an ordinary release, but Hackbot can't start your
-agent until the API and the UI that know about it are released, and **a maintainer has to approve
-those**.
+release, like code. So does its definition. The first deployment is also an ordinary release, and
+Hackbot can start your agent as soon as it is done. It only shows in the UI once a UI that knows
+about it is released, and **a maintainer has to approve that**.
 
 The commands are in [operating Hackbot](../platform/operations.md#releasing), and the rules for
 `hackbot.toml` in [deployment](../platform/deployment.md#an-agents-shape).

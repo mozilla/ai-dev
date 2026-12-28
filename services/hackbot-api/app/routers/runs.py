@@ -19,9 +19,10 @@ from app.accounts import find_or_create_account, get_account_id
 from app.action_handlers.registry import PATCH_ACTION_TYPES
 from app.actions_applier import apply_all_pending
 from app.agents import (
-    AGENT_REGISTRY,
     DEFAULT_RUNNER,
     AgentSpec,
+    all_agents,
+    get_agent,
     model_to_env,
     runner_job_name,
 )
@@ -79,8 +80,8 @@ DedupeKey = (
 )
 
 
-def _lookup_agent(name: str) -> AgentSpec:
-    agent = AGENT_REGISTRY.get(name)
+async def _lookup_agent(name: str) -> AgentSpec:
+    agent = await get_agent(name)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -97,7 +98,7 @@ async def list_agents() -> list[AgentDescriptor]:
             description=spec.description,
             input_schema=spec.input_schema.model_json_schema(),
         )
-        for spec in AGENT_REGISTRY.values()
+        for spec in await all_agents()
     ]
 
 
@@ -147,7 +148,7 @@ async def create_run(
         ),
     ] = None,
 ) -> RunRef | Response:
-    agent = _lookup_agent(agent_name)
+    agent = await _lookup_agent(agent_name)
     try:
         inputs = agent.input_schema.model_validate(payload)
     except ValueError as exc:
@@ -285,6 +286,8 @@ async def create_run(
             )
         policy = await gcs.generate_results_policy(str(run_id), timeout)
         env_overrides: dict[str, str] = {
+            # First, so an input can't replace what the platform sets.
+            **input_env,
             "RUN_ID": str(run_id),
             "RESULTS_BUCKET": settings.results_bucket,
             "RESULTS_PREFIX": results_prefix,
@@ -292,7 +295,6 @@ async def create_run(
             "RESULTS_POLICY_FIELDS": json.dumps(policy["fields"]),
             "SENTRY_DSN": settings.agents_sentry_dsn,
             "HACKBOT_RUNNER": inputs.runner,
-            **input_env,
             **(await _parent_artifacts_env(parent)),
         }
         # The broker's per-run environment, carrying this run's Bugzilla
@@ -566,6 +568,10 @@ async def finalize_run(db: AsyncSession, run: Run) -> None:
     summary = await gcs.read_summary(str(run.run_id))
     artifacts = await gcs.list_artifacts(str(run.run_id))
 
+    # Before the run is finalized: if this fails, the event is retried, while
+    # after it the completion would never be published.
+    agent_spec = await get_agent(run.agent)
+
     new_status, error = _terminal_status(exec_status, summary)
 
     run.status = new_status.value
@@ -578,7 +584,6 @@ async def finalize_run(db: AsyncSession, run: Run) -> None:
 
     await db.commit()
 
-    agent_spec = AGENT_REGISTRY.get(run.agent)
     if (
         new_status == RunStatus.succeeded
         and agent_spec is not None

@@ -178,6 +178,9 @@ class BugRuns(BaseModel):
 
 
 # --- Per-agent input schemas ---
+#
+# TODO: Drop these with AGENT_REGISTRY (app/agents.py). An agent's inputs come from
+# its own AgentInputs, through its deployment record, so don't add any here.
 
 
 class BugFixInputs(AgentInputs):

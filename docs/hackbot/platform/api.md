@@ -1,7 +1,7 @@
 # The API
 
 [hackbot-api](../../../services/hackbot-api/) is the control plane: the only part that knows
-which agents exist, and the only one that writes the state of a run. This page covers the
+which agents exist (from their [deployment records](deployment.md#an-agents-definition)), and the only one that writes the state of a run. This page covers the
 ideas behind it that are hard to see from the code. Its endpoints are listed in the
 interactive docs that the running service serves at `/docs`.
 
@@ -67,7 +67,7 @@ GitHub pull request become one review.
 comment, so a model can't write or change it. Bugzilla shows it as a link in the comment's
 header.
 
-**A pull request can only be opened on the repository registered for the agent**, and can't
+**A pull request can only be opened on the repository in the agent's definition**, and can't
 change its workflows, since those would run with the repository's secrets. For other actions,
 the target comes from what the agent recorded, so only the agent's own checks limit it.
 

@@ -19,7 +19,10 @@ recorded in one place. A single token can't be revoked, but the proxy's access c
 
 ## The scope
 
-A token's scope is set by the agent's registration in the API. **A caller can't ask for one.**
+A token's scope is one the API defines, and the agent names it in the `[bugzilla]` table of its
+`hackbot.toml`. **A caller
+can't ask for one.** An agent can only name a public scope: one that reaches private bugs needs a
+change in the API.
 A scope can be written to include the run's own bug, and that number does come from the caller.
 
 - **It is a list of grants**, each saying which bugs, and how much of them. Rules inside a

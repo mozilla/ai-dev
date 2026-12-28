@@ -88,8 +88,8 @@ and release it as a new version.
 - Runs in progress aren't affected by either.
 
 If an agent is misbehaving and the cause isn't its latest version, stop its results from
-being applied instead: turn off automatic applying in its registration, and release the API.
-To stop its runs from starting, turn off what triggers it.
+being applied instead: turn off automatic applying in the `[actions]` table of its
+`hackbot.toml`, and release it. To stop its runs from starting, turn off what triggers it.
 
 ## Finding out what happened
 
@@ -141,8 +141,8 @@ public, and that the revision is linked to a bug. A request that arrives twice r
 first run, even if that run failed, so ask again in a new comment rather than redelivering
 the old one.
 
-**A run seems stuck.** Compare its age with the agent's time limit, which is set in its API
-registration. If the execution already ended, its completion event was probably lost, and
+**A run seems stuck.** Compare its age with the agent's time limit, which is set in its
+`hackbot.toml`. If the execution already ended, its completion event was probably lost, and
 the periodic sweep will finish the run.
 
 **A run succeeded but nothing was posted.** Look at its actions. They may be waiting for a

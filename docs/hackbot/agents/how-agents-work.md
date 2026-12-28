@@ -113,7 +113,7 @@ gives sheriffs a verdict right away, and only then does `test-repair-fix` start 
 To chain two agents:
 
 - The first declares which agents it may start, and records the action that starts one.
-- Its registration has to let that action apply by itself. Otherwise the second agent waits for
+- Its action policy has to let that action apply by itself. Otherwise the second agent waits for
   a person.
 - The second accepts a parent run as an input if it needs the first one's results. Without
   that, it gets only the bug.

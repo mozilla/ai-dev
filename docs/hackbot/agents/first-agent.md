@@ -64,7 +64,9 @@ Then make it yours:
 2. Cut `hackbot.toml` down to what you need.
 3. Define your inputs and your result. Each input is an environment variable: `bug_id` is
    `BUG_ID`. List it in `compose.yml` too, or it never reaches the container. Decide on the
-   findings before the prompt: they are what you will judge the agent by.
+   findings before the prompt: they are what you will judge the agent by. Your inputs, the
+   description in `pyproject.toml` and the `[actions]` table in `hackbot.toml` are also what Hackbot [knows about your
+   agent](shipping.md#1-describe-it).
 4. Write the prompt. Then allow the tools it needs, and only those.
 5. Leave actions out at first. Read the findings until you agree with them, then add
    actions one at a time.

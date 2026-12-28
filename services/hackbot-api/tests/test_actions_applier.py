@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from app import actions_applier
+from app import actions_applier, agents
 from app.actions_applier import (
     apply_all_pending,
     on_run_completed,
@@ -224,7 +224,7 @@ async def test_github_review_grouping_respects_auto_apply_policy(
 
     monkeypatch.setattr(actions_applier, "ensure_action_rows", ensure)
     monkeypatch.setattr(
-        actions_applier,
+        agents,
         "AGENT_REGISTRY",
         {"bug-fix": _spec(never=frozenset({held_type}))},
     )
@@ -549,7 +549,7 @@ def _patch_applier(monkeypatch, *, auto: bool | None, consent=False):
     monkeypatch.setattr(actions_applier, "ensure_action_rows", fake_ensure)
     monkeypatch.setattr(actions_applier, "_apply_pending_rows", fake_apply)
     registry = {} if auto is None else {"bug-fix": _spec(auto=auto, consent=consent)}
-    monkeypatch.setattr(actions_applier, "AGENT_REGISTRY", registry)
+    monkeypatch.setattr(agents, "AGENT_REGISTRY", registry)
     return calls
 
 
@@ -633,7 +633,7 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     )
     monkeypatch.setattr(actions_applier, "ensure_action_rows", fake_ensure)
     monkeypatch.setattr(actions_applier, "_apply_pending_rows", fake_apply)
-    monkeypatch.setattr(actions_applier, "AGENT_REGISTRY", {"bug-fix": spec})
+    monkeypatch.setattr(agents, "AGENT_REGISTRY", {"bug-fix": spec})
 
     await on_run_completed(
         _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT

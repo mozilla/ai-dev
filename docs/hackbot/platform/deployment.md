@@ -64,9 +64,6 @@ An agent has one or more **runners**, the places it can run. Every agent has a d
 on Cloud Run. It can add others for what Cloud Run can't offer, such as a larger machine or
 hardware virtualization. Those run on [Cloud Batch](cloud-batch.md).
 
-**The time limit is also set in the API.** On Cloud Run, the limit in the agent's registration
-replaces the one in `hackbot.toml`, and without one the API uses its own default.
-
 Check a changed table before you merge it, since a bad one blocks the release of **every**
 agent:
 
@@ -82,6 +79,23 @@ secrets an agent can ask for.
 An agent whose image needs a private repository declares it in a `[build]` table, pinned to a
 commit.
 
+## An agent's definition
+
+The record also has what the API needs to know about the agent, its **definition**:
+
+- its description, from `pyproject.toml`
+- its inputs as a JSON Schema, which the build gets by running the image it just built
+- its `hackbot.toml`, without `[deploy]`, which is already there as the shape
+
+It moves with the shape: they are released, promoted and rolled back together. The API reads it each
+time it needs it, so a new agent or a new input needs no change or release of the API.
+
+A release carries `hackbot.toml` as it is, and the API decides what it means. It applies `[actions]`
+and `[bugzilla]`, and ignores the tables that are for the runtime or the build. So a new setting only
+has to be added to the API, which has to be running in an environment before an agent there uses it.
+Until then, the API refuses to run that agent, rather than ignore a setting that could be there to
+hold an action back.
+
 ## A service's infrastructure
 
 A service has no shape. What it runs on is written by hand in webservices-infra, so when new code
@@ -90,8 +104,8 @@ needs an infrastructure change, apply that change first.
 ## Adding something new
 
 **An agent** needs nothing in webservices-infra. Give it a `[deploy]` table and a `VERSION` file:
-its first release writes its record, and Terraform creates what it runs on from that. It also has
-to be [registered](../agents/shipping.md#1-register-it) before Hackbot can start it.
+its first release writes its record, and Terraform creates what it runs on from that. It also
+needs a [definition](../agents/shipping.md#1-describe-it), or Hackbot can't start it.
 
 **A service** needs both repositories, webservices-infra first:
 

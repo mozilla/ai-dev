@@ -25,7 +25,7 @@ from typing import Any
 from phabricator_client import PhabricatorClient
 
 from app.action_handlers.base import ActionResult, ApplyContext
-from app.agents import AGENT_REGISTRY
+from app.agents import get_agent
 
 log = logging.getLogger(__name__)
 
@@ -404,7 +404,7 @@ class SubmitPatchHandler:
                 {"type": "title", "value": title},
                 {"type": "bugzilla.bug-id", "value": str(bug_id)},
             ]
-            spec = AGENT_REGISTRY.get(ctx.agent)
+            spec = await get_agent(ctx.agent)
             if spec is None or not spec.submit_patches_for_review:
                 transactions.append({"type": "plan-changes", "value": True})
             if summary:

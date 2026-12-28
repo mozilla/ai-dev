@@ -92,7 +92,7 @@ An action's content is written by a model, whatever its policy. The handler that
 runs with real credentials. Design new actions and agents by these rules:
 
 - **The target of a write must not be the model's free choice** when it matters. Take it from
-  the agent's registration or from the request. The repository where a pull request is opened
+  the agent's definition or from the request. The repository where a pull request is opened
   works this way.
 - **An agent that applies without a person needs its own limits in code**, checked as the
   actions are recorded. `bug-fix` has very few. Don't take it as a model for this.

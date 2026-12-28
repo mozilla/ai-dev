@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from app import agents
 from app.action_handlers import github_handler
 from app.action_handlers.base import ApplyContext
 from app.action_handlers.registry import PATCH_ACTION_TYPES, get_handler
@@ -400,7 +401,7 @@ def agent_registry(monkeypatch):
             name="test-agent",
             github_repository=github_repository,
         )
-        monkeypatch.setattr(github_handler, "AGENT_REGISTRY", {"test-agent": spec})
+        monkeypatch.setattr(agents, "AGENT_REGISTRY", {"test-agent": spec})
 
     register()
     return register

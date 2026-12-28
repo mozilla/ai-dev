@@ -38,7 +38,7 @@ from app.action_handlers.phabricator_handler import (
     merge_revision_edits,
     plan_revision_edits,
 )
-from app.agents import AGENT_REGISTRY, AgentSpec
+from app.agents import AgentSpec, get_agent
 from app.database.models import Run, RunAction
 from app.schemas import RunStatus
 
@@ -432,7 +432,7 @@ async def on_run_completed(
     rows = await ensure_action_rows(db, run)
     await db.commit()
 
-    spec = AGENT_REGISTRY.get(run.agent)
+    spec = await get_agent(run.agent)
 
     run_level_auto_apply = _auto_apply_blocker(spec, run) is None
     to_apply: list[tuple[RunAction, list[dict]]] = []

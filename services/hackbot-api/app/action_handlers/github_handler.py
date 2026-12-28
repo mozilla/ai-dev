@@ -15,7 +15,7 @@ git binary), so the commit is created through GitHub's Git Data API: a blob per
 changed file, a tree on top of the base's, then the commit itself, authored,
 committed and signed by the GitHub App. The artifact is written by the agent, so
 nothing in it decides where hackbot writes. The pull request goes to the
-repository set as the agent's ``github_repository`` in ``AGENT_REGISTRY``, which
+repository set as the agent's ``github_repository`` in its definition, which
 must have the GitHub App installed. A submission whose artifact names another
 repository, or that changes workflow files, is refused before any credentials
 are minted.
@@ -33,7 +33,7 @@ from githubkit import GitHub
 from githubkit.exception import RequestFailed
 
 from app.action_handlers.base import ActionResult, ApplyContext
-from app.agents import AGENT_REGISTRY
+from app.agents import get_agent
 from app.config import settings
 from app.github import READ_WRITE_PERMISSIONS, GitHubApp
 
@@ -369,12 +369,12 @@ class SubmitPatchHandler:
         # The target comes from trusted configuration. The artifact's repo_url
         # only has to agree with it, since the commit was built on that
         # checkout.
-        spec = AGENT_REGISTRY.get(ctx.agent)
+        spec = await get_agent(ctx.agent)
         configured = spec.github_repository if spec else None
         if not configured:
             return ActionResult.failed(
                 f"Agent {ctx.agent!r} is not configured to open pull requests "
-                "(no github_repository in its AGENT_REGISTRY entry)"
+                "(no github_repository in its definition)"
             )
         owner, _, repo = configured.partition("/")
 
