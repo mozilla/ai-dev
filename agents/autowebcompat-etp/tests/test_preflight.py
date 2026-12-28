@@ -425,10 +425,9 @@ def test_agent_runs_when_page_loads_or_preflight_is_off(run, mcp, uri, kwargs):
     assert session.call_tool.called == ("run_preflight" not in kwargs)
 
 
-def test_agent_inputs_preflight(monkeypatch):
-    from hackbot_agents.autowebcompat_etp.__main__ import AgentInputs
+def test_settings_preflight(monkeypatch):
+    from hackbot_agents.autowebcompat_etp.__main__ import LocalSettings
 
-    monkeypatch.setenv("BROKER_URL", "http://broker")
-    assert AgentInputs().preflight is True
+    assert LocalSettings().preflight is True
     monkeypatch.setenv("PREFLIGHT", "false")
-    assert AgentInputs().preflight is False
+    assert LocalSettings().preflight is False
