@@ -1,3 +1,10 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+auto_apply = true
+
+[actions.phabricator]
+ready_for_review = true
+
 # The agent needs the Firefox tree: 400+ existing interventions to copy from,
 # intervention_schema.json to validate against, and an artifact build to run.
 #
