@@ -92,6 +92,19 @@ AGENT_RESERVED_ENV = frozenset(
         "BROKER_URL",
     }
 )
+# Variables hackbot-api sets on the agent container for each run.
+RUN_ENV = frozenset(
+    {
+        "HACKBOT_RUNNER",
+        "PARENT_ARTIFACTS",
+        "RESULTS_BUCKET",
+        "RESULTS_POLICY_FIELDS",
+        "RESULTS_POLICY_URL",
+        "RESULTS_PREFIX",
+        "RUN_ID",
+        "SENTRY_DSN",
+    }
+)
 BROKER_RESERVED_ENV = frozenset(
     {
         "BUGZILLA_API_URL",
@@ -101,6 +114,20 @@ BROKER_RESERVED_ENV = frozenset(
         "PHABRICATOR_API_KEY",
     }
 )
+
+# An input reaches the agent as the variable named after it, so it can't take the
+# name of one the platform sets. WEAVE_PROJECT is only a default, which a run may
+# override.
+INPUT_RESERVED_ENV = (AGENT_RESERVED_ENV | RUN_ENV) - {"WEAVE_PROJECT"}
+
+# Inputs hackbot-api adds to every agent's and handles itself.
+SHARED_INPUTS = frozenset({"require_review", "runner"})
+
+# Inputs hackbot-api reads itself, so what they accept isn't the agent's choice.
+INPUT_SCHEMAS = {
+    "bug_id": {"type": "integer"},
+    "parent_run_id": {"type": "string", "format": "uuid"},
+}
 
 # ------------------------------------------------------------------------------
 

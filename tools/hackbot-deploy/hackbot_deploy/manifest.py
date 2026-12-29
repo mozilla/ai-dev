@@ -14,7 +14,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from hackbot_deploy.deploy import ENVIRONMENTS
-from hackbot_deploy.schema import NAME_PATTERN, DeployConfig
+from hackbot_deploy.schema import (
+    INPUT_RESERVED_ENV,
+    INPUT_SCHEMAS,
+    NAME_PATTERN,
+    SHARED_INPUTS,
+    DeployConfig,
+)
 
 # A Cloud Run Job name is a DNS label, so at most 63 characters (tested: Cloud
 # Run creates and runs a Job with a 63-character name, shortening its
@@ -36,6 +42,26 @@ def load_config(path: Path) -> DeployConfig | None:
         return DeployConfig.model_validate(data["deploy"])
     except ValidationError as exc:
         raise ManifestError(f"{path}: invalid [deploy] table\n{exc}") from exc
+
+
+def check_input_schema(schema: dict[str, Any]) -> None:
+    """Raise ManifestError for an input that hackbot-api couldn't pass to the agent."""
+    for name, declared in schema.get("properties", {}).items():
+        if name in SHARED_INPUTS:
+            raise ManifestError(
+                f"input {name}: every agent has it, and hackbot-api handles it"
+            )
+        if name.upper() in INPUT_RESERVED_ENV:
+            raise ManifestError(
+                f"input {name}: the platform sets {name.upper()}, so it can't be an "
+                "input"
+            )
+        expected = INPUT_SCHEMAS.get(name)
+        if not expected:
+            continue
+        for option in declared.get("anyOf", [declared]):
+            if option != {"type": "null"} and not option.items() >= expected.items():
+                raise ManifestError(f"input {name}: its schema must be {expected}")
 
 
 def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | None:
@@ -66,6 +92,10 @@ def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | N
         schema = json.loads(input_schema.read_text())
     except (OSError, ValueError) as exc:
         raise ManifestError(f"{path}: no usable input schema: {exc}") from exc
+    try:
+        check_input_schema(schema)
+    except ManifestError as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
     return {
         "description": description,
         "input_schema": schema,

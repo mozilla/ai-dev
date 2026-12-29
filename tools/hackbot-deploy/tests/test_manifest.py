@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -168,6 +169,40 @@ def test_a_definition_needs_the_input_schema(
 ) -> None:
     with pytest.raises(manifest.ManifestError, match="no usable input schema"):
         manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
+
+
+@pytest.mark.parametrize(
+    ("name", "declared", "message"),
+    [
+        ("broker_url", {"type": "string"}, "the platform sets BROKER_URL"),
+        ("sentry_environment", {"type": "string"}, "sets SENTRY_ENVIRONMENT"),
+        ("run_id", {"type": "string"}, "the platform sets RUN_ID"),
+        ("runner", {"type": "string"}, "hackbot-api handles it"),
+        ("bug_id", {"type": "string"}, "must be .*integer"),
+        ("parent_run_id", {"type": "string"}, "must be .*uuid"),
+    ],
+)
+def test_inputs_the_platform_could_not_pass_are_refused(
+    tmp_path: Path, name: str, declared: dict, message: str
+) -> None:
+    schema = json.dumps({"properties": {name: declared}})
+    with pytest.raises(manifest.ManifestError, match=f"input {name}: .*{message}"):
+        manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
+
+
+@pytest.mark.parametrize(
+    ("name", "declared"),
+    [
+        ("weave_project", {"type": "string"}),
+        ("bug_id", {"anyOf": [{"type": "integer"}, {"type": "null"}]}),
+        ("parent_run_id", {"type": "string", "format": "uuid", "title": "Parent"}),
+    ],
+)
+def test_inputs_the_platform_can_pass_are_accepted(
+    tmp_path: Path, name: str, declared: dict
+) -> None:
+    schema = json.dumps({"properties": {name: declared}})
+    assert manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
 
 
 def test_a_definition_needs_a_description(tmp_path: Path) -> None:
