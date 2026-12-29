@@ -4,6 +4,10 @@ import { html, parse } from "diff2html";
 import { ColorSchemeType } from "diff2html/lib/types";
 import { useEffect, useState } from "react";
 
+import "diff2html/bundles/css/diff2html.min.css";
+
+import { ErrorBanner, Panel } from "./ui";
+
 // The artifact every agent that edits source publishes (see
 // HackbotContext.publish_changes).
 export const PATCH_ARTIFACT = "changes/changes.patch";
@@ -22,16 +26,15 @@ export function PatchPanel({
   const files = parse(diff);
 
   return (
-    <div className="panel">
-      <h2>
-        Patch ({files.length} {files.length === 1 ? "file" : "files"})
-      </h2>
+    <Panel
+      title={`Patch (${files.length} ${files.length === 1 ? "file" : "files"})`}
+    >
       {files.length === 0 ? (
-        <p className="muted">The patch contains no file changes.</p>
+        <p className="text-muted">The patch contains no file changes.</p>
       ) : (
         <>
           {truncated && (
-            <p className="muted">
+            <p className="mb-4 text-muted">
               Only the first part of the patch is shown; download the artifact
               from the Artifacts list for the rest.
             </p>
@@ -39,7 +42,6 @@ export function PatchPanel({
           {/* diff2html only emits markup for the diff it was given and escapes
               its content, so this does not render arbitrary agent HTML. */}
           <div
-            className="patch-diff"
             dangerouslySetInnerHTML={{
               __html: html(files, {
                 drawFileList: files.length > 1,
@@ -50,7 +52,7 @@ export function PatchPanel({
           />
         </>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -91,18 +93,16 @@ export function PatchView({ runId }: { runId: string }) {
 
   if (error) {
     return (
-      <div className="panel">
-        <h2>Patch</h2>
-        <div className="error-banner">Could not load patch: {error}</div>
-      </div>
+      <Panel title="Patch">
+        <ErrorBanner>Could not load patch: {error}</ErrorBanner>
+      </Panel>
     );
   }
   if (diff === null) {
     return (
-      <div className="panel">
-        <h2>Patch</h2>
-        <p className="muted">Loading patch…</p>
-      </div>
+      <Panel title="Patch">
+        <p className="text-muted">Loading patch…</p>
+      </Panel>
     );
   }
   return <PatchPanel diff={diff} truncated={truncated} />;

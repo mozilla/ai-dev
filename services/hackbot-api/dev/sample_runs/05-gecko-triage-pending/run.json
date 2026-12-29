@@ -1,0 +1,8 @@
+{
+  "run_id": "00000005-0000-0000-0000-000000000000",
+  "agent": "gecko-triage",
+  "status": "pending",
+  "minutes_ago": 205,
+  "inputs": { "bug_id": 1900004 },
+  "requested_by": "colleague@mozilla.com"
+}

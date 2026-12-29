@@ -4,12 +4,14 @@ from contextlib import asynccontextmanager
 import sentry_sdk
 from fastapi import FastAPI
 from hackbot_client import HackbotClient
+from phabricator_client import PhabricatorClient
 
 from app import __version__
 from app.config import settings
 from app.database.connection import close_db, init_db
 from app.routers import (
     events_router,
+    feedback_router,
     maintenance_router,
     runs_router,
     webhooks_router,
@@ -35,9 +37,14 @@ async def lifespan(app: FastAPI):
         base_url=settings.hackbot_api_url,
         api_key=settings.external_api_key,
     )
+    phabricator_client = PhabricatorClient(settings.phabricator)
     try:
-        yield {"hackbot_client": hackbot_client}
+        yield {
+            "hackbot_client": hackbot_client,
+            "phabricator_client": phabricator_client,
+        }
     finally:
+        await phabricator_client.close()
         await hackbot_client.close()
         await close_db()
 
@@ -51,6 +58,7 @@ app = FastAPI(
 
 app.include_router(runs_router)
 app.include_router(events_router)
+app.include_router(feedback_router)
 app.include_router(webhooks_router)
 app.include_router(maintenance_router)
 

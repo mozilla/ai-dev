@@ -1,12 +1,24 @@
+import path from "node:path";
+
 import { withSentryConfig } from "@sentry/nextjs/config";
+import { createMDX } from "fumadocs-mdx/next";
+
+// The docs site at /docs is built from the repository's docs/hackbot/ directory, so
+// the build has to reach outside this app.
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+
+const withFumadocsMDX = createMDX();
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Emit a self-contained server bundle so the Docker image stays small.
   output: "standalone",
   reactStrictMode: true,
+  outputFileTracingRoot: repoRoot,
+  turbopack: { root: repoRoot },
 };
 
-export default withSentryConfig(nextConfig, {
+export default withSentryConfig(withFumadocsMDX(nextConfig), {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 

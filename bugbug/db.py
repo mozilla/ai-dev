@@ -9,12 +9,12 @@ import logging
 import mmap
 import os
 import pickle
+from compression import zstd
 from contextlib import contextmanager
 from urllib.parse import urljoin
 
 import orjson
 import requests
-import zstandard
 
 from bugbug import utils
 
@@ -31,6 +31,11 @@ class LastModifiedNotAvailable(Exception):
 
 
 def register(path, url, version, support_files=None):
+    """Register a DB.
+
+    `url` is the URL to download it from, or a function returning that URL
+    (e.g. `utils.lazy_index_url(...)`), called when the URL is first needed.
+    """
     if support_files is None:
         support_files = []
     DATABASES[path] = {"url": url, "version": version, "support_files": support_files}
@@ -43,6 +48,11 @@ def register(path, url, version, support_files=None):
             f.write(str(version))
 
 
+def get_url(path: str) -> str:
+    url = DATABASES[path]["url"]
+    return url() if callable(url) else url
+
+
 def is_registered(path: str) -> bool:
     return path in DATABASES
 
@@ -52,8 +62,8 @@ def exists(path):
 
 
 def is_different_schema(path):
-    url = urljoin(DATABASES[path]["url"], f"{os.path.basename(path)}.version")
-    r = utils.get_session("community-tc").get(
+    url = urljoin(get_url(path), f"{os.path.basename(path)}.version")
+    r = utils.get_session("taskcluster").get(
         url,
         headers={
             "User-Agent": utils.get_user_agent(),
@@ -75,7 +85,7 @@ def download_support_file(path, file_name, extract=True):
         return False
 
     try:
-        url = urljoin(DATABASES[path]["url"], file_name)
+        url = urljoin(get_url(path), file_name)
         path = os.path.join(os.path.dirname(path), file_name)
 
         logger.info("Downloading %s to %s", url, path)
@@ -101,7 +111,7 @@ def download(path, support_files_too=False, extract=True):
 
     zst_path = f"{path}.zst"
 
-    url = DATABASES[path]["url"]
+    url = get_url(path)
     try:
         logger.info("Downloading %s to %s", url, zst_path)
         updated = utils.download_check_etag(url, zst_path)
@@ -133,7 +143,7 @@ def last_modified(path):
     if is_different_schema(path):
         raise LastModifiedNotAvailable()
 
-    url = DATABASES[path]["url"]
+    url = get_url(path)
     last_modified = utils.get_last_modified(url)
 
     if last_modified is None:
@@ -154,10 +164,12 @@ class JSONStore(Store):
             self.fh.write(orjson.dumps(elem) + b"\n")
 
     def read(self):
-        if self.use_mmap:
-            if os.stat(self.fh.fileno()).st_size == 0:
-                return
+        # Covers DBs which are still being created, whose compressed data might
+        # not have been flushed yet.
+        if os.stat(self.fh.fileno()).st_size == 0:
+            return
 
+        if self.use_mmap:
             with mmap.mmap(self.fh.fileno(), 0, prot=mmap.PROT_READ) as buf:
                 while line := buf.readline():
                     yield orjson.loads(line)
@@ -166,10 +178,10 @@ class JSONStore(Store):
                 yield orjson.loads(line)
 
     def size(self):
-        if self.use_mmap:
-            if os.stat(self.fh.fileno()).st_size == 0:
-                return 0
+        if os.stat(self.fh.fileno()).st_size == 0:
+            return 0
 
+        if self.use_mmap:
             with mmap.mmap(self.fh.fileno(), 0, prot=mmap.PROT_READ) as buf:
                 count = 0
                 while buf.readline():
@@ -219,14 +231,12 @@ def _db_open(path, mode):
         with gzip.GzipFile(path, mode) as f:
             yield store_constructor(f, use_mmap=False)
     elif compression == "zstd":
-        if "w" in mode or "a" in mode:
-            cctx = zstandard.ZstdCompressor()
-            with open(path, mode) as f, cctx.stream_writer(f) as writer:
-                yield store_constructor(writer, use_mmap=False)
-        else:
-            dctx = zstandard.ZstdDecompressor()
-            with open(path, mode) as f, dctx.stream_reader(f) as reader:
-                yield store_constructor(reader, use_mmap=False)
+        with zstd.ZstdFile(path, mode) as f:
+            # ZstdFile writes nothing when no data is written, and an empty file
+            # is not valid zstd: writing an empty chunk forces a frame out.
+            if "w" in mode or "a" in mode:
+                f.write(b"")
+            yield store_constructor(f, use_mmap=False)
     else:
         with open(path, mode) as f:
             yield store_constructor(f, use_mmap=True)

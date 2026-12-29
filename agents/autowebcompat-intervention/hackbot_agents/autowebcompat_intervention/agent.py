@@ -57,7 +57,7 @@ WORK_DIR = Path("/app/autowebcompat-intervention")
 
 
 class PromptLibrary:
-    def __init__(self, base: Path = HERE / "prompts"):
+    def __init__(self, base: Path = HERE / "prompts") -> None:
         self.base = base
 
     @property
@@ -235,7 +235,7 @@ class InterventionPlan(StructuredTask[InterventionPlanResult]):
         run_tracker: RunTracker,
         input_data: AutoWebcompatInput,
         bugzilla_mcp_server: McpServerConfig,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker)
         self.input_data = input_data
         self.script_path = self.work_dir / "reproduction.mjs"
@@ -280,7 +280,7 @@ class Intervention(StructuredTask[InterventionResult]):
         action_tools: list[str],
         revision_id: int | None = None,
         comment: str | None = None,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker)
         self.input_data = input_data
         self.bug_id = input_data.bug_id if isinstance(input_data, BugIdInput) else None
@@ -378,7 +378,7 @@ class Intervention(StructuredTask[InterventionResult]):
 
 
 class InterventionResults:
-    def __init__(self, plan_result: InterventionPlanResult | None):
+    def __init__(self, plan_result: InterventionPlanResult | None) -> None:
         self.plan_result = plan_result
         self.intervention_result: InterventionResult | None = None
         self.files_changed: list[str] = []
@@ -466,7 +466,7 @@ async def run_autowebcompat_intervention(
 
             firefox_browser = FirefoxBrowsers()
             repro_result = run_confirmation_script(
-                plan_result.script_path, firefox_browser.nightly, config.headless
+                plan_result.script_path, firefox_browser.nightly.path, config.headless
             )
             if not repro_result.reproduced:
                 result = results.into_result()

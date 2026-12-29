@@ -1,13 +1,13 @@
 [project]
 name = "hackbot-agent-autowebcompat-etp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Cloud Run Job image that runs the autowebcompat-etp agent for hackbot-api"
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",
-    "agent-tools[bugzilla]",
+    "moz-agent-tools[bugzilla]",
     "autowebcompat-tools",
-    "bugsy",
+    "bugzilla-client",
     "six",
     "claude-agent-sdk>=0.1.30",
     "json5",
@@ -20,12 +20,17 @@ dependencies = [
 
 [tool.uv.sources]
 hackbot-runtime = { workspace = true }
-agent-tools = { workspace = true }
+moz-agent-tools = { workspace = true }
+bugzilla-client = { workspace = true }
 autowebcompat-tools = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "VERSION"
+pattern = "(?P<version>.+)"
 
 [tool.hatch.build.targets.wheel]
 packages = ["hackbot_agents"]

@@ -4,7 +4,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from hackbot_client import HackbotClient
+from hackbot_client import HackbotClient, Identity, IdentityProvider, Source
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, Json, validate_call
 from slack_bolt.context.ack.async_ack import AsyncAck
 from slack_bolt.context.async_context import AsyncBoltContext
@@ -37,7 +37,7 @@ class SlackUser(BaseModel):
     https://docs.slack.dev/reference/objects/user-object/
     """
 
-    id: str | None = None
+    id: str
 
 
 class BlockActionsPayload(BaseModel):
@@ -46,7 +46,7 @@ class BlockActionsPayload(BaseModel):
     https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/
     """
 
-    user: SlackUser | None = None
+    user: SlackUser
     message: dict
 
 
@@ -73,6 +73,39 @@ def _generate_replacement_block(
     return {"type": "context", "elements": [{"type": "mrkdwn", "text": note}]}
 
 
+def _replace_in_actions_block(
+    block: dict, action: ButtonAction, note_block: dict
+) -> list[dict] | None:
+    """The blocks replacing an actions block once its clicked button is gone."""
+    elements = block["elements"]
+    filtered_elements = [e for e in elements if e["action_id"] != action.action_id]
+    if len(filtered_elements) == len(elements):
+        log.error(
+            "Clicked button '%s' is not in its block's elements, which is unexpected",
+            action.action_id,
+        )
+        return None
+    if not filtered_elements:
+        return [note_block]
+    return [{**block, "elements": filtered_elements}, note_block]
+
+
+def _replace_in_section_block(
+    block: dict, action: ButtonAction, note_block: dict
+) -> list[dict] | None:
+    """The blocks replacing a section once its clicked accessory button is gone."""
+    accessory = block.get("accessory")
+    if accessory is None or accessory.get("action_id") != action.action_id:
+        log.error(
+            "Clicked button '%s' is not its section's accessory, which is unexpected",
+            action.action_id,
+        )
+        return None
+    section = block.copy()
+    del section["accessory"]
+    return [section, note_block]
+
+
 def _message_with_note(
     message: dict, action: ButtonAction, note_block: dict
 ) -> dict | None:
@@ -85,26 +118,19 @@ def _message_with_note(
     for i, block in enumerate(blocks):
         if block["block_id"] != action.block_id:
             continue
-        if block["type"] != "actions":
+        if block["type"] == "actions":
+            replacement = _replace_in_actions_block(block, action, note_block)
+        elif block["type"] == "section":
+            replacement = _replace_in_section_block(block, action, note_block)
+        else:
             log.error(
-                "Clicked button '%s' is in a '%s' block, which is not supported yet",
+                "Clicked button '%s' is in a '%s' block, which is not supported",
                 action.action_id,
                 block["type"],
             )
             return None
-        elements = block["elements"]
-        filtered_elements = [e for e in elements if e["action_id"] != action.action_id]
-        if len(filtered_elements) == len(elements):
-            log.error(
-                "Clicked button '%s' is not in its block's elements, which is unexpected",
-                action.action_id,
-            )
+        if replacement is None:
             return None
-        replacement = (
-            [{**block, "elements": filtered_elements}, note_block]
-            if filtered_elements
-            else [note_block]
-        )
         return {
             "text": f"{message['text']}\n{note_block['elements'][0]['text']}".strip(),
             "blocks": blocks[:i] + replacement + blocks[i + 1 :],
@@ -127,7 +153,7 @@ async def start_agent_run_callback(
     should be fixed with https://github.com/mozilla/ai-dev/issues/6468.
     """
     client: HackbotClient = context["hackbot_client"]
-    user = body.user.id if body.user else None
+    user = body.user.id
     value = action.value
 
     if value.apply_run_id:
@@ -151,7 +177,11 @@ async def start_agent_run_callback(
             return
 
     run = await client.trigger_run(
-        value.agent_name, value.inputs, dedupe_key=value.dedupe_key
+        value.agent_name,
+        value.inputs,
+        dedupe_key=value.dedupe_key,
+        source=Source.slack,
+        identity=Identity(provider=IdentityProvider.slack, id=body.user.id),
     )
 
     triggered_by = user if run.is_new else None

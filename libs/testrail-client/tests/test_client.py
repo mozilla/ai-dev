@@ -10,12 +10,11 @@ from testrail_client import client as client_module
 
 
 class _FakeResponse:
+    is_error = False
+
     def __init__(self, payload=None, content: bytes | None = None):
         self._payload = payload
         self.content = b"{}" if content is None else content
-
-    def raise_for_status(self) -> None:
-        pass
 
     def json(self):
         return self._payload
@@ -36,17 +35,16 @@ def _client(**kwargs) -> Client:
 
 
 def _capture_request(monkeypatch, payload) -> dict:
-    captured: dict = {}
+    captured: dict = {"clients": []}
 
     class _FakeAsyncClient:
-        def __init__(self, timeout=None):
-            captured["timeout"] = timeout
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            captured["clients"].append(self)
+            self.closed = False
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
+        async def aclose(self):
+            self.closed = True
 
         async def request(self, method, url, **kwargs):
             captured.update(method=method, url=url, **kwargs)
@@ -68,22 +66,15 @@ async def test_request_uses_basic_authentication(monkeypatch):
         "https://testrail.example/index.php?/api/v2/add_suite/73"
     )
     assert captured["auth"] == ("qa@example.com", "secret")
+    assert captured["headers"] == {"Content-Type": "application/json"}
     assert captured["json"] == {"name": "Suite"}
     assert captured["timeout"] == 30
 
 
 async def test_request_allows_empty_response(monkeypatch):
-    captured: dict = {}
-
     class _FakeAsyncClient:
-        def __init__(self, timeout=None):
-            captured["timeout"] = timeout
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
+        def __init__(self, **kwargs):
+            pass
 
         async def request(self, method, url, **kwargs):
             return _FakeResponse(content=b"")
@@ -183,6 +174,7 @@ async def test_endpoint_wrappers(monkeypatch):
         steps=[CaseStep(content="Open", expected="It opens")],
         preconditions="A PDF is available.",
         labels=["AI Generated"],
+        custom_fields={"custom_automation_status": 1},
     )
     assert captured["url"].endswith("/add_case/20")
     assert captured["json"] == {
@@ -192,6 +184,7 @@ async def test_endpoint_wrappers(monkeypatch):
         "custom_steps_separated": [{"content": "Open", "expected": "It opens"}],
         "custom_preconds": "A PDF is available.",
         "labels": ["AI Generated"],
+        "custom_automation_status": 1,
     }
 
     await client.add_run(suite_id=10, case_ids=[101], name="Run", description="Summary")
@@ -227,6 +220,26 @@ async def test_optional_fields_are_left_out_when_empty(monkeypatch):
 
     await client.add_run(suite_id=10, case_ids=[101], name="Run", description="")
     assert "description" not in captured["json"]
+
+
+async def test_error_includes_testrail_reason(monkeypatch):
+    class _ErrorClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def request(self, method, url, **kwargs):
+            return httpx.Response(
+                400,
+                json={"error": "Field :custom_automation_status is a required field."},
+            )
+
+    monkeypatch.setattr(client_module.httpx, "AsyncClient", _ErrorClient)
+
+    with pytest.raises(
+        client_module.TestRailError,
+        match="add_case/20: Field :custom_automation_status",
+    ):
+        await _client().add_case(20, title="Case", type_id=6, template_id=2, steps=[])
 
 
 def test_suite_url_default_base():
@@ -280,6 +293,36 @@ async def test_custom_timeout_is_passed(monkeypatch):
     captured = _capture_request(monkeypatch, {})
     await _client(timeout_seconds=5).request("GET", "get_projects")
     assert captured["timeout"] == 5
+
+
+async def test_requests_share_one_http_client(monkeypatch):
+    captured = _capture_request(monkeypatch, {"id": 10})
+    client = _client()
+
+    await client.request("GET", "get_case_types")
+    await client.request("GET", "get_statuses")
+
+    assert len(captured["clients"]) == 1
+
+
+async def test_context_manager_closes_http_client(monkeypatch):
+    captured = _capture_request(monkeypatch, {"id": 10})
+
+    async with _client() as client:
+        assert isinstance(client, Client)
+        await client.request("GET", "get_case_types")
+        assert not captured["clients"][0].closed
+
+    assert captured["clients"][0].closed
+
+
+async def test_close_closes_http_client(monkeypatch):
+    captured = _capture_request(monkeypatch, {})
+    client = _client()
+
+    await client.close()
+
+    assert captured["clients"][0].closed
 
 
 def test_defaults_from_env_when_no_settings(monkeypatch):

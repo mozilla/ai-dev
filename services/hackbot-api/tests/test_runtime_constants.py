@@ -5,7 +5,11 @@ These tests make sure both use the same names.
 """
 
 from app.action_handlers import email_handler
-from app.action_handlers.registry import HANDLERS, PATCH_ACTION_TYPES
+from app.action_handlers.registry import (
+    HANDLERS,
+    INTERNAL_ACTION_TYPES,
+    PATCH_ACTION_TYPES,
+)
 from app.routers import runs
 from hackbot_runtime import changes
 from hackbot_runtime.actions import (
@@ -14,8 +18,8 @@ from hackbot_runtime.actions import (
     email,
     feedback,
     github,
-    lando,
     phabricator,
+    repo,
     slack,
     testrail,
     try_server,
@@ -49,12 +53,15 @@ def test_action_types_match_handlers():
         github.ADD_COMMENT_ACTION_TYPE,
         github.ADD_INLINE_COMMENTS_ACTION_TYPE,
         github.SUBMIT_PATCH_ACTION_TYPE,
-        lando.BACKOUT_ACTION_TYPE,
         phabricator.ADD_COMMENT_ACTION_TYPE,
+        phabricator.ADD_INLINE_COMMENT_ACTION_TYPE,
+        phabricator.MARK_INLINE_COMMENT_DONE_ACTION_TYPE,
         phabricator.SUBMIT_PATCH_ACTION_TYPE,
         phabricator.UPDATE_PATCH_ACTION_TYPE,
+        repo.BACKOUT_ACTION_TYPE,
         slack.ACTION_TYPE,
+        slack.REPLY_ACTION_TYPE,
         testrail.ACTION_TYPE,
         try_server.TRY_PUSH_ACTION_TYPE,
     }
-    assert runtime_action_types == HANDLERS.keys()
+    assert runtime_action_types == HANDLERS.keys() - INTERNAL_ACTION_TYPES

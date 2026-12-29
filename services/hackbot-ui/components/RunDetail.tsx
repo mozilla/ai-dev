@@ -17,6 +17,16 @@ import { Markdown } from "./Markdown";
 import { PATCH_ARTIFACT, PatchView } from "./PatchView";
 import { StatusBadge } from "./StatusBadge";
 import { parseTestPlan, TestPlanView } from "./TestPlanView";
+import {
+  Button,
+  ErrorBanner,
+  Key,
+  KeyValues,
+  linkClass,
+  LogBlock,
+  Panel,
+  Value,
+} from "./ui";
 
 // What a proposed action would write, rendered under its row so the reviewer
 // approves the actual text and not just an action type. Each entry lists the
@@ -195,10 +205,10 @@ export function RunDetail({
   }, [runId, router]);
 
   if (!run && error) {
-    return <div className="error-banner">{error}</div>;
+    return <ErrorBanner>{error}</ErrorBanner>;
   }
   if (!run) {
-    return <p className="muted">Loading run…</p>;
+    return <p className="text-muted">Loading run…</p>;
   }
 
   const log = extractLog(run);
@@ -237,74 +247,76 @@ export function RunDetail({
 
   return (
     <>
-      <div className="toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      <div className="mb-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
           <StatusBadge status={run.status} />
           {polling && (
-            <span className="spinner-note">
-              <span className="dot" /> live — refreshing every {POLL_MS / 1000}s
+            <span className="inline-flex items-center gap-2 text-[13px] text-muted">
+              <span className="size-2 animate-pulse rounded-full bg-info" />{" "}
+              live — refreshing every {POLL_MS / 1000}s
             </span>
           )}
         </div>
-        <Link href="/" className="muted">
+        <Link href="/" className="text-muted hover:underline">
           ← all runs
         </Link>
       </div>
 
-      {error && <div className="error-banner">Refresh error: {error}</div>}
+      {error && <ErrorBanner>Refresh error: {error}</ErrorBanner>}
       {retriggerError && (
-        <div className="error-banner">Retrigger failed: {retriggerError}</div>
+        <ErrorBanner>Retrigger failed: {retriggerError}</ErrorBanner>
       )}
 
-      <div className="panel">
-        <h2>Run</h2>
-        <dl className="kv">
-          <dt>Run ID</dt>
-          <dd>{run.run_id}</dd>
-          <dt>Agent</dt>
-          <dd>{run.agent}</dd>
-          <dt>Inputs</dt>
-          <dd>{JSON.stringify(run.inputs)}</dd>
-          <dt>Created</dt>
-          <dd>{new Date(run.created_at).toLocaleString()}</dd>
-          <dt>Updated</dt>
-          <dd>{new Date(run.updated_at).toLocaleString()}</dd>
+      <Panel title="Run">
+        <KeyValues>
+          <Key>Run ID</Key>
+          <Value>{run.run_id}</Value>
+          <Key>Agent</Key>
+          <Value>{run.agent}</Value>
+          <Key>Inputs</Key>
+          <Value>{JSON.stringify(run.inputs)}</Value>
+          <Key>Created</Key>
+          <Value>{new Date(run.created_at).toLocaleString()}</Value>
+          <Key>Updated</Key>
+          <Value>{new Date(run.updated_at).toLocaleString()}</Value>
           {run.execution_name && (
             <>
-              <dt>Execution</dt>
-              <dd>{run.execution_name}</dd>
+              <Key>Execution</Key>
+              <Value>{run.execution_name}</Value>
             </>
           )}
-          <dt>Traces</dt>
-          <dd>
-            <a href={tracesUrl} target="_blank" rel="noreferrer">
+          <Key>Traces</Key>
+          <Value>
+            <a
+              className={linkClass}
+              href={tracesUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
               Weave
             </a>
-          </dd>
-        </dl>
-        <button
-          type="button"
-          className="secondary"
-          style={{ marginTop: 12 }}
+          </Value>
+        </KeyValues>
+        <Button
+          variant="secondary"
+          className="mt-3"
           onClick={retrigger}
           disabled={retriggering || !canRetrigger}
         >
           {retriggerLabel}
-        </button>
-      </div>
+        </Button>
+      </Panel>
 
       {run.error && (
-        <div className="panel">
-          <h2>Error</h2>
-          <pre className="log">{run.error}</pre>
-        </div>
+        <Panel title="Error">
+          <LogBlock>{run.error}</LogBlock>
+        </Panel>
       )}
 
       {log && (
-        <div className="panel">
-          <h2>Agent log</h2>
-          <pre className="log">{log}</pre>
-        </div>
+        <Panel title="Agent log">
+          <LogBlock>{log}</LogBlock>
+        </Panel>
       )}
 
       {testPlan ? (
@@ -314,10 +326,9 @@ export function RunDetail({
       )}
 
       {actions && actions.length > 0 && (
-        <div className="panel">
-          <h2>Actions ({actions.length})</h2>
-          {applyError && <div className="error-banner">{applyError}</div>}
-          <ul className="action-list">
+        <Panel title={`Actions (${actions.length})`}>
+          {applyError && <ErrorBanner>{applyError}</ErrorBanner>}
+          <ul className="mb-3 divide-y divide-line">
             {actions.map((action) => {
               const preview = actionPreview(action);
               const url =
@@ -325,24 +336,29 @@ export function RunDetail({
                   ? action.result.url
                   : null;
               return (
-                <li key={action.idx}>
-                  <div className="action-row">
-                    <span className={`badge ${action.status}`}>
-                      {action.status}
-                    </span>
+                <li key={action.idx} className="py-2.5">
+                  <div className="flex items-center gap-2 text-[13px]">
+                    <StatusBadge status={action.status} />
                     <code>{action.type}</code>
                     {url && (
-                      <a href={url} target="_blank" rel="noreferrer">
+                      <a
+                        className={linkClass}
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
                         Open
                       </a>
                     )}
                     {action.error && (
-                      <span className="muted">{action.error}</span>
+                      <span className="text-muted">{action.error}</span>
                     )}
                   </div>
                   {preview && (
-                    <div className="action-preview">
-                      <span className="muted">{preview.label}</span>
+                    <div className="mt-2 pl-1">
+                      <div className="mb-1 text-xs text-muted">
+                        {preview.label}
+                      </div>
                       <Markdown text={preview.text} />
                     </div>
                   )}
@@ -351,38 +367,38 @@ export function RunDetail({
             })}
           </ul>
           {pendingActions + failedActions > 0 && (
-            <button type="button" onClick={applyActions} disabled={applying}>
+            <Button onClick={applyActions} disabled={applying}>
               {applying ? "Applying…" : applyLabel}
-            </button>
+            </Button>
           )}
-        </div>
+        </Panel>
       )}
 
-      <div className="panel">
-        <h2>Artifacts ({run.artifacts.length})</h2>
+      <Panel title={`Artifacts (${run.artifacts.length})`}>
         {run.artifacts.length === 0 ? (
-          <p className="muted">
+          <p className="text-muted">
             {isTerminal(run.status)
               ? "No artifacts were produced."
               : "Artifacts appear once the run completes."}
           </p>
         ) : (
-          <ul className="artifact-list">
+          <ul className="divide-y divide-line font-mono text-[13px]">
             {run.artifacts.map((a) => (
-              <li key={a.name}>
+              <li key={a.name} className="flex justify-between py-2">
                 <a
+                  className={linkClass}
                   href={artifactHref(run.run_id, a.name)}
                   target="_blank"
                   rel="noreferrer"
                 >
                   {a.name}
                 </a>
-                <span className="muted">{formatBytes(a.size)}</span>
+                <span className="text-muted">{formatBytes(a.size)}</span>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </Panel>
 
       {hasPatch && <PatchView runId={run.run_id} />}
     </>

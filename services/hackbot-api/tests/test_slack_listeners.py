@@ -17,11 +17,22 @@ from app.slack.listeners.actions.start_agent_run import (
     StartAgentRunValue,
     start_agent_run_callback,
 )
-from hackbot_client import ApplyActionsResponse, RunAction, RunStatus, TriggeredRun
+from app.slack.listeners.events.app_mention import app_mention_callback
+from hackbot_client import (
+    ApplyActionsResponse,
+    Identity,
+    IdentityProvider,
+    RunAction,
+    RunStatus,
+    Source,
+    TriggeredRun,
+)
 from pydantic import ValidationError
 from slack_bolt.context.ack.async_ack import AsyncAck
 from slack_bolt.context.async_context import AsyncBoltContext
 from slack_bolt.context.respond.async_respond import AsyncRespond
+from slack_bolt.context.say.async_say import AsyncSay
+from slack_sdk.web.async_client import AsyncWebClient
 
 test_logger = logging.getLogger(__name__)
 
@@ -133,16 +144,16 @@ class TestStartAgentRun:
     async def test_starts_the_run_the_button_asks_for(self):
         await self._call()
 
-        self.fake_client.trigger_run.assert_awaited_once_with(
-            "bug-fix", {"bug_id": 1234}, dedupe_key=DEDUPE_KEY
-        )
+        self.fake_client.trigger_run.assert_awaited_once()
+        args = self.fake_client.trigger_run.await_args
+        assert args.args == ("bug-fix", {"bug_id": 1234})
+        assert args.kwargs["dedupe_key"] == DEDUPE_KEY
 
     async def test_the_agent_and_inputs_come_from_the_buttons_value(self):
         await self._call(_action(agent_name="test-repair", inputs={"task_id": "abc"}))
 
-        self.fake_client.trigger_run.assert_awaited_once_with(
-            "test-repair", {"task_id": "abc"}, dedupe_key=DEDUPE_KEY
-        )
+        args = self.fake_client.trigger_run.await_args
+        assert args.args == ("test-repair", {"task_id": "abc"})
 
     async def test_the_key_is_forwarded_so_the_api_can_collapse_repeats(self):
         # The whole of #6732: the receiver keeps no state, so this key reaching
@@ -151,6 +162,15 @@ class TestStartAgentRun:
 
         assert self.fake_client.trigger_run.await_args.kwargs["dedupe_key"] == (
             "frontend-triage-run:abc"
+        )
+
+    async def test_the_clicker_is_recorded_as_the_runs_account(self):
+        await self._call()
+
+        kwargs = self.fake_client.trigger_run.await_args.kwargs
+        assert kwargs["source"] == Source.slack
+        assert kwargs["identity"] == Identity(
+            provider=IdentityProvider.slack, id="U0CLICKER"
         )
 
     async def test_the_click_is_acknowledged(self):
@@ -436,14 +456,31 @@ class TestStartAgentRun:
         self.fake_ack.assert_awaited_once()
         assert "Slack said no" in caplog.text
 
-    async def test_a_button_outside_an_actions_block_is_logged_and_left(self, caplog):
-        # A button can also be a section's accessory, which is not supported yet.
+    async def test_a_section_accessory_button_is_replaced_with_the_note(self):
+        section = {
+            "type": "section",
+            "block_id": BLOCK_ID,
+            "text": {"type": "mrkdwn", "text": "Bug 1234"},
+            "accessory": _action(),
+        }
+        self.body["message"]["blocks"] = [section]
+
+        await self._call()
+
+        blocks = self._updated_blocks()
+        assert blocks[0] == {k: v for k, v in section.items() if k != "accessory"}
+        assert blocks[1]["type"] == "context"
+        assert "<@U0CLICKER>" in blocks[1]["elements"][0]["text"]
+        assert RUN_ID in blocks[1]["elements"][0]["text"]
+
+    async def test_a_section_whose_accessory_is_another_button_is_left(self, caplog):
+        other = {"type": "button", "action_id": "something_else", "value": "x"}
         self.body["message"]["blocks"] = [
             {
                 "type": "section",
                 "block_id": BLOCK_ID,
                 "text": {"type": "mrkdwn", "text": "Bug 1234"},
-                "accessory": _action(),
+                "accessory": other,
             }
         ]
 
@@ -451,7 +488,19 @@ class TestStartAgentRun:
             await self._call()
 
         assert self._edits() == []
-        assert "'section' block" in caplog.text
+        assert "not its section's accessory" in caplog.text
+        self.fake_ack.assert_awaited_once()
+
+    async def test_a_button_in_an_unsupported_block_is_logged_and_left(self, caplog):
+        self.body["message"]["blocks"] = [
+            {"type": "input", "block_id": BLOCK_ID, "element": _action()}
+        ]
+
+        with caplog.at_level(logging.ERROR):
+            await self._call()
+
+        assert self._edits() == []
+        assert "'input' block" in caplog.text
         self.fake_ack.assert_awaited_once()
 
     async def test_a_message_without_the_button_is_left_alone(self):
@@ -502,3 +551,81 @@ class TestStartAgentRunValue:
             }
         )
         assert value.agent_name == "bug-fix"
+
+
+async def _pages(*pages: dict):
+    """What the Slack client hands back for a paginated call."""
+    for page in pages:
+        yield page
+
+
+class TestAppMention:
+    async def test_a_mention_starts_a_run_for_the_latest_bug_in_its_thread(self):
+        hackbot_client = AsyncMock()
+        hackbot_client.trigger_run.return_value = TriggeredRun(
+            run_id=RUN_ID, agent="bug-fix", status=RunStatus.pending, is_new=True
+        )
+        client = AsyncMock(spec=AsyncWebClient)
+        client.conversations_replies.return_value = _pages(
+            {
+                "messages": [
+                    {
+                        "ts": "1700000000.000100",
+                        "user": "U0FIRST",
+                        "text": "bug 1111 looks related",
+                    },
+                    {
+                        "ts": "1700000000.000150",
+                        "user": "U0FIRST",
+                        "text": "<https://bugzilla.mozilla.org/show_bug.cgi?id=1234>",
+                    },
+                    {
+                        "ts": "1700000000.000200",
+                        "user": "U0ASKER",
+                        "text": "<@U0HACKBOT> fix this",
+                    },
+                ]
+            }
+        )
+        say = AsyncMock(spec=AsyncSay)
+
+        await app_mention_callback(
+            event={
+                "type": "app_mention",
+                "user": "U0ASKER",
+                "text": "<@U0HACKBOT> fix this",
+                "ts": "1700000000.000200",
+                "thread_ts": "1700000000.000100",
+                "channel": "C0TRIAGE",
+                "event_ts": "1700000000.000200",
+            },
+            client=client,
+            context=AsyncBoltContext({"hackbot_client": hackbot_client}),
+            say=say,
+            logger=test_logger,
+        )
+
+        client.reactions_add.assert_awaited_once_with(
+            channel="C0TRIAGE", timestamp="1700000000.000200", name="eyes"
+        )
+        hackbot_client.trigger_run.assert_awaited_once_with(
+            "bug-fix",
+            {
+                "bug_id": 1234,
+                "comment": (
+                    "Request:\n"
+                    "U0ASKER: <@U0HACKBOT> fix this\n"
+                    "\n"
+                    "The thread, oldest first:\n"
+                    "U0FIRST: bug 1111 looks related\n"
+                    "U0FIRST: <https://bugzilla.mozilla.org/show_bug.cgi?id=1234>\n"
+                    "U0ASKER: <@U0HACKBOT> fix this"
+                ),
+                "slack_channel": "C0TRIAGE",
+                "slack_thread_ts": "1700000000.000100",
+            },
+            dedupe_key="slack:C0TRIAGE:1700000000.000200",
+            source=Source.slack,
+            identity=Identity(provider=IdentityProvider.slack, id="U0ASKER"),
+        )
+        assert say.await_args.kwargs["thread_ts"] == "1700000000.000100"

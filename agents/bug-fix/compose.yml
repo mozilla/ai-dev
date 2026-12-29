@@ -1,3 +1,6 @@
+include:
+  - path: ../../services/bugzilla-proxy/compose.yml
+
 services:
   bug-fix-broker:
     build:
@@ -6,11 +9,17 @@ services:
       target: broker
     environment:
       BUGZILLA_API_URL: ${BUGZILLA_API_URL}
-      BUGZILLA_API_KEY: ${BUGZILLA_API_KEY}
+      # Only the proxy holds your key. It checks no tokens locally, so this one just
+      # tells the broker to use it.
+      BUGZILLA_PROXY_URL: http://bugzilla-proxy:8080/rest
+      BUGZILLA_PROXY_TOKEN: local
       PHABRICATOR_URL: ${PHABRICATOR_URL}
       PHABRICATOR_API_KEY: ${PHABRICATOR_API_KEY}
     expose:
       - "8765"
+    depends_on:
+      bugzilla-proxy:
+        condition: service_started
 
   bug-fix-agent:
     build:

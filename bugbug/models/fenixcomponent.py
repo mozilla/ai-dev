@@ -18,18 +18,17 @@ logger = logging.getLogger(__name__)
 
 
 class FenixComponentModel(BaseComponentModel):
+    # We want the model to be aware of GeckoView bugs, as it is common for bugs
+    # filed under Firefox for Android to end up in GeckoView.
+    PRODUCTS = {"Firefox for Android", "GeckoView"}
+
     def get_labels(self):
         classes = {}
 
         date_limit = datetime.now(timezone.utc) - relativedelta(years=2)
 
         for bug_data in bugzilla.get_bugs():
-            # We want the model to be aware of GeckoView bugs, as it is common
-            # for bugs filed under Firefox for Android to end up in GeckoView.
-            if (
-                bug_data["product"] != "Firefox for Android"
-                and bug_data["product"] != "GeckoView"
-            ):
+            if bug_data["product"] not in self.PRODUCTS:
                 continue
 
             # Exclude 'Firefox for Android::General' because it contains bugs that

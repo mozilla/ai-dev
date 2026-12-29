@@ -3,16 +3,46 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-import { AGENTS, type AgentValue } from "@/lib/agents";
+import {
+  AGENTS,
+  type AgentValue,
+  DEFAULT_RUNNER,
+  labelWithRunner,
+  runnersFor,
+} from "@/lib/agents";
 import { parseBugId } from "@/lib/bugzilla";
 import { saveRun } from "@/lib/store";
 import type { RunRef } from "@/lib/types";
 import { parseUpliftSources } from "@/lib/uplift";
+import {
+  Button,
+  Checkbox,
+  ErrorBanner,
+  Field,
+  FieldRow,
+  Input,
+  Label,
+  Select,
+  Textarea,
+} from "./ui";
 
 function parseAgent(value: string | null): AgentValue {
   return AGENTS.some((a) => a.value === value)
     ? (value as AgentValue)
     : "bug-fix";
+}
+
+const CHANNELS = [
+  { value: "nightly", label: "Nightly" },
+  { value: "beta", label: "Beta" },
+  { value: "release", label: "Release" },
+  { value: "esr", label: "ESR" },
+];
+
+function parseChannel(value: string | null): string {
+  return CHANNELS.some((c) => c.value === value)
+    ? (value as string)
+    : "nightly";
 }
 
 export function TriggerForm() {
@@ -47,6 +77,9 @@ export function TriggerForm() {
   const [testScope, setTestScope] = useState(
     () => params.get("test_scope") ?? ""
   );
+  const [channel, setChannel] = useState(() =>
+    parseChannel(params.get("channel"))
+  );
   const [targetBranch, setTargetBranch] = useState(
     () => params.get("target_branch") ?? ""
   );
@@ -78,6 +111,15 @@ export function TriggerForm() {
   const [model, setModel] = useState(() => params.get("model") ?? "");
   const [maxTurns, setMaxTurns] = useState(() => params.get("max_turns") ?? "");
   const [effort, setEffort] = useState(() => params.get("effort") ?? "");
+  const [runner, setRunner] = useState(
+    () => params.get("runner") ?? DEFAULT_RUNNER
+  );
+  // Start open when a link or retrigger already sets an optional value.
+  const [optionalSettingsOpen] = useState(() =>
+    ["channel", "runner", "model", "max_turns", "effort"].some((key) =>
+      params.get(key)
+    )
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,7 +130,19 @@ export function TriggerForm() {
   const isTestPlanAgent = agent === "test-plan-generator";
   const isUpliftAgent = agent === "uplift-resolve";
   const isDatasetEvalAgent = agent === "dataset-eval";
+  // A runner picked for another agent falls back to the default one.
+  const runners = runnersFor(agent);
+  const selectedRunner = runners.includes(runner) ? runner : DEFAULT_RUNNER;
   const needsFailureTasks = isBuildRepairAgent || isTestRepairAgent;
+  const showsEffort = !needsFailureTasks && !isTestRepairFixAgent;
+  const optionalSummary = [
+    isTestPlanAgent &&
+      `Firefox ${CHANNELS.find((c) => c.value === channel)?.label}`,
+    selectedRunner !== DEFAULT_RUNNER && `runner ${selectedRunner}`,
+    model.trim() && `model ${model.trim()}`,
+    maxTurns.trim() && `max turns ${maxTurns.trim()}`,
+    showsEffort && effort.trim() && `effort ${effort.trim()}`,
+  ].filter(Boolean);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -156,6 +210,7 @@ export function TriggerForm() {
       inputs.feature_name = featureName.trim();
       inputs.feature_description = featureDescription.trim();
       inputs.test_scope = testScope.trim();
+      inputs.channel = channel;
     } else if (isUpliftAgent) {
       if (!targetBranch.trim()) {
         setError("Enter the target uplift branch.");
@@ -217,6 +272,7 @@ export function TriggerForm() {
     }
     if (!needsFailureTasks && !isTestRepairFixAgent && effort.trim())
       inputs.effort = effort.trim();
+    if (selectedRunner !== DEFAULT_RUNNER) inputs.runner = selectedRunner;
 
     setSubmitting(true);
     try {
@@ -250,7 +306,7 @@ export function TriggerForm() {
         run_id: run.run_id,
         agent: run.agent,
         status: run.status,
-        label,
+        label: labelWithRunner(label, selectedRunner),
         created_at: new Date().toISOString(),
       });
       router.push(`/runs/${run.run_id}`);
@@ -262,11 +318,11 @@ export function TriggerForm() {
 
   return (
     <form onSubmit={onSubmit}>
-      {error && <div className="error-banner">{error}</div>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
 
-      <div className="field">
-        <label htmlFor="agent">Agent</label>
-        <select
+      <Field>
+        <Label htmlFor="agent">Agent</Label>
+        <Select
           id="agent"
           value={agent}
           onChange={(e) => {
@@ -279,20 +335,20 @@ export function TriggerForm() {
               {a.label}
             </option>
           ))}
-        </select>
-      </div>
+        </Select>
+      </Field>
 
       {isTestRepairFixAgent && (
-        <div className="field">
-          <label htmlFor="parentRunId">test-repair run ID *</label>
-          <input
+        <Field>
+          <Label htmlFor="parentRunId">test-repair run ID *</Label>
+          <Input
             id="parentRunId"
             placeholder="e.g. 3f1c2b4a-..."
             value={parentRunId}
             onChange={(e) => setParentRunId(e.target.value)}
             required
           />
-        </div>
+        </Field>
       )}
 
       {!needsFailureTasks &&
@@ -300,68 +356,68 @@ export function TriggerForm() {
         !isTestPlanAgent &&
         !isUpliftAgent &&
         !isDatasetEvalAgent && (
-          <div className="field">
-            <label htmlFor="bugId">
+          <Field>
+            <Label htmlFor="bugId">
               {isWebcompatAgent
                 ? "Bugzilla bug ID or URL (optional if report text provided)"
                 : "Bugzilla bug ID or URL *"}
-            </label>
-            <input
+            </Label>
+            <Input
               id="bugId"
               placeholder="e.g. 1846789 or https://bugzilla.mozilla.org/show_bug.cgi?id=1846789"
               value={bugId}
               onChange={(e) => setBugId(e.target.value)}
               required={!isWebcompatAgent}
             />
-          </div>
+          </Field>
         )}
 
       {isWebcompatAgent && (
-        <div className="field">
-          <label htmlFor="bugData">
+        <Field>
+          <Label htmlFor="bugData">
             Report text (optional if bug ID provided)
-          </label>
-          <textarea
+          </Label>
+          <Textarea
             id="bugData"
             placeholder="Paste the web-compatibility report text here…"
             rows={5}
             value={bugData}
             onChange={(e) => setBugData(e.target.value)}
           />
-        </div>
+        </Field>
       )}
 
       {isBuildRepairAgent && (
         <>
-          <div className="field">
-            <label htmlFor="bugId">Bugzilla bug ID or URL (optional)</label>
-            <input
+          <Field>
+            <Label htmlFor="bugId">Bugzilla bug ID or URL (optional)</Label>
+            <Input
               id="bugId"
               placeholder="e.g. 1846789 or https://bugzilla.mozilla.org/show_bug.cgi?id=1846789"
               value={bugId}
               onChange={(e) => setBugId(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="gitCommit">Git commit *</label>
-            <input
+          <Field>
+            <Label htmlFor="gitCommit">Git commit *</Label>
+            <Input
               id="gitCommit"
               placeholder="e.g. abc123def456"
               value={gitCommit}
               onChange={(e) => setGitCommit(e.target.value)}
               required
             />
-          </div>
+          </Field>
         </>
       )}
 
       {needsFailureTasks && (
-        <div className="field">
-          <label htmlFor="failureTasks">
+        <Field>
+          <Label htmlFor="failureTasks">
             Failure tasks * (JSON object: task name to task ID)
-          </label>
-          <textarea
+          </Label>
+          <Textarea
             id="failureTasks"
             placeholder={
               isTestRepairAgent
@@ -373,40 +429,36 @@ export function TriggerForm() {
             onChange={(e) => setFailureTasks(e.target.value)}
             required
           />
-        </div>
+        </Field>
       )}
 
       {isBuildRepairAgent && (
-        <div className="field">
-          <label>
-            <input
-              type="checkbox"
-              checked={runTryPush}
-              onChange={(e) => setRunTryPush(e.target.checked)}
-            />{" "}
-            Run try push after fix
-          </label>
-        </div>
+        <Checkbox
+          checked={runTryPush}
+          onChange={(e) => setRunTryPush(e.target.checked)}
+        >
+          Run try push after fix
+        </Checkbox>
       )}
 
       {isUpliftAgent && (
         <>
-          <div className="field">
-            <label htmlFor="targetBranch">Target uplift branch *</label>
-            <input
+          <Field>
+            <Label htmlFor="targetBranch">Target uplift branch *</Label>
+            <Input
               id="targetBranch"
               placeholder="e.g. release, beta, esr128"
               value={targetBranch}
               onChange={(e) => setTargetBranch(e.target.value)}
               required
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="upliftSources">
+          <Field>
+            <Label htmlFor="upliftSources">
               Sources * (JSON list, applied in order)
-            </label>
-            <textarea
+            </Label>
+            <Textarea
               id="upliftSources"
               placeholder={
                 '[{"kind": "git", "commit": "9f4a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a"},\n' +
@@ -417,37 +469,37 @@ export function TriggerForm() {
               onChange={(e) => setUpliftSources(e.target.value)}
               required
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="bugId">Bugzilla bug ID or URL (optional)</label>
-            <input
+          <Field>
+            <Label htmlFor="bugId">Bugzilla bug ID or URL (optional)</Label>
+            <Input
               id="bugId"
               placeholder="e.g. 1846789 or https://bugzilla.mozilla.org/show_bug.cgi?id=1846789"
               value={bugId}
               onChange={(e) => setBugId(e.target.value)}
             />
-          </div>
+          </Field>
         </>
       )}
 
       {isDatasetEvalAgent && (
         <>
-          <div className="field">
-            <label htmlFor="dataset">Weave dataset *</label>
-            <input
+          <Field>
+            <Label htmlFor="dataset">Weave dataset *</Label>
+            <Input
               id="dataset"
               placeholder="e.g. my-dataset:v1"
               value={dataset}
               onChange={(e) => setDataset(e.target.value)}
               required
             />
-          </div>
+          </Field>
 
-          <div className="row">
-            <div className="field">
-              <label htmlFor="harness">Harness</label>
-              <select
+          <FieldRow>
+            <Field>
+              <Label htmlFor="harness">Harness</Label>
+              <Select
                 id="harness"
                 value={harness}
                 onChange={(e) => setHarness(e.target.value)}
@@ -457,78 +509,78 @@ export function TriggerForm() {
                 <option value="oh_my_pi">oh_my_pi</option>
                 <option value="opencode">opencode</option>
                 <option value="deepseek_harness">deepseek_harness</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="reps">Reps (optional)</label>
-              <input
+              </Select>
+            </Field>
+            <Field>
+              <Label htmlFor="reps">Reps (optional)</Label>
+              <Input
                 id="reps"
                 inputMode="numeric"
                 placeholder="1"
                 value={reps}
                 onChange={(e) => setReps(e.target.value)}
               />
-            </div>
-            <div className="field">
-              <label htmlFor="exampleTimeout">
+            </Field>
+            <Field>
+              <Label htmlFor="exampleTimeout">
                 Minutes per example (optional)
-              </label>
-              <input
+              </Label>
+              <Input
                 id="exampleTimeout"
                 inputMode="numeric"
                 placeholder="120"
                 value={exampleTimeout}
                 onChange={(e) => setExampleTimeout(e.target.value)}
               />
-            </div>
-          </div>
+            </Field>
+          </FieldRow>
 
-          <div className="field">
-            <label htmlFor="evalTasks">
+          <Field>
+            <Label htmlFor="evalTasks">
               Task ids (optional, comma-separated)
-            </label>
-            <input
+            </Label>
+            <Input
               id="evalTasks"
               placeholder="all"
               value={evalTasks}
               onChange={(e) => setEvalTasks(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="evalLabel">Label (optional)</label>
-            <input
+          <Field>
+            <Label htmlFor="evalLabel">Label (optional)</Label>
+            <Input
               id="evalLabel"
               placeholder="e.g. full-task-prompt"
               maxLength={64}
               value={evalLabel}
               onChange={(e) => setEvalLabel(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="judgeRubric">Judge rubric ref</label>
-            <input
+          <Field>
+            <Label htmlFor="judgeRubric">Judge rubric ref</Label>
+            <Input
               id="judgeRubric"
               placeholder="e.g. judge-rubric:v1"
               value={judgeRubric}
               onChange={(e) => setJudgeRubric(e.target.value)}
             />
-          </div>
+          </Field>
 
-          <div className="row">
-            <div className="field">
-              <label htmlFor="judgeModel">Judge model (optional)</label>
-              <input
+          <FieldRow>
+            <Field>
+              <Label htmlFor="judgeModel">Judge model (optional)</Label>
+              <Input
                 id="judgeModel"
                 placeholder="claude-sonnet-5-5"
                 value={judgeModel}
                 onChange={(e) => setJudgeModel(e.target.value)}
               />
-            </div>
-            <div className="field">
-              <label htmlFor="judgeEffort">Judge effort (optional)</label>
-              <select
+            </Field>
+            <Field>
+              <Label htmlFor="judgeEffort">Judge effort (optional)</Label>
+              <Select
                 id="judgeEffort"
                 value={judgeEffort}
                 onChange={(e) => setJudgeEffort(e.target.value)}
@@ -539,38 +591,38 @@ export function TriggerForm() {
                 <option value="high">high</option>
                 <option value="xhigh">xhigh</option>
                 <option value="max">max</option>
-              </select>
-            </div>
-          </div>
+              </Select>
+            </Field>
+          </FieldRow>
 
-          <div className="field">
-            <label htmlFor="weaveProject">Weave project (optional)</label>
-            <input
+          <Field>
+            <Label htmlFor="weaveProject">Weave project (optional)</Label>
+            <Input
               id="weaveProject"
               placeholder="moz-bugbug/hackbot-evals-dev"
               value={weaveProject}
               onChange={(e) => setWeaveProject(e.target.value)}
             />
-          </div>
+          </Field>
         </>
       )}
 
       {isTestPlanAgent && (
         <>
-          <div className="field">
-            <label htmlFor="featureName">Feature name *</label>
-            <input
+          <Field>
+            <Label htmlFor="featureName">Feature name *</Label>
+            <Input
               id="featureName"
               placeholder="e.g. Tab Groups"
               value={featureName}
               onChange={(e) => setFeatureName(e.target.value)}
               required
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="featureDescription">Feature description *</label>
-            <textarea
+          <Field>
+            <Label htmlFor="featureDescription">Feature description *</Label>
+            <Textarea
               id="featureDescription"
               placeholder="Describe the feature to generate test cases for…"
               rows={5}
@@ -578,11 +630,11 @@ export function TriggerForm() {
               onChange={(e) => setFeatureDescription(e.target.value)}
               required
             />
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="testScope">Test scope *</label>
-            <textarea
+          <Field>
+            <Label htmlFor="testScope">Test scope *</Label>
+            <Textarea
               id="testScope"
               placeholder="Describe what the test plan should cover…"
               rows={3}
@@ -590,57 +642,99 @@ export function TriggerForm() {
               onChange={(e) => setTestScope(e.target.value)}
               required
             />
-          </div>
+          </Field>
         </>
       )}
 
-      <div className="row">
-        <div className="field">
-          <label htmlFor="model">Model (optional)</label>
-          <input
-            id="model"
-            placeholder="default"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="maxTurns">Max turns (optional)</label>
-          <input
-            id="maxTurns"
-            inputMode="numeric"
-            placeholder="default"
-            value={maxTurns}
-            onChange={(e) => setMaxTurns(e.target.value)}
-          />
-        </div>
-        {!needsFailureTasks && !isTestRepairFixAgent && (
-          <div className="field">
-            <label htmlFor="effort">Effort (optional)</label>
-            <input
-              id="effort"
-              placeholder="default"
-              value={effort}
-              onChange={(e) => setEffort(e.target.value)}
-            />
-          </div>
+      <details
+        className="group mb-4 rounded-md border border-line bg-raised px-3 py-2.5"
+        open={optionalSettingsOpen}
+      >
+        <summary className="cursor-pointer text-[13px] group-open:mb-3">
+          Optional settings
+          {optionalSummary.length > 0 && (
+            <span className="text-muted"> · {optionalSummary.join(" · ")}</span>
+          )}
+        </summary>
+
+        {isTestPlanAgent && (
+          <Field>
+            <Label htmlFor="channel">Firefox build</Label>
+            <Select
+              id="channel"
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+            >
+              {CHANNELS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
         )}
-      </div>
 
-      <div className="field checkbox-field">
-        <label>
-          <input
-            type="checkbox"
-            checked={requireReview}
-            onChange={(e) => setRequireReview(e.target.checked)}
-          />
-          Review before publishing
-        </label>
-      </div>
+        {runners.length > 1 && (
+          <Field>
+            <Label htmlFor="runner">Runner</Label>
+            <Select
+              id="runner"
+              value={selectedRunner}
+              onChange={(e) => setRunner(e.target.value)}
+            >
+              {runners.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
 
-      <button type="submit" disabled={submitting}>
+        <FieldRow>
+          <Field>
+            <Label htmlFor="model">Model</Label>
+            <Input
+              id="model"
+              placeholder="default"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <Label htmlFor="maxTurns">Max turns</Label>
+            <Input
+              id="maxTurns"
+              inputMode="numeric"
+              placeholder="default"
+              value={maxTurns}
+              onChange={(e) => setMaxTurns(e.target.value)}
+            />
+          </Field>
+          {showsEffort && (
+            <Field>
+              <Label htmlFor="effort">Effort</Label>
+              <Input
+                id="effort"
+                placeholder="default"
+                value={effort}
+                onChange={(e) => setEffort(e.target.value)}
+              />
+            </Field>
+          )}
+        </FieldRow>
+      </details>
+
+      <Checkbox
+        checked={requireReview}
+        onChange={(e) => setRequireReview(e.target.checked)}
+      >
+        Review before publishing
+      </Checkbox>
+
+      <Button type="submit" disabled={submitting}>
         {submitting ? "Triggering…" : `Trigger ${agent} agent`}
-      </button>
+      </Button>
     </form>
   );
 }

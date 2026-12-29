@@ -1,7 +1,25 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 
-import { parseBugId } from "./bugzilla.ts";
+import { bugUrl, parseBugId } from "./bugzilla.ts";
+import { resolveEnvironment } from "./environment.ts";
+
+test("finding links point to the Bugzilla instance for the Console host", () => {
+  for (const [consoleHost, bugzillaHost] of [
+    ["hackbot-dev.allizom.org", "bugzilla-dev.allizom.org"],
+    ["hackbot.allizom.org", "bugzilla.allizom.org"],
+    ["hackbot.moz.tools", "bugzilla.mozilla.org"],
+    ["stage.hackbot.nonprod.webservices.mozgcp.net", "bugzilla.allizom.org"],
+    ["hackbot.prod.webservices.mozgcp.net", "bugzilla.mozilla.org"],
+    ["localhost", "bugzilla-dev.allizom.org"],
+  ]) {
+    assert.equal(
+      bugUrl(2058177, resolveEnvironment(consoleHost)),
+      `https://${bugzillaHost}/show_bug.cgi?id=2058177`,
+      consoleHost
+    );
+  }
+});
 
 test("accepts a bare bug ID", () => {
   assert.equal(parseBugId("2058177"), 2058177);

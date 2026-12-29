@@ -77,6 +77,28 @@ def test_bugzilla_needinfo_comment_context_is_in_prompt(tmp_path):
     assert context in prompt
 
 
+def test_slack_mention_gets_its_request_and_thread_in_the_slack_prompt(tmp_path):
+    messages = (
+        "Request:\n"
+        "U0ASKER: <@U0HACKBOT> why?\n"
+        "\n"
+        "The thread, oldest first:\n"
+        "U0FIRST: bug 1 crashes on startup\n"
+        "U0ASKER: <@U0HACKBOT> why?"
+    )
+    prompt = select_workflow(
+        bug=1,
+        revision_id=None,
+        comment=messages,
+        bugzilla_needinfo_flag_id=None,
+        rules_dir=tmp_path,
+        slack_thread_ts="1700000000.000100",
+    )
+
+    assert "slack_reply" in prompt
+    assert messages in prompt
+
+
 def test_mcp_urls_derived_from_broker_url():
     inputs = AgentInputs(
         bug_id=1,

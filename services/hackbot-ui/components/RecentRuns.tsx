@@ -4,16 +4,19 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState } from "react";
 
-import { AGENT_NAMES } from "@/lib/agents";
+import { AGENT_NAMES, labelWithRunner } from "@/lib/agents";
 import { useSession } from "@/lib/auth-client";
 import { isFailed, isTerminal, type RunDoc, type RunStatus } from "@/lib/types";
 import { StatusBadge } from "./StatusBadge";
+import { Button, linkClass, Panel, Select } from "./ui";
 
 // Poll the status of any non-terminal, currently-loaded runs so the dashboard
 // stays live without a full reload.
 const POLL_MS = 5000;
 const PAGE_SIZE = 50;
 const COLS = 6;
+
+const cellClass = "px-2 py-2.5";
 
 const STATUS_OPTIONS: RunStatus[] = [
   "pending",
@@ -53,7 +56,7 @@ function toRow(d: RunDoc): RunRow {
     run_id: d.run_id,
     agent: d.agent,
     status: d.status,
-    label: labelFromInputs(d.inputs),
+    label: labelWithRunner(labelFromInputs(d.inputs), d.inputs.runner),
     requestedBy: d.requested_by,
     created_at: d.created_at,
     error: d.error,
@@ -67,7 +70,7 @@ function hasErrorDetail(r: RunRow): boolean {
 // Compact requester cell: the email's local part (full email on hover). Runs
 // with no requester come from automation (e.g. Phabricator webhooks).
 function RequesterCell({ requestedBy }: { requestedBy: string | null }) {
-  if (!requestedBy) return <span className="muted">automation</span>;
+  if (!requestedBy) return <span className="text-muted">automation</span>;
   const localPart = requestedBy.split("@")[0];
   return <span title={requestedBy}>{localPart}</span>;
 }
@@ -212,19 +215,21 @@ export function RecentRuns() {
   const hasFilters = Boolean(agentFilter || statusFilter || showMine);
 
   return (
-    <>
-      <div className="panel-head">
-        <h2>Recent runs</h2>
-        <div className="runs-filters">
-          <select
+    <Panel
+      title="Recent runs"
+      actions={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Select
+            compact
             aria-label="Filter by requester"
             value={showMine ? "mine" : "all"}
             onChange={(e) => setFilter("scope", e.target.value)}
           >
             <option value="all">All runs</option>
             <option value="mine">My runs</option>
-          </select>
-          <select
+          </Select>
+          <Select
+            compact
             aria-label="Filter by agent"
             value={agentFilter}
             onChange={(e) => setFilter("agent", e.target.value)}
@@ -235,8 +240,9 @@ export function RecentRuns() {
                 {a}
               </option>
             ))}
-          </select>
-          <select
+          </Select>
+          <Select
+            compact
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setFilter("status", e.target.value)}
@@ -247,24 +253,24 @@ export function RecentRuns() {
                 {s}
               </option>
             ))}
-          </select>
-          <button
-            type="button"
-            className="secondary"
+          </Select>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => router.push(pathname)}
             disabled={!hasFilters}
           >
             Clear
-          </button>
+          </Button>
         </div>
-      </div>
-
+      }
+    >
       {runs === null ? (
-        <p className="muted">Loading…</p>
+        <p className="text-muted">Loading…</p>
       ) : failed ? (
-        <p className="muted">Could not load runs. Try again shortly.</p>
+        <p className="text-muted">Could not load runs. Try again shortly.</p>
       ) : runs.length === 0 ? (
-        <p className="muted">
+        <p className="text-muted">
           {agentFilter || statusFilter
             ? "No runs match these filters."
             : showMine
@@ -273,16 +279,23 @@ export function RecentRuns() {
         </p>
       ) : (
         <>
-          <div className="table-scroll">
-            <table className="runs">
-              <thead>
-                <tr>
-                  <th>Run</th>
-                  <th>Agent</th>
-                  <th>Input</th>
-                  <th>Requested by</th>
-                  <th>Status</th>
-                  <th>Started</th>
+          <div className="overflow-x-auto">
+            {/* Below the minimum width, the columns get too narrow and the table
+                scrolls instead. The fixed layout keeps them from resizing when
+                a filter changes the rows. */}
+            <table className="w-full min-w-190 table-fixed text-left text-sm wrap-anywhere">
+              <thead className="text-xs tracking-[0.04em] text-muted uppercase">
+                <tr className="border-b border-line">
+                  <th className={`w-[10%] font-medium ${cellClass}`}>Run</th>
+                  <th className={`w-[18%] font-medium ${cellClass}`}>Agent</th>
+                  <th className={`w-[26%] font-medium ${cellClass}`}>Input</th>
+                  <th className={`w-[14%] font-medium ${cellClass}`}>
+                    Requested by
+                  </th>
+                  <th className={`w-[13%] font-medium ${cellClass}`}>Status</th>
+                  <th className={`w-[19%] font-medium ${cellClass}`}>
+                    Started
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -290,29 +303,35 @@ export function RecentRuns() {
                   const showError = hasErrorDetail(r);
                   return (
                     <Fragment key={r.run_id}>
-                      <tr className={showError ? "has-error" : undefined}>
-                        <td className="mono">
-                          <Link href={`/runs/${r.run_id}`}>
+                      <tr className={showError ? "" : "border-b border-line"}>
+                        <td className={`font-mono text-[13px] ${cellClass}`}>
+                          <Link
+                            href={`/runs/${r.run_id}`}
+                            className={linkClass}
+                          >
                             {r.run_id.slice(0, 8)}
                           </Link>
                         </td>
-                        <td>{r.agent}</td>
-                        <td>{r.label}</td>
-                        <td>
+                        <td className={cellClass}>{r.agent}</td>
+                        <td className={cellClass}>{r.label}</td>
+                        <td className={cellClass}>
                           <RequesterCell requestedBy={r.requestedBy} />
                         </td>
-                        <td>
+                        <td className={cellClass}>
                           <StatusBadge status={r.status} />
                         </td>
-                        <td className="muted">
+                        <td className={`text-muted ${cellClass}`}>
                           {new Date(r.created_at).toLocaleString()}
                         </td>
                       </tr>
                       {showError && (
-                        <tr className="run-error-row">
-                          <td colSpan={COLS}>
-                            <div className="run-error-text">
-                              <span className="run-error-tag">Error</span>
+                        <tr className="border-b border-line">
+                          <td colSpan={COLS} className="px-2 pt-0.5 pb-3">
+                            {/* Clamped: the run's page has the full text. */}
+                            <div className="line-clamp-3 border-l-2 border-danger/40 pl-2.5 text-[13px] text-muted">
+                              <span className="mr-2 text-[11px] font-semibold tracking-[0.04em] uppercase">
+                                Error
+                              </span>
                               {r.error}
                             </div>
                           </td>
@@ -325,19 +344,18 @@ export function RecentRuns() {
             </table>
           </div>
           {hasMore && (
-            <div className="runs-loadmore">
-              <button
-                type="button"
-                className="secondary"
+            <div className="mt-4 flex justify-center">
+              <Button
+                variant="secondary"
                 onClick={loadMore}
                 disabled={loadingMore}
               >
                 {loadingMore ? "Loading…" : `Load ${PAGE_SIZE} more`}
-              </button>
+              </Button>
             </div>
           )}
         </>
       )}
-    </>
+    </Panel>
   );
 }

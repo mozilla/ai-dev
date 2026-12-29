@@ -1,0 +1,17 @@
+{
+  "pages": [
+    "architecture",
+    "security",
+    "making-changes",
+    "operations",
+    "api",
+    "ui",
+    "pulse-listener",
+    "bugzilla-proxy",
+    "runtime",
+    "agent-tools",
+    "deployment",
+    "cloud-batch",
+    "..."
+  ]
+}

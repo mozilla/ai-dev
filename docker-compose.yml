@@ -7,12 +7,12 @@ include:
   - path: agents/autowebcompat-etp/compose.yml
   - path: agents/perf-triage/compose.yml
   - path: agents/autowebcompat-diagnosis/compose.yml
-  - path: agents/bug-fix/compose.yml
   - path: agents/build-repair/compose.yml
   - path: agents/test-repair/compose.yml
   - path: agents/test-repair-fix/compose.yml
   - path: agents/frontend-triage/compose.yml
   - path: agents/gecko-triage/compose.yml
+  - path: agents/perf-fix-scout/compose.yml
   - path: agents/test-plan-generator/compose.yml
   - path: agents/uplift-resolve/compose.yml
   - path: agents/autowebcompat-intervention/compose.yml
@@ -37,11 +37,11 @@ services:
         volume:
           nocopy: true
 
-  bugbug-perf-commit-risk:
+  bugbug-nn:
     build:
       context: .
-      dockerfile: infra/bugbug/dockerfile.perf_commit_risk
-    image: mozilla/bugbug-perf-commit-risk
+      dockerfile: infra/bugbug/dockerfile.nn
+    image: mozilla/bugbug-nn
     volumes:
       - type: bind
         source: ./cache/
@@ -57,6 +57,7 @@ services:
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
       - PORT=8000
     ports:
       - target: 8000
@@ -68,10 +69,13 @@ services:
     build:
       context: .
       dockerfile: services/bugbug-api/Dockerfile.bg_worker
+      args:
+        - TASKCLUSTER_ROOT_URL
     image: mozilla/bugbug-http-service-bg-worker
     environment:
       - BUGBUG_BUGZILLA_TOKEN
       - BUGBUG_GITHUB_TOKEN
+      - TASKCLUSTER_ROOT_URL
 
   bugbug-spawn-pipeline:
     build:

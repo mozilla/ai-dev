@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from compression import zstd
 from datetime import datetime, timezone
 from logging import INFO, basicConfig, getLogger
 
@@ -20,7 +21,6 @@ import hglib
 import pytest
 import responses
 import rs_parsepatch
-import zstandard
 from dateutil.relativedelta import relativedelta
 
 from bugbug import commit_features, repository, rust_code_analysis_server
@@ -337,6 +337,29 @@ def test_hg_modified_files(fake_hg_repo, tmp_path):
     repository.close_component_mapping()
 
 
+def test_get_ignore_revs(fake_hg_repo):
+    hg, local, remote = fake_hg_repo
+    repository._read_ignore_revs.cache_clear()
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + " # Reformat\n")
+    commit(hg, "Bug 1 - Ignore a. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    # The file is only read again when it changes.
+    add_file(hg, local, "file1", "1\n")
+    commit(hg, "Bug 2 - Prova. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 1
+
+    add_file(hg, local, ".hg-annotate-ignore-revs", "a" * 40 + "\n" + "b" * 40 + "\n")
+    commit(hg, "Bug 3 - Ignore b. r=moz")
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+    assert repository.get_ignore_revs(hg, local) == {"a" * 40, "b" * 40}
+    assert repository._read_ignore_revs.cache_info().misses == 2
+
+
 def test_refresh_backouts_and_ignored(fake_hg_repo):
     hg, local, remote = fake_hg_repo
 
@@ -589,8 +612,6 @@ def test_hg_log(fake_hg_repo):
 
 
 def test_download_coverage_mapping() -> None:
-    cctx = zstandard.ZstdCompressor()
-
     responses.add(
         responses.HEAD,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
@@ -602,7 +623,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(json.dumps({}).encode("ascii")),
+        body=zstd.compress(json.dumps({}).encode("ascii")),
     )
 
     repository.download_coverage_mapping()
@@ -619,7 +640,7 @@ def test_download_coverage_mapping() -> None:
         responses.GET,
         "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/project.relman.code-coverage.production.cron.latest/artifacts/public/commit_coverage.json.zst",
         status=200,
-        body=cctx.compress(
+        body=zstd.compress(
             json.dumps(
                 {
                     "revision1": {
@@ -804,11 +825,10 @@ def test_download_commits(fake_hg_repo):
         headers={"ETag": "123"},
     )
 
-    cctx = zstandard.ZstdCompressor()
     coverage_mapping = {revision1: None}
 
     def request_callback(request):
-        return 200, {}, cctx.compress(json.dumps(coverage_mapping).encode("ascii"))
+        return 200, {}, zstd.compress(json.dumps(coverage_mapping).encode("ascii"))
 
     responses.add_callback(
         responses.GET,
@@ -1522,6 +1542,106 @@ def test_calculate_experiences(tmp_path) -> None:
         Exception, match=r"Can't get a day \(368\) from earlier than start day \(644\)"
     ):
         repository.calculate_experiences(commits.values(), datetime(2019, 1, 1))
+
+    repository.close_component_mapping()
+
+
+def _make_experience_commit(
+    node: str,
+    pushdate: datetime,
+    author: str = "author1",
+    reviewer: str = "reviewer1",
+    path: str = "dom/file1.cpp",
+):
+    return repository.Commit(
+        node=node,
+        author=author,
+        desc=node,
+        pushdate=pushdate,
+        bug_id=123,
+        backsout=[],
+        backedoutby="",
+        author_email=f"{author}@mozilla.org",
+        reviewers=[reviewer],
+    ).set_files([path], {})
+
+
+def test_calculate_experiences_out_of_order(tmp_path) -> None:
+    repository.path_to_component = LMDBDict(
+        str(tmp_path / "component_mapping.lmdb"), readonly=False
+    )
+    repository.path_to_component[b"dom/file1.cpp"] = b"Core::DOM"
+
+    # The commits are not in the order of their push dates, e.g. the commits landed directly on
+    # mozilla-central before the autoland commits merged after them, in a clone of autoland.
+    commits = [
+        _make_experience_commit("commit1", datetime(2019, 6, 1)),
+        _make_experience_commit("commit2", datetime(2019, 3, 1)),
+    ]
+    repository.calculate_experiences(commits, datetime(2019, 1, 1))
+
+    assert commits[0].seniority_author == 86400.0 * 92
+    assert commits[0].touched_prev_total_author_sum == 1
+    assert commits[0].touched_prev_total_component_sum == 1
+    assert commits[1].seniority_author == 0
+    assert commits[1].touched_prev_total_author_sum == 0
+    assert commits[1].touched_prev_total_component_sum == 0
+
+    repository.close_component_mapping()
+
+
+def test_calculate_experiences_failure(tmp_path) -> None:
+    repository.path_to_component = LMDBDict(
+        str(tmp_path / "component_mapping.lmdb"), readonly=False
+    )
+    repository.path_to_component[b"dom/file1.cpp"] = b"Core::DOM"
+    repository.path_to_component[b"apps/file2.jsm"] = b"Firefox::Boh"
+
+    repository.calculate_experiences(
+        [_make_experience_commit("commit1", datetime(2019, 6, 1))],
+        datetime(2019, 1, 1),
+    )
+
+    def read_experiences() -> dict:
+        db = LMDBDict("data/commit_experiences.lmdb", readonly=True)
+        try:
+            return {bytes(key): bytes(value) for key, value in db.txn.cursor()}
+        finally:
+            db.close()
+
+    experiences_before = read_experiences()
+
+    # A commit pushed earlier than the commits whose experiences are in the DB fails, after the
+    # experiences of a commit touching other files, by other people, are updated.
+    with pytest.raises(AssertionError) as exc_info:
+        repository.calculate_experiences(
+            [
+                _make_experience_commit(
+                    "commit2",
+                    datetime(2019, 2, 1),
+                    author="author2",
+                    reviewer="reviewer2",
+                    path="apps/file2.jsm",
+                ),
+                _make_experience_commit("commit3", datetime(2019, 3, 1)),
+            ],
+            datetime(2019, 1, 1),
+        )
+
+    # While the exception is kept with its traceback (as Sentry does), the DB can be opened again,
+    # also in a forked process (as the jobs of the HTTP service workers), and it has none of the
+    # experiences of the failed calculation.
+    assert exc_info.value.__traceback__ is not None
+    pid = os.fork()
+    if pid == 0:
+        try:
+            LMDBDict("data/commit_experiences.lmdb", readonly=True).close()
+        except BaseException:
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert read_experiences() == experiences_before
 
     repository.close_component_mapping()
 
@@ -3422,11 +3542,22 @@ new file mode 100644
 +line3
 """
 
+    # Move the working directory away from the base, as it is not updated to it.
+    add_file(hg, local, "other.txt", "other content\n")
+    other_rev = commit(hg, "Other commit")
+
     # Apply the patch
     revs = repository.import_commits(local, base_rev, patch)
 
     # Verify we got all three commits
     assert len(revs) == 3
+
+    # The commits are on top of the base, and the working directory is unchanged.
+    parent = hg.log(revrange=b"parents(min(%s))" % b"+".join(revs))[0]
+    assert parent.node.decode("ascii") == base_rev
+    assert hg.log(revrange=b".")[0].node.decode("ascii") == other_rev
+    assert not os.path.exists(os.path.join(local, "file1.txt"))
+    assert hg.status() == []
 
     # Verify the commits are in order (oldest to newest)
     commits = repository.hg_log(hg, revs)

@@ -84,6 +84,7 @@ and the channel each reports to:
 | `Firefox :: Tabbed Browser: Split View`                         | `#tabbrowser-triage-bots`                  |
 | `Toolkit :: Picture-in-Picture`                                 | `#pip-triage`                              |
 | `Firefox :: Screenshots`                                        | `#screenshots-triage`                      |
+| `Firefox :: Enterprise Policies`                                | `#enterprise-policies-triage`              |
 
 No doc path or URL is listed anywhere here. mozilla-central already records where a
 component is documented in its `SPHINX_TREES` declarations, so `docs.py` runs one
@@ -251,7 +252,7 @@ Two further hooks shape the comment text as it is recorded:
   brace group, `ai-triage-{wrong-file, wrong-cause, …}`, so the list stays one
   line as it grows. The same hook closes the
   comment by asking for a `needinfo?` on `hackbot@mozilla.tld`, which triggers a
-  `bug-fix` run ([triggers.md](../../docs/hackbot/triggers.md)).
+  `bug-fix` run ([starting-runs.md](../../docs/hackbot/usage/starting-runs.md#from-a-bug)).
 
 The tags go under the runtime's shared footer inviting a 👍 or 👎 reaction, which
 `bugzilla.add_comment` has already appended by the time the hook runs. Those

@@ -104,7 +104,7 @@ class EtpComparison(Task[ComparisonVerdict]):
         diffs: dict[BlockingConfiguration, ScreenshotDiff],
         diff_paths: dict[BlockingConfiguration, Path],
         recheck_dir: Path,
-    ):
+    ) -> None:
         super().__init__(task_config, run_tracker)
         self.url = url
         self.captures = captures

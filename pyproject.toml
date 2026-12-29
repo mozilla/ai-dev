@@ -21,11 +21,11 @@ dependencies = [
     "boto3>=1.42.78,<1.44.0",
     "httpx~=0.28.1",
     "imbalanced-learn~=0.14.1",
-    "langchain~=1.3.15",
-    "langchain-anthropic>=1.3.4,<1.8.0",
+    "langchain>=1.3.15,<1.5.0",
+    "langchain-anthropic>=1.9.3,<1.10.0",
     "langchain-classic~=1.0.3",
     "langchain-community~=0.4.1",
-    "langchain-google-genai>=4.2.1,<4.5.0",
+    "langchain-google-genai>=4.2.1,<4.6.0",
     "langchain-mistralai~=1.1.2",
     "langchain-openai>=1.1.14,<1.8.0",
     "langgraph>=1.2.5",
@@ -37,6 +37,7 @@ dependencies = [
     "mercurial~=7.2",
     "microannotate~=0.0.24",
     "mozci~=2.6.7",
+    "mozsystemmonitor~=2.0.0",
     "numpy>=2.4.3,<2.6.0",
     "orjson>=3.11.7,<3.14.0",
     "ortools~=9.15.6755",
@@ -63,17 +64,15 @@ dependencies = [
     "weave>=0.53.12",
     "whatthepatch~=1.0.7",
     "xgboost>=3.2,<3.5",
-    "zstandard~=0.25.0",
 ]
 
 [project.optional-dependencies]
 nlp = [
     "spacy==3.8.18",
 ]
-nn = []
-perf-regression-predictor = [
+nn = [
     "torch==2.15.0",
-    "transformers==5.24.1",
+    "transformers==5.25.0",
 ]
 perf-simulation = [
     "optuna>=5.0.0",
@@ -102,6 +101,7 @@ spawn-pipeline = [
 [project.scripts]
 bugbug-data-commits = "scripts.commit_retriever:main"
 bugbug-data-bugzilla = "scripts.bug_retriever:main"
+bugbug-data-bug-embeddings = "scripts.bug_embedder:main"
 bugbug-data-test-scheduling-history = "scripts.test_scheduling_history_retriever:main"
 bugbug-data-revisions = "scripts.revision_retriever:main"
 bugbug-train = "scripts.trainer:main"
@@ -171,19 +171,41 @@ explicit = true
 extend-exclude = ["data"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "T10", "CPY", "G", "D", "B", "SIM", "FAST", "ASYNC"]
+select = ["E4", "E7", "E9", "F", "I", "T10", "CPY", "G", "D", "B", "SIM", "FAST", "ASYNC", "ANN"]
 # Ignore warnings about missing docstrings.
 ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
-    # B905: zip() without explicit strict= needs case-by-case review to pick the right value (usually strict=True); tracked in #6916.
-    "B905"
+    # ANN401: existing uses of explicit Any need case-by-case review; tracked in #7782.
+    "ANN401"
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"services/bugbug-api/**" = ["D"]
+"services/bugbug-api/**" = ["ANN", "D"]
 # Agents currently run sequentially, so blocking calls in async functions are harmless there; tracked in #7008.
 "agents/**" = ["ASYNC"]
-"libs/agent-tools/**" = ["ASYNC"]
-"libs/hackbot-runtime/**" = ["ASYNC"]
+"libs/agent-tools/**" = ["ANN", "ASYNC"]
+"libs/hackbot-runtime/**" = ["ANN", "ASYNC"]
+# Tests do not need type annotations.
+"**/tests/**" = ["ANN"]
+# ANN: directories not annotated yet, including the ANN entries above; tracked in #7782.
+# Remove "ANN" once a directory is clean.
+"agents/bug-fix/**" = ["ANN"]
+"agents/build-repair/**" = ["ANN"]
+"agents/dataset-eval/**" = ["ANN"]
+"agents/frontend-triage/**" = ["ANN"]
+"agents/gecko-triage/**" = ["ANN"]
+"agents/perf-fix-scout/**" = ["ANN"]
+"agents/perf-triage/**" = ["ANN"]
+"agents/test-repair/**" = ["ANN"]
+"agents/uplift-resolve/**" = ["ANN"]
+"bugbug/**" = ["ANN"]
+"infra/**" = ["ANN"]
+"libs/hackbot-client/**" = ["ANN"]
+"notebooks/**" = ["ANN"]
+"scripts/**" = ["ANN"]
+"services/hackbot-api/**" = ["ANN"]
+"services/hackbot-pulse-listener/**" = ["ANN"]
+"services/mcp/**" = ["ANN"]
+"services/reviewhelper-api/**" = ["ANN"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

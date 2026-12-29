@@ -47,7 +47,7 @@ export function Markdown({
 }) {
   const content = dropJsonBlocks ? stripJsonFences(text) : text;
   return (
-    <div className="finding-text markdown-body">
+    <div className="markdown-body mb-2 max-h-105 overflow-auto rounded-lg border border-line bg-well px-3.5 py-3 font-sans text-sm leading-relaxed wrap-anywhere last:mb-0">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {content}
       </ReactMarkdown>

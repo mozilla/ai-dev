@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 #
-# Deploy the build-failure Pulse listener to Cloud Run as a worker pool.
+# Deploy the Pulse listener to Cloud Run as a worker pool.
 #
-# A worker pool runs an always-on, non-request workload (no HTTP port). This
-# service consumes Taskcluster build-failure pulse messages and triggers the
-# build-repair hackbot agent via the hackbot-api.
+# A worker pool runs an always-on, non-request workload (no HTTP port).
+#
+# This is the listener's only deployment path: unlike the other Hackbot
+# services, it isn't in the release pipeline or in webservices-infra yet
+# (https://github.com/mozilla/ai-dev/issues/7766).
 #
 # Prereqs (one-time):
 #   gcloud auth login
@@ -23,7 +25,7 @@
 # Usage:
 #   source .env   # provides PULSE_PASSWORD, HACKBOT_API_KEY, etc.
 #   PROJECT=my-proj REGION=us-central1 \
-#   HACKBOT_API_URL=https://hackbot-api-xxxx.run.app \
+#   HACKBOT_API_URL=https://hackbot-api.moz.tools \
 #   PULSE_USER=my-pulse-user \
 #   SENTRY_DSN=https://...@sentry.io/... \
 #   ./deploy.sh

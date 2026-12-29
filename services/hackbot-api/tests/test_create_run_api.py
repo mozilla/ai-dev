@@ -10,13 +10,18 @@ GCS/Cloud Run collaborators are monkeypatched and the DB session is the shared
 
 import json
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from app import gcs, jobs
+from app import batch, bugzilla_proxy_token, gcs, jobs, registry
+from app.accounts import get_account_id
+from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
 from app.database.models import Account
 from app.schemas import IdentityProvider, RunStatus
+from sqlalchemy import Select
+from sqlalchemy.dialects import postgresql
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +29,7 @@ def _stub_gcp(monkeypatch):
     async def fake_policy(run_id, timeout_seconds):
         return {"url": "https://upload.example/", "fields": {"key": "v"}}
 
-    async def fake_trigger(job_name, env, timeout_seconds):
+    async def fake_trigger(job_name, env, timeout_seconds, broker_env=None):
         return "projects/p/locations/l/jobs/j/executions/e"
 
     monkeypatch.setattr(gcs, "run_prefix", lambda run_id: f"results/{run_id}/")
@@ -59,21 +64,31 @@ def test_create_run_records_requested_via_from_caller(client, db):
     assert db.added.requested_via == "listener@example.iam.gserviceaccount.com"
 
 
+def _requester(**identity):
+    return json.dumps(identity)
+
+
 def test_create_run_records_the_account_and_source(client, db):
     _create(
         client,
         {
             "Hackbot-Source": "bugzilla",
-            "Hackbot-Requester-Identity-Provider": "bugzilla",
-            "Hackbot-Requester-Id": "560562",
-            "Hackbot-Requester-Username": "jos%C3%A9",
+            "Hackbot-Requester": _requester(
+                provider="bugzilla",
+                id="560562",
+                nick="josé",
+                name="José",
+                email="jose@example.com",
+            ),
         },
     )
 
     assert db.account == {
         "identity_provider": "bugzilla",
         "external_id": "560562",
-        "username": "josé",
+        "nickname": "josé",
+        "real_name": "José",
+        "email": "jose@example.com",
     }
     assert db.added.account_id == db.account_id
     assert db.added.source == "bugzilla"
@@ -85,7 +100,9 @@ def test_create_run_links_the_ui_email_to_a_google_account(client, db):
     assert db.account == {
         "identity_provider": "google",
         "external_id": "someone@mozilla.com",
-        "username": "someone@mozilla.com",
+        "nickname": "someone",
+        "real_name": None,
+        "email": "someone@mozilla.com",
     }
     assert db.added.account_id == db.account_id
     assert db.added.source == "ui"
@@ -96,16 +113,16 @@ def test_create_run_reuses_a_returning_persons_account_without_writing_it(client
         id=5,
         identity_provider=IdentityProvider.bugzilla,
         external_id="560562",
-        username="alice@example.com",
+        nickname="alice",
     )
 
     _create(
         client,
         {
             "Hackbot-Source": "bugzilla",
-            "Hackbot-Requester-Identity-Provider": "bugzilla",
-            "Hackbot-Requester-Id": "560562",
-            "Hackbot-Requester-Username": "alice@example.com",
+            "Hackbot-Requester": _requester(
+                provider="bugzilla", id="560562", nick="alice"
+            ),
         },
     )
 
@@ -113,27 +130,54 @@ def test_create_run_reuses_a_returning_persons_account_without_writing_it(client
     assert db.added.account_id == 5
 
 
+def test_create_run_finds_a_google_account_still_keyed_on_the_email(client, db):
+    db.existing_account = Account(
+        id=5, identity_provider=IdentityProvider.google, external_id="a@mozilla.com"
+    )
+
+    _create(
+        client,
+        {
+            "Hackbot-Requester": _requester(
+                provider="google", id="104857362910485736291", email="A@Mozilla.com"
+            )
+        },
+    )
+
+    (lookup,) = [
+        stmt
+        for stmt in db.statements
+        if isinstance(stmt, Select) and Account.__table__ in stmt.columns_clause_froms
+    ]
+    params = lookup.compile(dialect=postgresql.dialect()).params
+    assert ["104857362910485736291", "a@mozilla.com"] in params.values()
+    assert db.account is None
+    assert db.added.account_id == 5
+
+
 @pytest.mark.parametrize(
-    "headers",
+    "requester",
     [
-        {"Hackbot-Requester-Identity-Provider": "bugzilla"},
-        {"Hackbot-Requester-Id": "560562"},
+        "not json",
+        _requester(provider="bugzilla"),
+        _requester(provider="pulse", id="560562"),
     ],
 )
-def test_create_run_rejects_an_identity_sent_in_part(client, db, headers):
+def test_create_run_rejects_an_invalid_requester(client, db, requester):
     resp = client.post(
-        "/agents/bug-fix/runs", json={"bug_id": 1889001}, headers=headers
+        "/agents/bug-fix/runs",
+        json={"bug_id": 1889001},
+        headers={"Hackbot-Requester": requester},
     )
     assert resp.status_code == 422
     assert db.added is None
 
 
-@pytest.mark.parametrize(
-    "header", ["Hackbot-Source", "Hackbot-Requester-Identity-Provider"]
-)
-def test_create_run_rejects_an_unknown_source_or_identity_provider(client, header):
+def test_create_run_rejects_an_unknown_source(client):
     resp = client.post(
-        "/agents/bug-fix/runs", json={"bug_id": 1889001}, headers={header: "pulse"}
+        "/agents/bug-fix/runs",
+        json={"bug_id": 1889001},
+        headers={"Hackbot-Source": "pulse"},
     )
     assert resp.status_code == 422
 
@@ -204,6 +248,22 @@ def test_keyed_request_is_answered_with_the_run_holding_the_key(client, db):
     assert "runs.dedupe_key = 'push:autoland:abc'" in lookup
 
 
+def test_deduplicated_request_still_saves_a_new_requesters_account(client, db):
+    _lose_the_key(db, _holding_run())
+
+    resp = client.post(
+        "/agents/bug-fix/runs",
+        json={"bug_id": 1889001},
+        params={"dedupe_key": "push:autoland:abc"},
+        headers={"Hackbot-Requester": _requester(provider="bugzilla", id="560562")},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert db.account["external_id"] == "560562"
+    # No run was claimed, so this commit is the account's.
+    assert db.commits == 1
+
+
 @pytest.mark.parametrize(
     ("module", "attr"),
     [(gcs, "generate_results_policy"), (jobs, "trigger_execution")],
@@ -223,6 +283,61 @@ def test_a_run_that_cannot_start_records_why_and_keeps_its_key(
     assert db.added.status == RunStatus.failed.value
     assert "no quota" in db.added.error
     assert db.added.dedupe_key == "push:autoland:abc"
+
+
+def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch):
+    # Agents may set their own execution timeout, and a token that expires
+    # before the run does fails it partway, so minting gets the same timeout
+    # the execution is started with.
+    monkeypatch.setitem(
+        AGENT_REGISTRY,
+        "bug-fix",
+        replace(AGENT_REGISTRY["bug-fix"], execution_timeout_seconds=2 * 60 * 60),
+    )
+    seen = {}
+
+    def capture(**kwargs):
+        seen["mint"] = kwargs["timeout_seconds"]
+        return {}
+
+    async def fake_trigger(job_name, env, timeout_seconds, broker_env=None):
+        seen["execution"] = timeout_seconds
+        return "projects/p/locations/l/jobs/j/executions/e"
+
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", capture)
+    monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
+
+    _create(client)
+    assert seen == {"mint": 2 * 60 * 60, "execution": 2 * 60 * 60}
+
+
+def test_the_bugzilla_token_names_the_account_of_the_run(client, db, monkeypatch):
+    seen = {}
+
+    def capture(**kwargs):
+        seen["account_id"] = kwargs["account_id"]
+        return {}
+
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", capture)
+    # Webhook callers name an account and send no email.
+    client.app.dependency_overrides[get_account_id] = lambda: 42
+    _create(client)
+    assert seen == {"account_id": 42}
+
+
+def test_a_run_whose_token_cannot_be_minted_is_failed_not_left_pending(
+    client, db, monkeypatch
+):
+    # Minting happens after the claim is committed, so a failure there must
+    # mark the run failed like any other start failure, or it sits in pending.
+    def fail(**_k):
+        raise RuntimeError("IAM refused to sign")
+
+    monkeypatch.setattr(bugzilla_proxy_token, "broker_env_for", fail)
+
+    assert _create_keyed(client).status_code == 502
+    assert db.added.status == RunStatus.failed.value
+    assert "IAM refused to sign" in db.added.error
 
 
 @pytest.mark.parametrize("raw", ["", "   ", "x" * 500])
@@ -255,7 +370,7 @@ def _chain(client, db, monkeypatch, parent):
 
     envs = []
 
-    async def fake_trigger(job_name, env, timeout_seconds):
+    async def fake_trigger(job_name, env, timeout_seconds, broker_env=None):
         envs.append(env)
         return "projects/p/locations/l/jobs/j/executions/e"
 
@@ -305,10 +420,246 @@ def test_a_chained_run_needs_an_existing_parent(client, db, monkeypatch):
 def test_an_unchained_run_gets_no_parent_artifacts(client, db, monkeypatch):
     envs = []
 
-    async def fake_trigger(job_name, env, timeout_seconds):
+    async def fake_trigger(job_name, env, timeout_seconds, broker_env=None):
         envs.append(env)
         return "projects/p/locations/l/jobs/j/executions/e"
 
     monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
     _create(client)
     assert "PARENT_ARTIFACTS" not in envs[0]
+
+
+# --- Runners -------------------------------------------------------------------
+
+
+@pytest.fixture
+def triggered(monkeypatch):
+    """Records each execution started: (job name, env)."""
+    calls = []
+
+    async def fake_trigger(job_name, env, timeout_seconds, broker_env=None):
+        calls.append((job_name, env))
+        return "projects/p/locations/l/jobs/j/executions/e"
+
+    monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
+    return calls
+
+
+BATCH_SPEC = {
+    "taskGroups": [
+        {
+            "taskCount": 1,
+            "taskSpec": {
+                "runnables": [
+                    {
+                        "displayName": "broker",
+                        "background": True,
+                        "container": {"options": "--network=host"},
+                    },
+                    {
+                        "displayName": "agent",
+                        "container": {"options": "--device=/dev/kvm --network=host"},
+                        "environment": {"variables": {"SHARED": "from-terraform"}},
+                    },
+                ],
+                "maxRunDuration": "10800s",
+                "maxRetryCount": 0,
+            },
+        }
+    ],
+    "allocationPolicy": {"instances": [{"instanceTemplate": "t"}]},
+}
+
+
+@pytest.fixture
+def registry_state(monkeypatch):
+    """What the registry holds: bug-fix's applied runners, specs and images."""
+    state = {
+        "runners": {
+            "default": {"name": "default", "runtime": "cloud_run_job"},
+            "big": {"name": "big", "runtime": "cloud_run_job"},
+            "android": {"name": "android", "runtime": "cloud_batch"},
+        },
+        "specs": {"android": BATCH_SPEC},
+        "images": {"agent": "agent@sha256:a", "broker": "broker@sha256:b"},
+    }
+
+    async def deployed_runner(agent, runner):
+        return state["runners"].get(runner) if agent == "bug-fix" else None
+
+    async def batch_job_spec(agent, runner):
+        return state["specs"].get(runner)
+
+    async def deployed_images(agent):
+        return state["images"]
+
+    monkeypatch.setattr(registry, "deployed_runner", deployed_runner)
+    monkeypatch.setattr(registry, "batch_job_spec", batch_job_spec)
+    monkeypatch.setattr(registry, "deployed_images", deployed_images)
+    return state
+
+
+@pytest.fixture
+def submitted(monkeypatch):
+    """Records each Batch job submitted: (job id, job)."""
+    calls = []
+
+    async def fake_submit(job_id, job):
+        calls.append((job_id, job))
+        return f"projects/p/locations/l/jobs/{job_id}"
+
+    monkeypatch.setattr(batch, "submit", fake_submit)
+    return calls
+
+
+def test_a_run_without_a_runner_goes_to_the_default_job(client, db, triggered):
+    _create(client)
+
+    [(job_name, env)] = triggered
+    assert job_name == "hackbot-agent-bug-fix"
+    assert env["HACKBOT_RUNNER"] == "default"
+    assert db.added.inputs["runner"] == "default"
+
+
+def test_a_run_on_a_runner_goes_to_its_job(client, db, triggered, registry_state):
+    resp = client.post("/agents/bug-fix/runs", json={"bug_id": 1, "runner": "big"})
+
+    assert resp.status_code == 201, resp.text
+    [(job_name, env)] = triggered
+    assert job_name == "hackbot-agent-bug-fix--big"
+    assert env["HACKBOT_RUNNER"] == "big"
+    # A platform field: the agent gets it as HACKBOT_RUNNER, not as an input.
+    assert "RUNNER" not in env
+    assert db.added.inputs["runner"] == "big"
+
+
+def test_a_runner_the_agent_lacks_is_refused_before_a_run_exists(
+    client, db, triggered, registry_state
+):
+    resp = client.post(
+        "/agents/bug-fix/runs",
+        json={"bug_id": 1, "runner": "gpu"},
+        params={"dedupe_key": "some-key"},
+    )
+
+    assert resp.status_code == 422
+    assert "has no runner 'gpu'" in resp.text
+    assert db.added is None
+    assert triggered == []
+
+
+def test_the_runner_lookup_comes_before_any_query(client, db, triggered, monkeypatch):
+    # A network call, so no transaction is held across it: it runs before the
+    # parent run is read, which then refuses the unknown parent.
+    looked_up = []
+
+    async def deployed_runner(agent, runner):
+        looked_up.append((agent, runner))
+        return {"name": runner, "runtime": "cloud_run_job"}
+
+    monkeypatch.setattr(registry, "deployed_runner", deployed_runner)
+    resp = client.post(
+        "/agents/test-repair-fix/runs",
+        json={"parent_run_id": str(uuid.uuid4()), "runner": "big"},
+    )
+
+    assert looked_up == [("test-repair-fix", "big")]
+    assert resp.status_code == 422
+    assert "Unknown parent run" in resp.text
+
+
+@pytest.mark.parametrize("runner", ["Big", "big--x", "a" * 21, ""])
+def test_a_malformed_runner_name_is_refused(client, db, triggered, runner):
+    resp = client.post("/agents/bug-fix/runs", json={"bug_id": 1, "runner": runner})
+
+    assert resp.status_code == 422
+    assert db.added is None
+
+
+def test_a_batch_runner_submits_a_batch_job(
+    client, db, triggered, registry_state, submitted
+):
+    resp = client.post("/agents/bug-fix/runs", json={"bug_id": 7, "runner": "android"})
+
+    assert resp.status_code == 201, resp.text
+    assert triggered == []
+    [(job_id, job)] = submitted
+    run_id = str(db.added.run_id)
+    assert job_id == f"run-{run_id}"
+    assert db.added.execution_name == f"projects/p/locations/l/jobs/run-{run_id}"
+
+    broker, agent = job["taskGroups"][0]["taskSpec"]["runnables"]
+    assert broker["container"]["imageUri"] == "broker@sha256:b"
+    assert agent["container"]["imageUri"] == "agent@sha256:a"
+    # The run's environment goes on the agent, next to Terraform's, and never
+    # on the broker.
+    variables = agent["environment"]["variables"]
+    assert variables["SHARED"] == "from-terraform"
+    assert variables["BUG_ID"] == "7"
+    assert variables["HACKBOT_RUNNER"] == "android"
+    assert variables["RUN_ID"] == run_id
+    assert "environment" not in broker
+    assert job["labels"] == {"run_id": run_id, "agent": "bug-fix", "runner": "android"}
+    # The spec the registry handed over is left as it was.
+    assert (
+        "imageUri"
+        not in BATCH_SPEC["taskGroups"][0]["taskSpec"]["runnables"][1]["container"]
+    )
+
+
+def test_a_batch_runs_upload_policy_covers_its_queue_and_run_time(
+    client, db, monkeypatch, registry_state, submitted
+):
+    timeouts = []
+
+    async def fake_policy(run_id, timeout_seconds):
+        timeouts.append(timeout_seconds)
+        return {"url": "https://upload.example/", "fields": {"key": "v"}}
+
+    monkeypatch.setattr(gcs, "generate_results_policy", fake_policy)
+    client.post("/agents/bug-fix/runs", json={"bug_id": 7, "runner": "android"})
+
+    assert timeouts == [10800 + 600]
+
+
+def test_an_input_too_large_for_batch_is_refused_before_a_run_exists(
+    client, db, registry_state, submitted
+):
+    resp = client.post(
+        "/agents/bug-fix/runs",
+        json={
+            "bug_id": 7,
+            "runner": "android",
+            "revision_id": 1,
+            "comment": "x" * (101 * 1024),
+        },
+    )
+
+    assert resp.status_code == 422
+    assert "COMMENT" in resp.text
+    assert db.added is None
+    assert submitted == []
+
+
+def test_a_batch_runner_without_a_spec_is_unavailable(
+    client, db, registry_state, submitted
+):
+    registry_state["specs"] = {}
+
+    resp = client.post("/agents/bug-fix/runs", json={"bug_id": 7, "runner": "android"})
+
+    assert resp.status_code == 503
+    assert db.added is None
+
+
+def test_a_batch_run_with_no_fitting_images_fails_visibly(
+    client, db, registry_state, submitted
+):
+    registry_state["images"] = None
+
+    resp = client.post("/agents/bug-fix/runs", json={"bug_id": 7, "runner": "android"})
+
+    assert resp.status_code == 502
+    assert db.added.status == RunStatus.failed.value
+    assert "has no deployed images" in db.added.error
+    assert submitted == []

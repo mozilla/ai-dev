@@ -1,13 +1,14 @@
-import type { RunStatus } from "@/lib/types";
+import { Badge, type BadgeTone } from "./ui";
 
-const LABEL: Record<RunStatus, string> = {
-  pending: "pending",
-  running: "running",
-  succeeded: "succeeded",
-  failed: "failed",
-  timed_out: "timed out",
+const TONES: Record<string, BadgeTone> = {
+  pending: "warning",
+  running: "info",
+  succeeded: "success",
+  failed: "danger",
+  timed_out: "danger",
 };
 
-export function StatusBadge({ status }: { status: RunStatus }) {
-  return <span className={`badge ${status}`}>{LABEL[status] ?? status}</span>;
+// The status of a run, or of an action it proposed.
+export function StatusBadge({ status }: { status: string }) {
+  return <Badge tone={TONES[status]}>{status.replaceAll("_", " ")}</Badge>;
 }

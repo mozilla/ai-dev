@@ -12,11 +12,11 @@ from os.path import abspath, join
 import requests
 import taskcluster
 
-from bugbug.utils import get_taskcluster_options
+from bugbug.utils import get_taskcluster_options, index_url
 
 ROOT_URI = "train_{}.per_date"
 DATE_URI = "train_{}.per_date.{}"
-BASE_URL = "https://community-tc.services.mozilla.com/api/index/v1/task/{}/artifacts/public/metrics.json"
+METRICS_INDEX_PATH = "{}/artifacts/public/metrics.json"
 NAMESPACE_URI = "project.bugbug.{}"
 
 LOGGER = logging.getLogger(__name__)
@@ -25,12 +25,12 @@ logging.basicConfig(level=logging.INFO)
 
 
 def get_task_metrics_from_uri(index_uri):
-    index_url = BASE_URL.format(index_uri)
-    LOGGER.info("Retrieving metrics from %s", index_url)
-    r = requests.get(index_url)
+    metrics_url = index_url(METRICS_INDEX_PATH.format(index_uri))
+    LOGGER.info("Retrieving metrics from %s", metrics_url)
+    r = requests.get(metrics_url)
 
     if r.status_code == 404:
-        LOGGER.error("File not found for URL %s, check your arguments", index_url)
+        LOGGER.error("File not found for URL %s, check your arguments", metrics_url)
         sys.exit(1)
 
     r.raise_for_status()
@@ -45,7 +45,7 @@ def get_namespaces(index, index_uri):
 
 
 def is_later_or_equal(partial_date, from_date):
-    for partial_date_part, from_date_part in zip(partial_date, from_date):
+    for partial_date_part, from_date_part in zip(partial_date, from_date, strict=False):
         if int(partial_date_part) > int(from_date_part):
             return True
         elif int(partial_date_part) < int(from_date_part):

@@ -15,11 +15,17 @@ from starlette.testclient import TestClient
 VALID_TOKEN = "api-" + "a" * 28
 
 
+@pytest.fixture(autouse=True)
+def _bugzilla_env(monkeypatch):
+    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
+    monkeypatch.delenv("BUGZILLA_PROXY_URL", raising=False)
+    monkeypatch.delenv("BUGZILLA_PROXY_TOKEN", raising=False)
+
+
 def _app() -> Starlette:
     return broker.build_app(
         broker.BrokerInputs(
-            bugzilla_api_url="https://bugzilla.example.com/rest",
-            bugzilla_api_key="a" * 40,
             phabricator=PhabricatorSettings(
                 url="https://phab.example.com", api_key=VALID_TOKEN
             ),
@@ -31,16 +37,12 @@ def test_inputs_embed_phabricator_config_from_flat_env_names(monkeypatch):
     # env_nested_max_split=1 splits only on the first underscore, so
     # PHABRICATOR_API_KEY lands on phabricator.api_key, not phabricator.api.key,
     # and flat fields keep binding to their own exact env names.
-    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
-    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
     monkeypatch.setenv("PHABRICATOR_URL", "https://phab.example.com")
     monkeypatch.setenv("PHABRICATOR_API_KEY", VALID_TOKEN)
     monkeypatch.setenv("PHABRICATOR_TIMEOUT_SECONDS", "15")
 
     inputs = broker.BrokerInputs()
 
-    assert inputs.bugzilla_api_url == "https://bugzilla.example.com/rest"
-    assert inputs.bugzilla_api_key == "bz-key"
     assert inputs.phabricator.url == "https://phab.example.com"
     assert inputs.phabricator.api_key == VALID_TOKEN
     assert inputs.phabricator.timeout_seconds == 15
@@ -48,8 +50,6 @@ def test_inputs_embed_phabricator_config_from_flat_env_names(monkeypatch):
 
 def test_inputs_require_phabricator_config(monkeypatch):
     # Fail at startup rather than serve tools that 401 on every call.
-    monkeypatch.setenv("BUGZILLA_API_URL", "https://bugzilla.example.com/rest")
-    monkeypatch.setenv("BUGZILLA_API_KEY", "bz-key")
     monkeypatch.delenv("PHABRICATOR_URL", raising=False)
     monkeypatch.delenv("PHABRICATOR_API_KEY", raising=False)
 
@@ -73,3 +73,23 @@ def test_conduit_proxy_answers_where_the_agent_looks_for_it():
 
     assert resp.status_code == 403
     assert resp.json()["error_code"] == "ERR-CONDUIT-METHOD-NOT-ALLOWED"
+
+
+def test_bugzilla_is_read_directly_until_a_run_brings_a_token(monkeypatch):
+    # The URL alone changes nothing, and compose passes an unset variable as "".
+    monkeypatch.setenv("BUGZILLA_PROXY_URL", "https://proxy.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "")
+    assert broker._bugzilla_client().api_url == "https://bugzilla.example.com/rest"
+
+
+def test_a_token_sends_reads_to_the_proxy(monkeypatch):
+    monkeypatch.delenv("BUGZILLA_API_KEY")
+    monkeypatch.setenv("BUGZILLA_PROXY_URL", "https://proxy.example.com/rest")
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "scoped")
+    assert broker._bugzilla_client().api_url == "https://proxy.example.com/rest"
+
+
+def test_a_token_without_a_url_never_uses_the_api_key(monkeypatch):
+    monkeypatch.setenv("BUGZILLA_PROXY_TOKEN", "scoped")
+    with pytest.raises(ValidationError, match="proxy_url"):
+        broker._bugzilla_client()

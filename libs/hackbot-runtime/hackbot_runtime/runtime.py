@@ -3,11 +3,14 @@ import contextlib
 import inspect
 import logging
 import os
+import socket
 import sys
+import time
 import traceback
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 import sentry_sdk
 from pydantic import ValidationError
@@ -38,17 +41,19 @@ _AGENT_LOG_KEY = "logs/agent.log"
 
 
 @contextlib.contextmanager
-def _configure_auth() -> Iterator[None]:
+def _configure_auth(config: HackbotConfig) -> Iterator[None]:
     """Set up the model-provider credentials for the run.
 
     Anthropic and OpenAI both support GCP Workload Identity Federation, so in
     deployment neither needs a long-lived key in the agent container; each falls
-    back to its API-key env var locally.
+    back to its API-key env var locally. Only the agent's ``[[llm_provider]]`` entries
+    are configured. W&B is set up by :func:`trace_agent`.
     """
-    anthropic_config = wif.AnthropicWifSettings.from_env()
-    openai_config = wif.OpenAIWifSettings.from_env()
-
-    with wif.configure(anthropic_config), wif.configure(openai_config):
+    declared = {provider.name for provider in config.llm_provider}
+    with contextlib.ExitStack() as stack:
+        for settings in (wif.AnthropicWifSettings, wif.OpenAIWifSettings):
+            if settings.provider_id in declared:
+                stack.enter_context(wif.configure(settings.from_env()))
         yield
 
 
@@ -122,7 +127,9 @@ def _resolve_config(entrypoint: Callable, config: ConfigArg) -> HackbotConfig:
         parsed = config
     else:
         path = config if isinstance(config, Path) else _discover_config_path(entrypoint)
-        parsed = load_config(path) if path else HackbotConfig()
+        if path is None:
+            raise FileNotFoundError(f"Could not find {_CONFIG_NAME}")
+        parsed = load_config(path)
     parsed.agent_name = resolve_agent_name(entrypoint)
     return parsed
 
@@ -132,7 +139,7 @@ def _load_hackbot(entrypoint: Callable, config: ConfigArg) -> HackbotContext | N
 
     ``config`` may be a path to a ``hackbot.toml``, an already-parsed
     :class:`HackbotConfig`, or ``None`` to auto-discover the toml (cwd or above
-    the entry point's module), falling back to an empty config when there's none.
+    the entry point's module).
     """
     parsed = _resolve_config(entrypoint, config)
     try:
@@ -182,8 +189,14 @@ def _finish(ctx: HackbotContext, outcome: object) -> int:
 
     try:
         ctx.publish_changes()
-    except Exception:
+    except Exception as exc:
         log.exception("Failed to publish source changes")
+        if payload["status"] != "error":
+            payload["status"] = "error"
+            payload["error"] = (
+                f"Failed to publish source changes: {type(exc).__name__}: {exc}"
+            )
+            exit_code = 1
 
     # Upload when a signed policy is configured, else write into the local
     # artifacts dir (so local/compose/direct runs leave it on the host).
@@ -202,6 +215,40 @@ def _finish(ctx: HackbotContext, outcome: object) -> int:
     return exit_code
 
 
+BROKER_WAIT_SECONDS = 120
+_BROKER_POLL_SECONDS = 1.0
+
+
+def wait_for_broker(
+    url: str | None = None,
+    timeout: float = BROKER_WAIT_SECONDS,
+    poll: float = _BROKER_POLL_SECONDS,
+) -> None:
+    """Wait until the broker at ``url`` (``BROKER_URL`` by default) accepts connections.
+
+    On Cloud Run the agent only starts once the broker listens. Cloud Batch
+    starts the agent right after the broker, without waiting for it to be
+    ready.
+    """
+    url = url if url is not None else os.environ.get("BROKER_URL")
+    if not url:
+        raise RuntimeError("BROKER_URL is not set")
+    parsed = urlsplit(url)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with socket.create_connection((host, port), timeout=poll):
+                return
+        except OSError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"the broker at {url} didn't accept connections within {timeout:g}s"
+                ) from exc
+        time.sleep(poll)
+
+
 def run(entrypoint: AgentMain, config: ConfigArg = None) -> NoReturn:
     _configure_sentry(entrypoint)
     _configure_logging()
@@ -211,7 +258,9 @@ def run(entrypoint: AgentMain, config: ConfigArg = None) -> NoReturn:
     sentry_sdk.set_tag("run_id", ctx.run_id)
 
     try:
-        with _configure_auth():
+        if ctx.config.has_broker:
+            wait_for_broker()
+        with _configure_auth(ctx.config):
             if ctx.parent_run_id:
                 ctx.fetch_parent_artifacts()
             with trace_agent(entrypoint, ctx.run_id, ctx.config.tracing.weave_project):
@@ -232,7 +281,9 @@ def run_async(entrypoint: AsyncAgentMain, config: ConfigArg = None) -> NoReturn:
     sentry_sdk.set_tag("run_id", ctx.run_id)
 
     try:
-        with _configure_auth():
+        if ctx.config.has_broker:
+            wait_for_broker()
+        with _configure_auth(ctx.config):
             if ctx.parent_run_id:
                 ctx.fetch_parent_artifacts()
             with trace_agent(entrypoint, ctx.run_id, ctx.config.tracing.weave_project):

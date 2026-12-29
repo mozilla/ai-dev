@@ -4,6 +4,12 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from app.bugzilla_proxy_token import (
+    PUBLIC_READ_WITH_ATTACHMENTS,
+    BugzillaScope,
+    token_lifetime,
+)
+from app.config import settings
 from app.schemas import (
     AgentInputs,
     AutowebcompatDiagnosisInputs,
@@ -15,6 +21,7 @@ from app.schemas import (
     DatasetEvalInputs,
     FrontendTriageInputs,
     GeckoTriageInputs,
+    PerfFixScoutInputs,
     PerfTriageInputs,
     TestPlanGeneratorInputs,
     TestRepairFixInputs,
@@ -39,6 +46,14 @@ class AgentSpec:
     # succeeds. Off by default: actions are still recorded and can always be
     # applied manually from the UI; only opted-in agents auto-apply.
     auto_apply_actions: bool = False
+    # The Bugzilla access this agent's runs get, minted per run as a capability
+    # token for `bugzilla-proxy` and handed to the broker container. None means
+    # the broker falls back to its own Bugzilla credential.
+    #
+    # Takes effect only where `bugzilla_proxy_url` is set. Until then no token is
+    # minted, so an agent can declare its scope before the proxy
+    # is deployed. See docs/hackbot/platform/bugzilla-proxy.md.
+    bugzilla_scope: BugzillaScope | None = None
     # Whether auto-apply additionally needs the run's own say-so: `findings.auto_apply`
     # must be True, or the actions are recorded and held. Set this for agents that
     # judge their results one run at a time, since only the agent knows how sure it
@@ -53,6 +68,10 @@ class AgentSpec:
     # reported as an error. Agents that may legitimately finish without acting (or
     # without Phabricator submission tools) must not set it.
     expects_actions: bool = False
+    # Whether this agent's `phabricator.submit_patch` revisions are filed ready for
+    # review. Off by default: new revisions are filed as drafts, so an engineer can
+    # commandeer them and submit for review.
+    submit_patches_for_review: bool = False
     # How long an execution may run; the API-wide default when unset.
     execution_timeout_seconds: int | None = None
     # The one GitHub repository ("owner/repo") this agent's `github.submit_patch`
@@ -61,6 +80,28 @@ class AgentSpec:
     # be the repository of the agent's `[source].repo_url`, since its commit is
     # built on that checkout.
     github_repository: str | None = None
+
+    def __post_init__(self) -> None:
+        # A run's Bugzilla token must outlive it, and IAM caps how long a token
+        # can live, so an agent with a scope and too long a timeout could never
+        # be served. Refused here, when the registry is built, rather than as a
+        # failed start on every run.
+        if self.bugzilla_scope is not None:
+            token_lifetime(
+                self.execution_timeout_seconds or settings.job_execution_timeout_seconds
+            )
+
+
+DEFAULT_RUNNER = "default"
+
+
+def runner_job_name(agent: AgentSpec, runner: str) -> str:
+    """The Cloud Run Job of one of the agent's runners, without the suffix.
+
+    ``default`` is the agent's own Job; any other runner's adds ``--<runner>``,
+    as Terraform names it.
+    """
+    return agent.job_name if runner == DEFAULT_RUNNER else f"{agent.job_name}--{runner}"
 
 
 def model_to_env(inputs: BaseModel) -> dict[str, str]:
@@ -92,6 +133,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         description="Investigate a Bugzilla bug and produce a candidate fix patch against the Firefox source tree.",
         job_name="hackbot-agent-bug-fix",
         input_schema=BugFixInputs,
+        bugzilla_scope=PUBLIC_READ_WITH_ATTACHMENTS,
         auto_apply_actions=True,
         expects_actions=True,
     ),
@@ -165,6 +207,25 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         auto_apply_actions=False,
         auto_apply_requires_consent=True,
     ),
+    "perf-fix-scout": AgentSpec(
+        name="perf-fix-scout",
+        description=(
+            "Decide whether a Bugzilla bug is simple enough to solve unattended, "
+            "and if so post the analysis on the bug and start the bug-fix agent "
+            "on it."
+        ),
+        job_name="hackbot-agent-perf-fix-scout",
+        input_schema=PerfFixScoutInputs,
+        # A run records its comment and the bug-fix hand-off only when it judged
+        # the bug simple enough, and vouches for exactly those runs with
+        # `findings.auto_apply`.
+        auto_apply_actions=True,
+        auto_apply_requires_consent=True,
+        # The timeout the agent's hackbot.toml declares. Unset, a run started
+        # through the API gets the API-wide default instead, hours longer than
+        # a verdict should ever take.
+        execution_timeout_seconds=30 * 60,
+    ),
     "perf-triage": AgentSpec(
         name="perf-triage",
         description=(
@@ -177,6 +238,8 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         # held under every value of the inputs the bug left open (findings.auto_apply).
         auto_apply_actions=True,
         auto_apply_requires_consent=True,
+        # The #perf-triage notice is how anyone learns a run was held or failed.
+        always_apply_actions=frozenset({"slack.post_message"}),
     ),
     "test-repair": AgentSpec(
         name="test-repair",
@@ -233,6 +296,7 @@ AGENT_REGISTRY: dict[str, AgentSpec] = {
         job_name="hackbot-agent-autowebcompat-intervention",
         input_schema=AutowebcompatInterventionInputs,
         auto_apply_actions=True,
+        submit_patches_for_review=True,
     ),
     "dataset-eval": AgentSpec(
         name="dataset-eval",

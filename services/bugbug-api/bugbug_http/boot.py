@@ -18,7 +18,8 @@ import requests
 import tenacity
 import yaml
 
-from bugbug import build_platforms, db, repository, test_scheduling, utils
+from bugbug import build_platforms, db, profiling, repository, test_scheduling, utils
+from bugbug.text_embedding import GRANITE_MODEL, GRANITE_REVISION, load_encoder
 from bugbug_http import ALLOW_MISSING_MODELS, REPO_DIR
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,9 @@ COMMITS_REFRESH_INTERVAL = 30 * 60
 # seconds, see bugbug_http.refresh and update_config_selection_tasks).
 CONFIG_SELECTION_TASKS_REFRESH_INTERVAL = 10 * 60
 CONFIG_SELECTION_TASKS_PATH = "config_selection_tasks.json"
+# Written by the worker when it is booted (see bugbug_http.worker), for the readiness probe and for
+# bugbug_http.refresh.
+READY_PATH = "/tmp/ready"
 # The timeouts of the requests for the current tasks (to connect, and between bytes received, in
 # seconds), so that a stalled request fails (and is retried) instead of blocking the boot or the
 # refresh forever.
@@ -157,6 +161,7 @@ def get_config_selection_tasks(
     return tasks
 
 
+@profiling.marker("Taskcluster", "{path} of {rev}")
 def _get(rev: str, path: str) -> requests.Response:
     return requests.get(_decision_artifact_url(rev, path), timeout=REQUEST_TIMEOUT)
 
@@ -222,6 +227,7 @@ def _resolve_unresolved(state: dict, ignored: set[str], revs: set[str]) -> None:
             del state["unresolved"][rev]
 
 
+@profiling.marker("Refresh", "update the config selection tasks")
 def update_config_selection_tasks(revs: list[str], known_tasks: set[str]) -> None:
     """Update the test tasks among which configs are selected with the latest pushes.
 
@@ -366,6 +372,7 @@ def update_config_selection_tasks(revs: list[str], known_tasks: set[str]) -> Non
         _write(CONFIG_SELECTION_TASKS_PATH, serialized.decode())
 
 
+@profiling.marker("hg.mozilla.org", "recent autoland pushes")
 def get_recent_revs() -> list[str]:
     """The latest AUTOLAND_PUSHES autoland pushes, from the oldest."""
     # The pushes of the last week (many more than AUTOLAND_PUSHES, also during holidays).
@@ -379,6 +386,7 @@ def get_recent_revs() -> list[str]:
     return [push_obj["changesets"][0] for _, push_obj in pushes[-AUTOLAND_PUSHES:]]
 
 
+@profiling.marker("Refresh", "refresh the config selection tasks")
 def refresh_config_selection_tasks() -> None:
     """Update the test tasks among which configs are selected (see update_config_selection_tasks)."""
     with open("known_tasks", "r") as f:
@@ -390,6 +398,7 @@ def refresh_config_selection_tasks() -> None:
     stop=tenacity.stop_after_attempt(7),
     wait=tenacity.wait_exponential(multiplier=1, min=1, max=8),
 )
+@profiling.marker("Boot", "retrieve the schedulable tasks")
 def retrieve_schedulable_tasks() -> None:
     revs = get_recent_revs()
 
@@ -424,6 +433,7 @@ def _read_build_platforms() -> dict:
         return {}
 
 
+@profiling.marker("Boot", "retrieve the build platforms")
 def retrieve_build_platforms(
     repository_ready: concurrent.futures.Future | None = None,
 ) -> None:
@@ -436,7 +446,8 @@ def retrieve_build_platforms(
     previous = _read_build_platforms()
     try:
         if repository_ready is not None:
-            repository_ready.result()
+            with profiling.marker("Boot", "wait for the autoland clone"):
+                repository_ready.result()
         with hglib.open(REPO_DIR) as hg:
             tip = hg.log(revrange=b"tip")[0].node.decode("ascii")
         gradle = test_scheduling.find_gradle_paths(REPO_DIR, tip)
@@ -458,6 +469,7 @@ def retrieve_build_platforms(
     logger.info("Retrieved the files built on %s.", ", ".join(sorted(built)))
 
 
+@profiling.marker("hg.mozilla.org", "autoland head")
 def get_autoland_head() -> str:
     """The node of the latest autoland commit on the default branch."""
     # Unlike "tip", which is the latest commit on any branch.
@@ -470,6 +482,7 @@ def get_autoland_head() -> str:
     return r.json()["node"]
 
 
+@profiling.marker("Commits DB", "add the latest autoland commits")
 def update_commits(autoland_head: str) -> bool:
     """Mine the autoland commits up to `autoland_head` after the last one in the commits DB, and update the DBs derived from them.
 
@@ -550,13 +563,15 @@ def commits_db_lock() -> Iterator[None]:
     commits to the DB. The lock is released when its process dies.
     """
     with open(f"{repository.COMMITS_DB}.lock", "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        with profiling.marker("Commits DB", "wait for the lock"):
+            fcntl.flock(f, fcntl.LOCK_EX)
         try:
             yield
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+@profiling.marker("Refresh", "refresh the commits")
 def refresh_commits() -> bool:
     """Pull the latest autoland commits, and add them to the commits DB (see update_commits).
 
@@ -573,6 +588,7 @@ def refresh_commits() -> bool:
         return update_commits(autoland_head)
 
 
+@profiling.marker("Refresh", "refresh the data")
 def refresh_data() -> None:
     """Retrieve the data about the current tasks, build platforms and commits again.
 
@@ -594,13 +610,15 @@ def refresh_data() -> None:
         logger.exception("Failed to refresh the commits")
 
 
+@profiling.marker("Boot", "boot the worker")
 def boot_worker() -> None:
     # Clone autoland
+    @profiling.marker("Boot", "clone autoland")
     def clone_autoland() -> None:
         logger.info("Cloning autoland in %s...", REPO_DIR)
-        repository.clone(
-            REPO_DIR, "https://hg.mozilla.org/integration/autoland", update=True
-        )
+        # Without a working directory, as the files are read with Mercurial at the revisions
+        # needed, and updating the working directory of mozilla-central takes a minute and a half.
+        repository.clone(REPO_DIR, "https://hg.mozilla.org/integration/autoland")
 
     def extract_past_failures_label() -> None:
         try:
@@ -662,7 +680,8 @@ def boot_worker() -> None:
                 "Touched together DB not extracted, but missing models are allowed."
             )
 
-    def extract_commits() -> bool:
+    @profiling.marker("Boot", "extract the commits DB")
+    def extract_commits() -> None:
         try:
             utils.extract_file(f"{repository.COMMITS_DB}.zst")
             logger.info("Commits DB extracted.")
@@ -670,11 +689,9 @@ def boot_worker() -> None:
             repository.delete_commits_index()
             repository.update_commits_index()
             logger.info("Commits DB indexed.")
-            return True
         except FileNotFoundError:
             logger.info("Commits DB not extracted, but missing models are allowed.")
             assert ALLOW_MISSING_MODELS
-            return False
 
     def extract_commit_experiences() -> None:
         try:
@@ -695,25 +712,15 @@ def boot_worker() -> None:
             retrieve_build_platforms, clone_autoland_future
         )
 
-        commits_db_extracted = extract_commits()
+        # The commits landed since the commits DB was built are added to it by bugbug_http.refresh
+        # once the worker is ready, instead of delaying it (by minutes, or more when the DB is old).
+        extract_commits()
         extract_commit_experiences()
         extract_touched_together()
         extract_past_failures_label()
         extract_past_failures_group()
         extract_failing_together_label()
         extract_failing_together_config_group()
-
-        if commits_db_extracted:
-            # Wait repository to be cloned, as it's required to call repository.download_commits.
-            logger.info("Waiting autoland to be cloned...")
-            clone_autoland_future.result()
-
-            try:
-                refresh_commits()
-            except Exception:
-                # It's not ideal, but better not to crash the service! The commits DB will be
-                # updated by the next refresh.
-                logger.exception("Failed to refresh the commits")
 
         # Wait list of schedulable tasks to be downloaded and written to disk.
         retrieve_schedulable_tasks_future.result()
@@ -729,5 +736,27 @@ def boot_worker() -> None:
         test_scheduling.find_manifests_for_paths(REPO_DIR, [], tip)
     except Exception:
         logger.exception("Failed to parse the test manifests")
+
+    # Read .hg-annotate-ignore-revs once too, so that the jobs which mine commits only need to read
+    # it when it changed (see repository.get_ignore_revs).
+    try:
+        with hglib.open(REPO_DIR) as hg:
+            repository.get_ignore_revs(hg, REPO_DIR)
+    except Exception:
+        logger.exception("Failed to read the revisions to ignore")
+
+    # Read the push date of the first commit once too (it is cached), so that the jobs which mine
+    # commits don't start another Mercurial command server to read it.
+    try:
+        repository.get_first_pushdate(REPO_DIR)
+    except Exception:
+        logger.exception("Failed to read the push date of the first commit")
+
+    # Load the encoder of the bug models once too, so that the jobs don't each load it. Texts must not
+    # be embedded here: PyTorch hangs in the forked jobs once this process has run it.
+    try:
+        load_encoder(GRANITE_MODEL, GRANITE_REVISION)
+    except Exception:
+        logger.exception("Failed to load the text embedding encoder")
 
     logger.info("Worker boot done")

@@ -27,7 +27,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 INSTALLATION_ID = 99
 CTX = ApplyContext(
-    run_id="run-1", agent="test-agent", download_artifact=None, hackbot_client=None
+    run_id="run-1",
+    agent="test-agent",
+    download_artifact=None,
+    hackbot_client=None,
+    phabricator_client=None,
 )
 
 
@@ -67,6 +71,7 @@ async def test_general_and_inline_actions_send_one_github_review(fake):
         db,
         SimpleNamespace(run_id="run-1", agent="test-agent", summary={}),
         rows,
+        None,
         None,
     )
     posts = [
@@ -431,6 +436,7 @@ def _ctx(submission=_SUBMISSION):
         agent="test-agent",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=object(),
     )
 
 

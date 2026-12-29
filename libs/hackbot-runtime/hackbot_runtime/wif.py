@@ -49,12 +49,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated, ClassVar, Protocol
 
-import google.auth.transport.requests
-import google.oauth2.id_token
-from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, Field, PositiveFloat
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from hackbot_runtime.google_identity import fetch_gcp_identity_token
 from hackbot_runtime.providers import ProviderError
 
 log = logging.getLogger("hackbot_runtime.wif")
@@ -178,32 +176,6 @@ PROVIDERS = (
 )
 
 
-def fetch_gcp_identity_token(audience: str) -> str:
-    """Fetch a Google-signed OIDC identity token for ``audience``.
-
-    Delegates to ``google.oauth2.id_token``, which sources the token from the
-    GCE/Cloud Run/GKE metadata server (or a ``GOOGLE_APPLICATION_CREDENTIALS``
-    service-account file for local testing). On the metadata path it requests
-    ``format=full``, so the token carries the ``email`` claim federation rules
-    match on — without it the Anthropic exchange fails with ``invalid_grant``.
-    """
-    request = google.auth.transport.requests.Request()
-    try:
-        token = google.oauth2.id_token.fetch_id_token(request, audience)
-    except GoogleAuthError as exc:
-        # Surface provider-credential failures as a single ProviderError type so
-        # callers (and the refresh loop) handle them uniformly.
-        raise ProviderError(
-            f"Failed to fetch a Google identity token for audience {audience}: {exc}"
-        ) from exc
-    if not token:
-        raise ProviderError(
-            "Google returned an empty identity token; the workload has no usable "
-            "service account."
-        )
-    return token
-
-
 def _default_token_path(provider_id: str) -> Path:
     """A private, process-owned, absolute path for the identity token file.
 
@@ -306,9 +278,10 @@ class TokenFileRefresher:
 def configure(config: WifSettings) -> Iterator[None]:
     """Wire up WIF auth for ``config``'s provider client when the deploy enables it.
 
-    Does nothing in API-key mode. The token is refreshed until the context exits.
-    After that, the token file is kept so clients that send data on shutdown (like
-    Weave) can still use it.
+    Does nothing in API-key mode. Raises :class:`ProviderError` when an API key is
+    set that the client would prefer over federation. The token is refreshed until
+    the context exits. After that, the token file is kept so clients that send data
+    on shutdown (like Weave) can still use it.
     """
     if not config.enabled:
         yield
@@ -316,14 +289,11 @@ def configure(config: WifSettings) -> Iterator[None]:
 
     if config.api_key:
         if config.api_key_shadows_wif:
-            log.error(
-                "A %s API key is set while Workload Identity Federation is "
-                "configured; the API key takes precedence and shadows WIF. Unset "
-                "it if you intend to authenticate via federation.",
-                config.name,
+            raise ProviderError(
+                f"A {config.name} API key is set while Workload Identity "
+                "Federation is configured; the API key would take precedence and "
+                "shadow WIF. Unset it to authenticate via federation."
             )
-            yield
-            return
         log.warning(
             "A %s API key is set while Workload Identity Federation is "
             "configured; federation will be used instead. Unset it to keep a "

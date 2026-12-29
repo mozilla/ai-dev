@@ -59,6 +59,11 @@ def _signing_credentials() -> impersonated_credentials.Credentials:
     )
 
 
+def signing_account() -> str:
+    """The email of the service account this service runs, and signs, as."""
+    return _signing_credentials().service_account_email
+
+
 @lru_cache(maxsize=1)
 def _client() -> storage.Client:
     return storage.Client(

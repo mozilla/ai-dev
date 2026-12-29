@@ -1,7 +1,24 @@
 import { isPlainObject } from "@/lib/findings-format";
 import type { RunAction } from "@/lib/types";
+import { Badge, type BadgeTone, linkClass, Panel } from "./ui";
 
 type TestCaseStatus = "passed" | "failed" | "unsuitable";
+
+const RESULT_TONES: Record<TestCaseStatus, BadgeTone> = {
+  passed: "success",
+  failed: "danger",
+  unsuitable: "warning",
+};
+
+const CHANNEL_TONES: Record<string, BadgeTone> = {
+  nightly: "nightly",
+  beta: "info",
+  release: "success",
+  esr: "warning",
+};
+
+const labelClass =
+  "mb-2.5 text-xs font-semibold tracking-[0.04em] text-muted uppercase";
 
 interface GeneratedTestCase {
   id: number;
@@ -9,6 +26,14 @@ interface GeneratedTestCase {
   preconditions: string | null;
   steps: TestStep[];
   result: TestCaseResult | null;
+}
+
+interface TestedBuild {
+  channel: string;
+  version: string;
+  buildId: string | null;
+  repository: string | null;
+  revision: string | null;
 }
 
 interface TestStep {
@@ -27,10 +52,32 @@ export interface TestPlan {
   feature: string;
   generatedTestCases: GeneratedTestCase[];
   summary: string;
+  build: TestedBuild | null;
 }
 
 function isStatus(value: unknown): value is TestCaseStatus {
   return value === "passed" || value === "failed" || value === "unsuitable";
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function parseBuild(value: unknown): TestedBuild | null {
+  if (
+    !isPlainObject(value) ||
+    typeof value.channel !== "string" ||
+    typeof value.version !== "string"
+  ) {
+    return null;
+  }
+  return {
+    channel: value.channel,
+    version: value.version,
+    buildId: optionalString(value.build_id),
+    repository: optionalString(value.repository),
+    revision: optionalString(value.revision),
+  };
 }
 
 function parseStep(value: unknown): TestStep | null {
@@ -130,21 +177,70 @@ export function parseTestPlan(
     feature: typeof result.feature === "string" ? result.feature : "",
     generatedTestCases,
     summary: typeof result.summary === "string" ? result.summary : "",
+    build: parseBuild(result.build),
   };
+}
+
+function channelLabel(channel: string): string {
+  if (channel === "esr") return "ESR";
+  return channel.charAt(0).toUpperCase() + channel.slice(1);
+}
+
+function TestedBuildView({ build }: { build: TestedBuild }) {
+  const revisionUrl =
+    build.repository && build.revision
+      ? `${build.repository}/rev/${build.revision}`
+      : null;
+  return (
+    <section className="mb-6">
+      <h3 className={labelClass}>Tested on</h3>
+      <p className="mb-1 flex items-center gap-2.5 text-base font-semibold">
+        <Badge tone={CHANNEL_TONES[build.channel]}>
+          {channelLabel(build.channel)}
+        </Badge>
+        {build.channel === "release"
+          ? `Firefox ${build.version}`
+          : `Firefox ${channelLabel(build.channel)} ${build.version}`}
+      </p>
+      {(build.buildId || build.revision) && (
+        <p className="font-mono text-[13px] text-muted">
+          {build.buildId && <>Build ID {build.buildId}</>}
+          {build.buildId && build.revision && " · "}
+          {build.revision && (
+            <>
+              Revision{" "}
+              {revisionUrl ? (
+                <a
+                  className={linkClass}
+                  href={revisionUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {build.revision.slice(0, 12)}
+                </a>
+              ) : (
+                build.revision.slice(0, 12)
+              )}
+            </>
+          )}
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function TestPlanView({ testPlan }: { testPlan: TestPlan }) {
   return (
-    <div className="panel test-plan">
-      <h2>Test plan</h2>
+    <Panel title="Test plan">
       {testPlan.feature && (
-        <section className="test-plan-section">
-          <h3 className="test-plan-label">Feature name</h3>
-          <p className="test-plan-feature">{testPlan.feature}</p>
+        <section className="mb-6">
+          <h3 className={labelClass}>Feature name</h3>
+          <p className="text-lg font-semibold">{testPlan.feature}</p>
         </section>
       )}
-      <h3 className="test-plan-label">Test cases</h3>
-      <ol className="test-case-list">
+      {testPlan.build && <TestedBuildView build={testPlan.build} />}
+      <h3 className={labelClass}>Test cases</h3>
+      <ol className="list-decimal pl-8">
         {testPlan.generatedTestCases.map((testCase) => {
           const result = testCase.result;
           const failureReason =
@@ -152,35 +248,49 @@ export function TestPlanView({ testPlan }: { testPlan: TestPlan }) {
               ? result.failureReason || result.summary
               : null;
           return (
-            <li className="test-case" key={testCase.id} value={testCase.id}>
-              <div className="test-case-heading">
-                <h3>{testCase.title}</h3>
+            <li
+              className="mb-6 border-b border-line pt-1 pb-6 pl-2 last:mb-0 [&::marker]:text-lg [&::marker]:font-bold"
+              key={testCase.id}
+              value={testCase.id}
+            >
+              <div className="mb-6 flex items-start justify-between gap-4">
+                <h3 className="text-lg leading-[1.35] font-bold">
+                  {testCase.title}
+                </h3>
                 {result && (
-                  <span className={`badge test-${result.status}`}>
+                  <Badge tone={RESULT_TONES[result.status]}>
                     {result.status}
-                  </span>
+                  </Badge>
                 )}
               </div>
               {failureReason && (
-                <div className={`test-case-reason test-${result?.status}`}>
-                  <strong>Reason</strong>
+                <div
+                  className={`-mt-2 mb-5 rounded border-l-3 px-3 py-2.5 text-[13px] ${
+                    result?.status === "failed"
+                      ? "border-danger bg-danger/10"
+                      : "border-warning bg-warning/10"
+                  }`}
+                >
+                  <strong className="mb-1 block">Reason</strong>
                   <p>{failureReason}</p>
                 </div>
               )}
               {testCase.preconditions && (
-                <div className="test-case-preconditions">
-                  <h4>Preconditions</h4>
+                <div className="mb-5">
+                  <h4 className="mb-2.5 text-sm font-bold">Preconditions</h4>
                   <p>{testCase.preconditions}</p>
                 </div>
               )}
-              <h4>Test steps</h4>
-              <ol className="test-step-list">
+              <h4 className="mb-2.5 text-sm font-bold">Test steps</h4>
+              <ol className="list-decimal space-y-2.5 pl-7">
                 {testCase.steps.map((step, index) => (
-                  <li key={index}>
+                  <li key={index} className="pl-1.5">
                     <p>{step.action}</p>
                     {step.expectation && (
-                      <div className="test-step-expectation">
-                        <strong>Expected</strong>
+                      <div className="mt-1.5 rounded border-l-3 border-line bg-muted/8 px-2.5 py-2 text-[13px]">
+                        <strong className="mb-0.5 block text-muted">
+                          Expected
+                        </strong>
                         <p>{step.expectation}</p>
                       </div>
                     )}
@@ -192,11 +302,11 @@ export function TestPlanView({ testPlan }: { testPlan: TestPlan }) {
         })}
       </ol>
       {testPlan.summary && (
-        <div className="test-plan-summary">
-          <h4>Summary</h4>
+        <div className="mt-6">
+          <h4 className="mb-2.5 text-sm font-bold">Summary</h4>
           <p>{testPlan.summary}</p>
         </div>
       )}
-    </div>
+    </Panel>
   );
 }

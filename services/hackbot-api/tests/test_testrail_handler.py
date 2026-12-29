@@ -14,6 +14,7 @@ def _ctx():
         agent="test-agent",
         download_artifact=download,
         hackbot_client=object(),
+        phabricator_client=object(),
     )
 
 
@@ -73,6 +74,7 @@ _STATUSES = [
 class _FakeClient:
     def __init__(self, responses=None):
         self.calls = []
+        self.closed = False
         self._responses = list(
             responses
             or [
@@ -87,6 +89,12 @@ class _FakeClient:
                 [{"id": 401}, {"id": 402}],
             ]
         )
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
 
     def _next(self):
         value = self._responses.pop(0)
@@ -148,6 +156,7 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
         "case_ids": [101, 102],
         "run_id": 301,
     }
+    assert client.closed
 
     assert client.calls[0] == ("get_case_types",)
     assert client.calls[1] == ("get_templates",)
@@ -162,6 +171,7 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
         "type_id": 6,
         "template_id": 2,
         "labels": ["AI Generated"],
+        "custom_fields": {"custom_automation_status": 1},
         "preconditions": "A PDF is available.",
         "steps": [
             testrail_models.CaseStep(content="Open the PDF", expected=""),
@@ -199,6 +209,24 @@ async def test_submit_test_plan_creates_suite_section_and_cases(monkeypatch):
             ),
         ],
     )
+
+
+async def test_submit_test_plan_uses_the_agents_run_name_and_description(
+    monkeypatch,
+):
+    client = _FakeClient()
+    monkeypatch.setattr(testrail_handler, "_client", lambda: client)
+    plan = {
+        **_plan(),
+        "run_name": "[Hackbot] Run Results - Firefox Beta 163.0b6",
+        "run_description": "Tested on Firefox Beta 163.0b6",
+    }
+
+    result = await testrail_handler.SubmitTestPlanHandler().apply(plan, _ctx())
+
+    assert result.status == "applied"
+    assert client.calls[7][1]["name"] == "[Hackbot] Run Results - Firefox Beta 163.0b6"
+    assert client.calls[7][1]["description"] == "Tested on Firefox Beta 163.0b6"
 
 
 async def test_submit_test_plan_requires_execution_results(monkeypatch):
@@ -267,6 +295,7 @@ async def test_submit_test_plan_fails_when_the_run_cannot_be_created(monkeypatch
 
     assert result.status == "failed"
     assert result.error == "TestRail rejected the run"
+    assert client.closed
 
 
 async def test_submit_test_plan_reports_api_failure(monkeypatch):
@@ -277,6 +306,7 @@ async def test_submit_test_plan_reports_api_failure(monkeypatch):
 
     assert result.status == "failed"
     assert result.error == "TestRail is unavailable"
+    assert client.closed
 
 
 async def test_submit_test_plan_requires_feature(monkeypatch):
@@ -351,6 +381,18 @@ async def test_resolve_template_id_requires_steps_template():
         assert str(exc) == 'TestRail has no template named "Test Case (Steps)"'
     else:
         raise AssertionError("missing Test Case (Steps) template did not fail")
+
+
+async def test_submit_test_plan_reports_missing_configuration(monkeypatch):
+    def missing_configuration():
+        raise RuntimeError("TESTRAIL_API_KEY is not set")
+
+    monkeypatch.setattr(testrail_handler, "_client", missing_configuration)
+
+    result = await testrail_handler.SubmitTestPlanHandler().apply(_plan(), _ctx())
+
+    assert result.status == "failed"
+    assert result.error == "TESTRAIL_API_KEY is not set"
 
 
 def test_submit_test_plan_handler_is_registered():

@@ -3,7 +3,13 @@ from enum import Enum
 from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 
 class RunStatus(str, Enum):
@@ -35,10 +41,60 @@ class IdentityProvider(str, Enum):
     slack = "slack"
 
 
+class Identity(BaseModel):
+    """A person on an identity provider, as sent in the `Hackbot-Requester` header.
+
+    `id` is their stable ID there. The others are what the provider reports
+    about them, when the caller has it.
+    """
+
+    provider: IdentityProvider
+    id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    nick: str | None = None
+    name: str | None = None
+    email: str | None = None
+
+
+class FeedbackRating(str, Enum):
+    helpful = "helpful"
+    not_helpful = "not_helpful"
+
+
+class FeedbackRequest(BaseModel):
+    """A person's feedback on a run, or on one of its actions."""
+
+    run_id: UUID
+    action_id: int | None = None
+    identity: Identity
+
+
+class RatingRequest(FeedbackRequest):
+    rating: FeedbackRating
+
+
+class CommentRequest(FeedbackRequest):
+    text: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
+    ) = None
+    categories: list[str] = []
+
+    @model_validator(mode="after")
+    def _require_text_or_categories(self) -> CommentRequest:
+        if not self.text and not self.categories:
+            raise ValueError("provide text or at least one category")
+        return self
+
+
 class AgentInputs(BaseModel):
     """Run-level inputs shared by every agent."""
 
     require_review: bool = False
+    # Where the run executes: one of the runners in the agent's [deploy] table
+    # (hackbot.toml). Every agent has "default"; the others, like "android",
+    # offer what it can't. Same rule as runner names there.
+    runner: str = Field(
+        default="default", pattern=r"^[a-z](-?[a-z0-9])*$", max_length=20
+    )
 
 
 class ArtifactRef(BaseModel):
@@ -134,13 +190,17 @@ class BugFixInputs(AgentInputs):
     # Set only by a Bugzilla flag.needinfo webhook. Its presence selects the
     # follow-up mode and lets the API clear that exact flag after the response.
     bugzilla_needinfo_flag_id: Annotated[int | None, Field(gt=0)] = None
+    # Set only by a Slack mention: the thread it was written in. The comment
+    # is then the mention and the messages of that thread.
+    slack_channel: str | None = None
+    slack_thread_ts: str | None = None
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None
 
     @model_validator(mode="after")
     def _validate_mode(self) -> BugFixInputs:
-        """Require exactly one coherent normal, Phabricator, or Bugzilla mode."""
+        """Require exactly one coherent normal, Phabricator, Bugzilla, or Slack mode."""
         if self.bugzilla_needinfo_flag_id is not None:
             if self.revision_id is not None:
                 raise ValueError(
@@ -153,8 +213,14 @@ class BugFixInputs(AgentInputs):
         elif self.revision_id is not None:
             if not self.comment:
                 raise ValueError("comment is required when revision_id is set")
+        elif self.slack_thread_ts is not None:
+            if not self.comment:
+                raise ValueError("comment is required when slack_thread_ts is set")
         elif self.comment is not None:
-            raise ValueError("comment requires revision_id")
+            raise ValueError(
+                "comment requires revision_id, bugzilla_needinfo_flag_id or "
+                "slack_thread_ts"
+            )
         return self
 
 
@@ -256,6 +322,13 @@ class GeckoTriageInputs(AgentInputs):
     effort: str | None = None
 
 
+class PerfFixScoutInputs(AgentInputs):
+    bug_id: int
+    model: str | None = None
+    max_turns: int | None = None
+    effort: str | None = None
+
+
 class PerfTriageInputs(AgentInputs):
     bug_id: int
     model: str | None = None
@@ -267,6 +340,7 @@ class TestPlanGeneratorInputs(AgentInputs):
     feature_name: str
     feature_description: str
     test_scope: str
+    channel: Literal["nightly", "beta", "release", "esr"] = "nightly"
     model: str | None = None
     max_turns: int | None = None
     effort: str | None = None

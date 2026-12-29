@@ -8,19 +8,21 @@ saying so instead of paying for agent turns.
 """
 
 import asyncio
+import functools
 import json
 import logging
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import requests
 from autowebcompat_tools.inputs import AutoWebcompatInput, BugIdInput
 from claude_agent_sdk.types import McpStdioServerConfig
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import CallToolResult
 
 from .result import EtpInvestigationResult
 
@@ -156,8 +158,12 @@ def first_url(text: str) -> str | None:
     return match.group(0).rstrip(".,;:!?") if match else None
 
 
-def bug_url(bug_id: int) -> str | None:
-    """The bug's URL field, or None if it is empty, private or unreadable."""
+@functools.cache
+def bug_fields(bug_id: int) -> dict[str, Any]:
+    """The bug's url and summary fields; empty if the bug is private or unreadable.
+
+    Cached, so the preflight and `ETP=auto` share one request.
+    """
     try:
         response = requests.get(
             BUGZILLA_BUG_URL.format(bug_id),
@@ -168,11 +174,22 @@ def bug_url(bug_id: int) -> str | None:
         bugs = response.json().get("bugs") or []
     except requests.RequestException, ValueError, AttributeError:
         logger.exception("[preflight] could not read bug %s", bug_id)
-        return None
-    url = bugs[0].get("url") if bugs else None
+        return {}
+    return bugs[0] if bugs and isinstance(bugs[0], dict) else {}
+
+
+def bug_url(bug_id: int) -> str | None:
+    """The bug's URL field, or None if it is empty, private or unreadable."""
+    url = bug_fields(bug_id).get("url")
     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
         return None
     return url.strip()
+
+
+def bug_summary(bug_id: int) -> str | None:
+    """The bug's summary, or None if the bug is private or unreadable."""
+    summary = bug_fields(bug_id).get("summary")
+    return summary if isinstance(summary, str) else None
 
 
 def target_url(input_data: AutoWebcompatInput) -> str | None:
@@ -189,13 +206,13 @@ def error_page(document_uri: str) -> str | None:
     return match.group(1) if match else ""
 
 
-def tool_text(result) -> str:
+def tool_text(result: CallToolResult) -> str:
     return "\n".join(
         getattr(item, "text", "") for item in result.content if hasattr(item, "text")
     )
 
 
-def script_value(text: str):
+def script_value(text: str) -> Any:
     """The JSON value evaluate_script returned, from its response text."""
     match = re.search(r"```json\n(.*)\n```", text, re.DOTALL)
     if not match:
@@ -308,10 +325,9 @@ async def preflight(
     return EtpInvestigationResult(
         summary=summary,
         failure_reason=page.failure_reason,
-        broken_in_standard=None,
-        broken_in_strict=None,
-        broken_with_easyprivacy=None,
-        broken_with_easylist=None,
+        broken_in_baseline=None,
+        broken_in_target=None,
+        broken_without_lists=None,
         culprit_prefs=[],
         blocked_resources=[],
         proposed_exceptions=[],
@@ -319,5 +335,5 @@ async def preflight(
         severity=None,
         priority=None,
         steps=f"1. Load {url} in Firefox.",
-        screenshot_standard=page.screenshot,
+        screenshot_baseline=page.screenshot,
     )

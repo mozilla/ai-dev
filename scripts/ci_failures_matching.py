@@ -19,14 +19,18 @@ logger = getLogger(__name__)
 CI_FAILURES_DB = "data/ci_failures.json"
 db.register(
     CI_FAILURES_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_ci_failures.latest/artifacts/public/ci_failures.json.zst"
+    ),
     1,
 )
 
 TRY_PUSHES_DB = "data/try_pushes.json"
 db.register(
     TRY_PUSHES_DB,
-    "https://community-tc.services.mozilla.com/api/index/v1/task/project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst",
+    utils.lazy_index_url(
+        "project.bugbug.data_try_pushes.latest/artifacts/public/try_pushes.json.zst"
+    ),
     1,
 )
 
@@ -256,7 +260,7 @@ def main() -> None:
         all_try_pushes = executor.map(
             match_try_pushes, (push["failure_commits"][-1] for push in pushes)
         )
-        matches = list(zip(pushes, all_try_pushes))
+        matches = list(zip(pushes, all_try_pushes, strict=True))
 
     matched_pairs = {
         (

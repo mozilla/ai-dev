@@ -4,7 +4,6 @@ import logging
 import os
 
 import pytest
-from google.auth.exceptions import GoogleAuthError
 from hackbot_runtime import wif
 from hackbot_runtime.providers import ProviderError
 
@@ -148,26 +147,22 @@ def test_configure_defaults_token_path_when_unset(monkeypatch, caplog, config):
     [wif.AnthropicWifSettings, wif.WandbWifSettings],
     ids=["anthropic", "wandb"],
 )
-def test_configure_refuses_when_shadowing_api_key_set(
-    monkeypatch, tmp_path, caplog, config
-):
+def test_configure_refuses_when_shadowing_api_key_set(monkeypatch, tmp_path, config):
     _enable(monkeypatch, config)
-    monkeypatch.setenv(config.token_file_env, str(tmp_path / "identity-token"))
+    token_file = tmp_path / "identity-token"
+    monkeypatch.setenv(config.token_file_env, str(token_file))
     monkeypatch.setenv(_API_KEY_ENVS[config.provider_id], "sk-leftover")
     monkeypatch.setattr(wif, "fetch_gcp_identity_token", lambda *a, **k: "tok")
 
     with (
-        caplog.at_level(logging.ERROR, logger=wif.log.name),
+        pytest.raises(ProviderError, match=config.name),
         wif.configure(config.from_env()),
     ):
-        pass
+        pytest.fail("configure() should refuse before entering the context")
 
-    # A key set alongside federation is flagged as an error and left untouched.
-    assert any(
-        rec.levelno == logging.ERROR and config.name in rec.message
-        for rec in caplog.records
-    )
+    # The key is left untouched and no token is written.
     assert os.environ[_API_KEY_ENVS[config.provider_id]] == "sk-leftover"
+    assert not token_file.exists()
 
 
 def test_openai_configure_warns_but_proceeds_with_api_key(
@@ -209,40 +204,6 @@ def test_openai_audience_override(monkeypatch, tmp_path):
     with wif.configure(wif.OpenAIWifSettings.from_env()):
         pass
     assert seen["audience"] == "https://custom.example/aud"
-
-
-def test_fetch_uses_google_auth_with_audience(monkeypatch):
-    captured = {}
-
-    def _fake_fetch(request, audience):
-        captured["request"] = request
-        captured["audience"] = audience
-        return "signed.jwt.value"
-
-    monkeypatch.setattr(wif.google.oauth2.id_token, "fetch_id_token", _fake_fetch)
-
-    token = wif.fetch_gcp_identity_token("https://aud.example")
-
-    assert token == "signed.jwt.value"
-    assert captured["audience"] == "https://aud.example"
-    assert captured["request"] is not None
-
-
-def test_fetch_wraps_google_auth_error(monkeypatch):
-    def _raise(*_a, **_k):
-        raise GoogleAuthError("metadata server unreachable")
-
-    monkeypatch.setattr(wif.google.oauth2.id_token, "fetch_id_token", _raise)
-    with pytest.raises(ProviderError, match="Failed to fetch a Google identity token"):
-        wif.fetch_gcp_identity_token("https://aud.example")
-
-
-def test_fetch_rejects_empty(monkeypatch):
-    monkeypatch.setattr(
-        wif.google.oauth2.id_token, "fetch_id_token", lambda *a, **k: ""
-    )
-    with pytest.raises(ProviderError, match="empty identity token"):
-        wif.fetch_gcp_identity_token("https://aud.example")
 
 
 @pytest.mark.parametrize(

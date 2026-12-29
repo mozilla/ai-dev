@@ -81,7 +81,6 @@ class ReproductionResult(BaseModel):
             Literal["not_reproducible"]
             | Literal["not_web_platform"]
             | Literal["not_firefox_specific"]
-            | Literal["unsupported_android"]
             | Literal["unsupported_ios"]
             | Literal["unsupported_desktop_os"]
             | Literal["blocked"]
@@ -90,6 +89,7 @@ class ReproductionResult(BaseModel):
             | Literal["login"]
             | Literal["down"]
             | Literal["headless"]
+            | Literal["failed_emulator"]
             | Literal["other"]
             | None
         ),
@@ -100,7 +100,6 @@ class ReproductionResult(BaseModel):
           * not_web_platform - When the issue is not related to the the web content itself. This covers reports that don't refer
           to site breakage (e.g. issues with the Firefox UI or product features such as reader mode)
           * not_firefox_specific - When report behavior reproduces in both Firefox and Chrome
-          * unsupported_android - When the report is specific to Android and you're unable to reproduce despite best efforts
           * unsupported_ios - When the report is specific to iOS
           * unsupported_desktop_os - When the report is specific to a desktop OS that isn't available in current environment,
           (e.g. macOS) and you're unable to reproduce despite best efforts
@@ -110,6 +109,7 @@ class ReproductionResult(BaseModel):
           * login - When reproducing the issue requires completing a login flow
           * down - When the site down or unavailable in a way that is unrelated to the issue report
           * headless - When there is an evidence that the issue isn't reproducible due to the headless environment
+          * failed_emulator - When the Android emulator keeps failing, even after restarting it, so the steps could not be completed
           * other - When the issue could not be reproduced for some other reason (briefly state the reason in the summary)
 """
         ),

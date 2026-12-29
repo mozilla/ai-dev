@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from hackbot_client import HackbotClient
+from phabricator_client import PhabricatorClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,7 @@ from app.auth import require_push_auth
 from app.database.connection import get_db
 from app.database.models import Run
 from app.hackbot_client import get_hackbot_client
+from app.phabricator_client import get_phabricator_client
 from app.routers.runs import finalize_run
 
 log = logging.getLogger(__name__)
@@ -102,6 +104,43 @@ async def agent_run_finished(
         log.warning("agent-run-finished event missing execution name: %s", event)
         return
 
+    await _finalize_execution(db, execution_name)
+
+
+def _job_name_from_batch_notification(body: dict) -> str | None:
+    """Cloud Batch adapter: the job's name, from a state-change notification.
+
+    Batch sends it in the message's attributes (``JobName``, ``NewJobState``,
+    ...), the data being a sentence for humans. The name uses the project
+    number where the run stored the project id, which the suffix match on the
+    job id in ``_find_run_for_execution`` absorbs.
+    """
+    match body:
+        case {"message": {"attributes": {"JobName": str(job_name)}}}:
+            return job_name
+        case _:
+            return None
+
+
+@router.post("/batch-job-state-changed", status_code=204)
+async def batch_job_state_changed(
+    request: Request, db: Annotated[AsyncSession, Depends(get_db)]
+) -> None:
+    """Ingress for a Cloud Batch run's job changing state.
+
+    Fed by the ``JOB_STATE_CHANGED`` notifications of every runner's job, for
+    every state (queued, running, ...): ``finalize_run`` re-queries the job and
+    only finalizes a terminal one, moving a started one to running.
+    """
+    job_name = _job_name_from_batch_notification(await request.json())
+    if not job_name:
+        log.warning("batch-job-state-changed notification missing JobName")
+        return
+
+    await _finalize_execution(db, job_name)
+
+
+async def _finalize_execution(db: AsyncSession, execution_name: str) -> None:
     run = await _find_run_for_execution(db, execution_name)
     if run is None:
         log.warning("No run found for execution %s", execution_name)
@@ -118,11 +157,12 @@ async def apply_run_actions(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     hackbot_client: Annotated[HackbotClient, Depends(get_hackbot_client)],
+    phabricator_client: Annotated[PhabricatorClient, Depends(get_phabricator_client)],
 ) -> None:
     """Consumer of `run.completed`: record the run's actions, auto-apply if opted in.
 
     Named for what it does, not the event it consumes. The subscription feeding
-    this route is filtered to succeeded runs (see deploy-events.sh).
+    this route is filtered to succeeded runs (webservices-infra, events.tf).
     """
     body = await request.json()
     event = _decode_pubsub_push_body(body)
@@ -136,4 +176,4 @@ async def apply_run_actions(
         log.warning("No run found for run_id %s", run_id)
         return
 
-    await on_run_completed(db, run, hackbot_client)
+    await on_run_completed(db, run, hackbot_client, phabricator_client)

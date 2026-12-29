@@ -1,15 +1,18 @@
 # syntax=docker/dockerfile:1
 
+# The build stages keep the repository's layout: the docs pages are built from
+# docs/hackbot/.
 FROM node:26-slim AS deps
-WORKDIR /app
+WORKDIR /app/services/hackbot-ui
 COPY services/hackbot-ui/package.json services/hackbot-ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # Not slim: sentry-cli (used by the Sentry build plugin to upload source maps)
 # verifies TLS against the system CA store, which the slim image doesn't ship.
 FROM node:26 AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+WORKDIR /app/services/hackbot-ui
+COPY --from=deps /app/services/hackbot-ui/node_modules ./node_modules
+COPY docs/hackbot/ /app/docs/hackbot/
 COPY services/hackbot-ui/ .
 
 ARG SENTRY_DSN
@@ -39,11 +42,12 @@ ENV HOSTNAME=0.0.0.0
 
 RUN useradd --create-home --shell /bin/bash app
 
-# Next.js standalone output bundles only the files needed to run the server.
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+# Next.js standalone output bundles only the files needed to run the server, at
+# their paths in the repository.
+COPY --from=builder /app/services/hackbot-ui/.next/standalone ./
+COPY --from=builder /app/services/hackbot-ui/public ./services/hackbot-ui/public
+COPY --from=builder /app/services/hackbot-ui/.next/static ./services/hackbot-ui/.next/static
 
 USER app
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["node", "services/hackbot-ui/server.js"]
