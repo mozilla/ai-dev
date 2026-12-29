@@ -577,6 +577,27 @@ async def test_submit_patch_conduit_error_fails(monkeypatch):
     assert "ERR-CONDUIT-CORE" in result.error
 
 
+async def test_submit_patch_creates_nothing_if_the_agent_lookup_fails(monkeypatch):
+    fake, calls = _fake_conduit({})
+    monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)
+    monkeypatch.setattr(
+        phabricator_handler, "_repository_phid", AsyncMock(return_value="PHID-REPO-1")
+    )
+    monkeypatch.setattr(
+        phabricator_handler,
+        "get_agent",
+        AsyncMock(side_effect=RuntimeError("registry unreachable")),
+    )
+
+    result = await phabricator_handler.SubmitPatchHandler().apply(
+        {"bug_id": 1, "title": "x"}, _ctx()
+    )
+
+    assert result.status == "failed"
+    assert "registry unreachable" in result.error
+    assert "differential.creatediff" not in [method for method, _ in calls]
+
+
 async def test_add_comment_posts_comment_transaction(monkeypatch):
     fake, calls = _fake_conduit({"differential.revision.edit": {"object": {"id": 42}}})
     monkeypatch.setattr(PhabricatorClient, "conduit_request", fake)

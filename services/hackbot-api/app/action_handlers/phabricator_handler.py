@@ -383,8 +383,9 @@ class SubmitPatchHandler:
 
         client = ctx.phabricator_client
         try:
-            # Resolve reviewers first, so an unknown name fails before anything
-            # is created on Phabricator.
+            # Look up the agent and the reviewers first, so a failure or an unknown
+            # name comes before anything is created on Phabricator.
+            spec = await get_agent(ctx.agent)
             reviewer_phids = (
                 await _reviewer_phids(client, reviewers) if reviewers else []
             )
@@ -404,7 +405,6 @@ class SubmitPatchHandler:
                 {"type": "title", "value": title},
                 {"type": "bugzilla.bug-id", "value": str(bug_id)},
             ]
-            spec = await get_agent(ctx.agent)
             if spec is None or not spec.submit_patches_for_review:
                 transactions.append({"type": "plan-changes", "value": True})
             if summary:
