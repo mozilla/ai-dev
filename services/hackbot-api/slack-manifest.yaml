@@ -48,6 +48,9 @@ oauth_config:
       - incoming-webhook
   pkce_enabled: false
 settings:
+  # The request URLs below are for production. For the other environments, use:
+  #   Staging: https://api.hackbot.allizom.org/webhooks/slack
+  #   Development: https://api.hackbot-dev.allizom.org/webhooks/slack
   event_subscriptions:
     request_url: https://hackbot-api.moz.tools/webhooks/slack
     bot_events:
