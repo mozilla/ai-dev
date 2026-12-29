@@ -1,0 +1,62 @@
+display_information:
+  name: Hackbot
+  description: Mozilla's platform for AI agents that support the development workflows
+  long_description: |-
+    Hackbot is Mozilla's home for AI agents that help with engineering work.
+
+    Each agent handles one kind of task. When an agent is started, by you, by an event in Bugzilla or Phabricator, or from Slack, Hackbot runs it in a secure, isolated environment. The agent can use real Mozilla tools such as Bugzilla, Phabricator, and Try server. When it's done, it reports back with what it found and any changes it proposes.
+
+    For example, Hackbot agents can:
+    • Look into a bug and propose a fix
+    • Repair a broken build or a failing test
+    • Write a test plan for a feature
+    • Triage incoming frontend bugs
+    • Reproduce a broken-site report and figure out why the site breaks
+
+    New agents are added all the time, built by teams across Mozilla for their own workflows.
+
+
+    The Slack app brings Hackbot to where you already work, so you can follow agent runs and see results in Slack.
+
+    Questions, ideas, or a workflow you'd like an agent to take on? Ask in #hackbot.
+  background_color: "#2C2D30"
+features:
+  bot_user:
+    display_name: Hackbot
+    always_online: false
+  agent_view:
+    suggested_prompts: []
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - assistant:write
+      - channels:history
+      - chat:write
+      - chat:write.public
+      - code_channels:manage
+      - groups:history
+      - im:history
+      - incoming-webhook
+      - mpim:history
+      - reactions:read
+      - reactions:write
+      - users:read
+      - users:read.email
+    # Slack requires optional scopes to be listed under `bot` as well.
+    bot_optional:
+      - incoming-webhook
+  pkce_enabled: false
+settings:
+  event_subscriptions:
+    request_url: https://hackbot-api.moz.tools/webhooks/slack
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: true
+    request_url: https://hackbot-api.moz.tools/webhooks/slack
+  org_deploy_enabled: true
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+  app_level_token_rotation_enabled: false
+  is_mcp_enabled: true
