@@ -119,7 +119,8 @@ class ProposedShim(BaseModel):
             description="""`opt_in_placeholder` if the shim replaces the blocked widget
         with a placeholder that unblocks the resources when the user clicks it (like
         the Facebook SDK or Instagram/TikTok embed shims). `stub` if a stand-in script
-        that defines the API the page expects is enough to fix the breakage while the
+        that defines the API the page expects, or an empty file or pixel that answers
+        a `fetch`/XHR or image probe, is enough to fix the breakage while the
         resources stay blocked."""
         ),
     ]
@@ -136,9 +137,10 @@ class ProposedShim(BaseModel):
         Field(
             min_length=1,
             description=(
-                "Match patterns for the blocked script(s) the shim replaces, as "
+                "Match patterns for the blocked request(s) the shim replaces, as "
                 "narrow as the evidence allows, e.g. "
-                "`https://platform.instagram.com/*/embeds.js`."
+                "`https://platform.instagram.com/*/embeds.js`, or "
+                "`*://ads.example.com/?_=*` for a probe with a cache buster."
             ),
         ),
     ]
@@ -158,9 +160,12 @@ class ProposedShim(BaseModel):
         str,
         Field(
             description=(
-                "What the shim script must do: for a placeholder, where it appears, "
+                "What the shim must do: for a placeholder, where it appears, "
                 "what it shows and what the click does; for a stub, which globals "
-                "and functions it must define and what they return."
+                "and functions it must define and what they return; for a stub that "
+                "answers a probe, the request type (`xmlhttprequest` for "
+                "`fetch`/XHR, `image` or `script`), what the page checks and "
+                "what to answer with (e.g. an empty file or a tracking pixel)."
             ),
         ),
     ]
@@ -290,7 +295,8 @@ class EtpFindings(BaseModel):
           the exceptions that work around it; they are only added if a reviewer opts
           in. If a shim can also satisfy the detection while the resources stay
           blocked (a stub that defines what the detection script checks, e.g. the ad
-          library's globals, or a placeholder in place of the ad), propose it too
+          library's globals, or answers its `fetch` or image probe, or a placeholder
+          in place of the ad), propose it too
           * blocked_captcha - Access to the site was blocked by a captcha
           * blocked_geo - Access to the site was blocked based on location
           * blocked - Access to the site was blocked for some other reason
