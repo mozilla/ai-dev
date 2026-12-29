@@ -629,3 +629,38 @@ class TestAppMention:
             identity=Identity(provider=IdentityProvider.slack, id="U0ASKER"),
         )
         assert say.await_args.kwargs["thread_ts"] == "1700000000.000100"
+
+    async def test_a_mention_that_is_only_a_number_names_the_bug(self):
+        hackbot_client = AsyncMock()
+        hackbot_client.trigger_run.return_value = TriggeredRun(
+            run_id=RUN_ID, agent="bug-fix", status=RunStatus.pending, is_new=True
+        )
+        client = AsyncMock(spec=AsyncWebClient)
+        client.conversations_replies.return_value = _pages(
+            {
+                "messages": [
+                    {
+                        "ts": "1700000000.000100",
+                        "user": "U0ASKER",
+                        "text": "<@U0HACKBOT> 1855526",
+                    }
+                ]
+            }
+        )
+
+        await app_mention_callback(
+            event={
+                "type": "app_mention",
+                "user": "U0ASKER",
+                "text": "<@U0HACKBOT> 1855526",
+                "ts": "1700000000.000100",
+                "channel": "C0TRIAGE",
+                "event_ts": "1700000000.000100",
+            },
+            client=client,
+            context=AsyncBoltContext({"hackbot_client": hackbot_client}),
+            say=AsyncMock(spec=AsyncSay),
+            logger=test_logger,
+        )
+
+        assert hackbot_client.trigger_run.await_args.args[1]["bug_id"] == 1855526

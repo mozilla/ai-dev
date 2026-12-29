@@ -15,6 +15,8 @@ from app.config import settings
 _BUG_ID = re.compile(
     r"(?:\bbug\s*#?|show_bug\.cgi\?id=|bugzil\.la/)(\d+)", re.IGNORECASE
 )
+# A mention that is nothing but a number, as in an answer to "which bug?".
+_ONLY_BUG_ID = re.compile(r"(?:\s*<@\w+>)+\s*#?(\d+)\s*")
 
 
 class AppMentionEvent(BaseModel):
@@ -42,8 +44,14 @@ async def _thread_messages(
     return messages
 
 
-def _latest_bug_id(messages: list[dict]) -> int | None:
-    """The bug the thread names last, as ``bug 123`` or a Bugzilla link."""
+def _bug_id(event: AppMentionEvent, messages: list[dict]) -> int | None:
+    """The bug a mention is about: its own number, or the last one its thread names.
+
+    The thread names a bug as ``bug 123`` or a Bugzilla link.
+    """
+    only_bug_id = _ONLY_BUG_ID.fullmatch(event.text)
+    if only_bug_id:
+        return int(only_bug_id[1])
     for message in reversed(messages):
         bug_ids = _BUG_ID.findall(message.get("text", ""))
         if bug_ids:
@@ -98,10 +106,11 @@ async def app_mention_callback(
 
     thread_ts = event.thread_ts or event.ts
     messages = await _thread_messages(client, event.channel, thread_ts)
-    bug_id = _latest_bug_id(messages)
+    bug_id = _bug_id(event, messages)
     if bug_id is None:
         await say(
-            text="Please give me a bug ID or a Bugzilla link.", thread_ts=thread_ts
+            text="Please mention me again with the bug number or a Bugzilla link.",
+            thread_ts=thread_ts,
         )
         return
 
