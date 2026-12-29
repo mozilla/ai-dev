@@ -1,0 +1,30 @@
+[project]
+name = "bugbug-model-fenixcomponent"
+dynamic = ["version"]
+description = "bugbug's fenixcomponent model"
+license = "MPL-2.0"
+requires-python = ">=3.14"
+# Not published: models ship in the bugbug images.
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "bugbug",
+    "bugbug-model-component",
+]
+
+[project.entry-points."bugbug.models"]
+fenixcomponent = "bugbug_models.fenixcomponent:FenixComponentModel"
+
+[tool.uv.sources]
+bugbug = { workspace = true }
+bugbug-model-component = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "../../libs/bugbug/VERSION"
+pattern = "(?P<version>.+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["bugbug_models"]

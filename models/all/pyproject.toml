@@ -1,0 +1,96 @@
+[project]
+name = "bugbug-models"
+dynamic = ["version"]
+description = "All of bugbug's models"
+license = "MPL-2.0"
+requires-python = ">=3.14"
+# Not published: models ship in the bugbug images.
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "bugbug-model-accessibility",
+    "bugbug-model-annotate-ignore",
+    "bugbug-model-assignee",
+    "bugbug-model-backout",
+    "bugbug-model-browsername",
+    "bugbug-model-bugtype",
+    "bugbug-model-component",
+    "bugbug-model-component-specific",
+    "bugbug-model-defect",
+    "bugbug-model-defect-enhancement-task",
+    "bugbug-model-devdocneeded",
+    "bugbug-model-fenixcomponent",
+    "bugbug-model-fixtime",
+    "bugbug-model-invalid-compatibility-report",
+    "bugbug-model-needsdiagnosis",
+    "bugbug-model-perf-regression-predictor",
+    "bugbug-model-performancebug",
+    "bugbug-model-qaneeded",
+    "bugbug-model-rcatype",
+    "bugbug-model-regression",
+    "bugbug-model-regressionrange",
+    "bugbug-model-regressor",
+    "bugbug-model-severity",
+    "bugbug-model-spambug",
+    "bugbug-model-stepstoreproduce",
+    "bugbug-model-testconfigdimensions",
+    "bugbug-model-testconfigselect",
+    "bugbug-model-testfailure",
+    "bugbug-model-testselect",
+    "bugbug-model-tracking",
+    "bugbug-model-uplift",
+    "bugbug-model-worksforme",
+]
+
+[project.optional-dependencies]
+# PyTorch and Transformers, for the models using them.
+nn = [
+    "bugbug-model-component[nn]",
+    "bugbug-model-perf-regression-predictor[nn]",
+    "bugbug-model-performancebug[nn]",
+]
+
+[tool.uv.sources]
+bugbug-model-accessibility = { workspace = true }
+bugbug-model-annotate-ignore = { workspace = true }
+bugbug-model-assignee = { workspace = true }
+bugbug-model-backout = { workspace = true }
+bugbug-model-browsername = { workspace = true }
+bugbug-model-bugtype = { workspace = true }
+bugbug-model-component = { workspace = true }
+bugbug-model-component-specific = { workspace = true }
+bugbug-model-defect = { workspace = true }
+bugbug-model-defect-enhancement-task = { workspace = true }
+bugbug-model-devdocneeded = { workspace = true }
+bugbug-model-fenixcomponent = { workspace = true }
+bugbug-model-fixtime = { workspace = true }
+bugbug-model-invalid-compatibility-report = { workspace = true }
+bugbug-model-needsdiagnosis = { workspace = true }
+bugbug-model-perf-regression-predictor = { workspace = true }
+bugbug-model-performancebug = { workspace = true }
+bugbug-model-qaneeded = { workspace = true }
+bugbug-model-rcatype = { workspace = true }
+bugbug-model-regression = { workspace = true }
+bugbug-model-regressionrange = { workspace = true }
+bugbug-model-regressor = { workspace = true }
+bugbug-model-severity = { workspace = true }
+bugbug-model-spambug = { workspace = true }
+bugbug-model-stepstoreproduce = { workspace = true }
+bugbug-model-testconfigdimensions = { workspace = true }
+bugbug-model-testconfigselect = { workspace = true }
+bugbug-model-testfailure = { workspace = true }
+bugbug-model-testselect = { workspace = true }
+bugbug-model-tracking = { workspace = true }
+bugbug-model-uplift = { workspace = true }
+bugbug-model-worksforme = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "../../libs/bugbug/VERSION"
+pattern = "(?P<version>.+)"
+
+[tool.hatch.build.targets.wheel]
+# Only a list of dependencies, there are no files to ship.
+bypass-selection = true

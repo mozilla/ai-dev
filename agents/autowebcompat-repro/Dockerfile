@@ -11,7 +11,6 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
-    --mount=type=bind,source=VERSION,target=VERSION \
     uv sync --frozen --no-dev --no-install-workspace --package hackbot-agent-autowebcompat-repro
 
 RUN --mount=type=cache,target=/root/.cache/uv \

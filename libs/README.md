@@ -42,6 +42,9 @@ To publish without changing `VERSION`, such as after a failed run, start the wor
 the library's directory name to publish its current version, or `all` to publish every current
 version that isn't on PyPI yet.
 
+The exception is [bugbug](bugbug/): this workflow skips it, and Taskcluster publishes it when a
+version tag is pushed.
+
 ## Adding a library
 
 1. Create `libs/<name>/` with a `VERSION` file and a `pyproject.toml` that reads its version

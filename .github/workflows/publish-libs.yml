@@ -8,6 +8,9 @@
 # on PyPI, so it publishes only what is missing: the first release of each lib,
 # or what a run that failed part way left out.
 #
+# bugbug is left out: Taskcluster publishes it when a version tag is pushed (see
+# .taskcluster.yml).
+#
 # Publishing uses PyPI Trusted Publishing, so no token is stored here. A lib is
 # published only once its PyPI project has a publisher for this repository,
 # this workflow file and the `pypi` environment; for any other lib the upload
@@ -21,6 +24,7 @@ on:
       - master
     paths:
       - libs/*/VERSION
+      - "!libs/bugbug/VERSION"
   workflow_dispatch:
     inputs:
       package:
@@ -49,7 +53,10 @@ jobs:
           INPUT_PACKAGE: ${{ inputs.package }}
         run: |
           if [ "$INPUT_PACKAGE" = "all" ]; then
-            packages=$(printf '%s\n' libs/*/VERSION | cut -d/ -f2)
+            packages=$(printf '%s\n' libs/*/VERSION | cut -d/ -f2 | grep -vx bugbug)
+          elif [ "$INPUT_PACKAGE" = "bugbug" ]; then
+            echo "::error::bugbug is published by Taskcluster when a version tag is pushed"
+            exit 1
           elif [ -n "$INPUT_PACKAGE" ]; then
             if [[ "$INPUT_PACKAGE" == */* || ! -f "libs/$INPUT_PACKAGE/VERSION" ]]; then
               echo "::error::libs/$INPUT_PACKAGE/VERSION does not exist"
@@ -58,7 +65,7 @@ jobs:
             packages="$INPUT_PACKAGE"
           else
             # Deleted VERSION files are left out: a removed lib has nothing to publish.
-            packages=$(git diff --name-only --diff-filter=d "$BEFORE" "$GITHUB_SHA" -- 'libs/*/VERSION' | cut -d/ -f2)
+            packages=$(git diff --name-only --diff-filter=d "$BEFORE" "$GITHUB_SHA" -- 'libs/*/VERSION' ':!libs/bugbug/VERSION' | cut -d/ -f2)
           fi
 
           echo "packages=$(printf '%s\n' $packages | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"

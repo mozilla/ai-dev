@@ -762,7 +762,7 @@ def get_commit_predictions(
 
 
 # The risk bands of the regressor model, from the lowest to the highest (see
-# bugbug.models.regressor.RISK_BAND_SHARES, not imported as it loads the ML
+# bugbug_models.regressor.RISK_BAND_SHARES, not imported as it loads the ML
 # libraries).
 RISK_BANDS = ("l", "a", "h", "v")
 

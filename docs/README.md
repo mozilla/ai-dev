@@ -5,7 +5,7 @@
 
 ## bugbug
 
-- [Regressor model for predicting risky commits](bugbug/models/regressor.md)
-- [Perf Regression Predictor](bugbug/models/perf-regression-predictor.md)
+- [Regressor model for predicting risky commits](../models/regressor/README.md)
+- [Perf Regression Predictor](../models/perf-regression-predictor/README.md)
 - [Performance alerts data pipeline](bugbug/perf-alerts.md)
 - [Performance scheduling simulation](bugbug/perf-scheduling-simulation.md)

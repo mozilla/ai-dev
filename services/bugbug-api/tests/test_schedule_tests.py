@@ -18,8 +18,8 @@ from responses import matchers
 
 import bugbug_http
 from bugbug import test_scheduling
-from bugbug.models import testselect
 from bugbug_http import models
+from bugbug_models import testselect
 
 from .conftest import MOCK_CONFIG_SELECTION_TASKS, MOCK_KNOWN_TASKS, MockModelCache
 

@@ -9,7 +9,6 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
-    --mount=type=bind,source=VERSION,target=VERSION \
     uv sync --frozen --no-dev --no-install-workspace --package hackbot-agent-perf-triage
 
 # The agent's own source enters the image through this bind mount rather than a

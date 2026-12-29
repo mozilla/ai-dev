@@ -24,11 +24,10 @@ from _pytest.monkeypatch import MonkeyPatch
 from rq.exceptions import NoSuchJobError
 from rq.utils import import_attribute
 
-import bugbug.models
-import bugbug.models.testconfigselect
-import bugbug.models.testselect
 import bugbug_http
 import bugbug_http.models
+import bugbug_models.testconfigselect
+import bugbug_models.testselect
 from bugbug import repository, test_scheduling
 from bugbug_http import app
 
@@ -342,9 +341,9 @@ MOCK_CONFIG_SELECTION_TASKS = {
 }
 
 
-def mock_config_select_model() -> bugbug.models.testconfigselect.TestConfigSelectModel:
+def mock_config_select_model() -> bugbug_models.testconfigselect.TestConfigSelectModel:
     """A config selection model predicting 0.5 for a group's first config, 0 for the following ones."""
-    model = bugbug.models.testconfigselect.TestConfigSelectModel()
+    model = bugbug_models.testconfigselect.TestConfigSelectModel()
     model._predict = lambda test_jobs: np.array(  # type: ignore[method-assign]
         [0.0 if test_job["selected"] else 0.5 for test_job in test_jobs]
     )
@@ -359,9 +358,9 @@ class MockModelCache:
         if model_name == bugbug_http.models.CONFIG_SELECTION_MODEL:
             return self.config_select_model
         elif "group" in model_name:
-            return bugbug.models.testselect.TestGroupSelectModel()
+            return bugbug_models.testselect.TestGroupSelectModel()
         else:
-            return bugbug.models.testselect.TestLabelSelectModel()
+            return bugbug_models.testselect.TestLabelSelectModel()
 
 
 @pytest.fixture(autouse=True)
@@ -549,7 +548,7 @@ def mock_schedule_tests_classify(
 
         monkeypatch.setattr(bugbug_http.models, "MODEL_CACHE", MockModelCache())
         monkeypatch.setattr(
-            bugbug.models.testselect.TestSelectModel, "classify", classify
+            bugbug_models.testselect.TestSelectModel, "classify", classify
         )
 
     return do_mock

@@ -3,7 +3,7 @@ repos:
     rev: v3.1.0
     hooks:
       - id: prettier
-        exclude: ^tests/fixtures/
+        exclude: ^libs/bugbug/tests/fixtures/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.21
     hooks:
@@ -20,13 +20,13 @@ repos:
       - id: check-symlinks
       - id: debug-statements
       - id: trailing-whitespace
-        exclude: ^tests/test_repository.py
+        exclude: ^libs/bugbug/tests/test_repository.py
       - id: check-yaml
       - id: mixed-line-ending
       - id: name-tests-test
         args: ["--django"]
       - id: check-json
-        exclude: ^tests/fixtures/
+        exclude: ^libs/bugbug/tests/fixtures/
       - id: check-vcs-permalinks
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
@@ -47,13 +47,24 @@ repos:
     hooks:
       - id: mypy
         name: mypy-bugbug
-        files: ^bugbug/|^scripts/|^tests/
-        entry: mypy bugbug/ scripts/ tests/
+        files: ^libs/bugbug/|^infra/bugbug/
+        entry: mypy libs/bugbug/bugbug/ libs/bugbug/scripts/ libs/bugbug/tests/ infra/bugbug/
         pass_filenames: false
         additional_dependencies:
           - types-pkg_resources==0.1.2
           - types-python-dateutil==2.9.0.20261122
           - types-PyYAML==6.0.12.20261122
+          - types-orjson==3.6.2
+          - types-tabulate==0.10.0.20261006
+          - types-requests==2.33.0.20261030
+      - id: mypy
+        name: mypy-bugbug-models
+        files: ^libs/bugbug/bugbug/|^models/
+        # Each model is a root of the bugbug_models namespace package.
+        entry: bash -c 'MYPYPATH=libs/bugbug:$(echo models/*/ | tr " " ":") mypy --explicit-package-bases models/ "$@"' --
+        pass_filenames: false
+        additional_dependencies:
+          - types-python-dateutil==2.9.0.20261122
           - types-orjson==3.6.2
           - types-tabulate==0.10.0.20261006
           - types-requests==2.33.0.20261030

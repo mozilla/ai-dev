@@ -33,16 +33,16 @@ from bugbug import (
 )
 from bugbug.github import Github
 from bugbug.model import Model
-from bugbug.models import testconfigselect, testselect
-from bugbug.models.perf_regression_predictor import (
-    MODEL_IDENTIFIER as PERF_REGRESSION_PREDICTOR,
-)
 from bugbug.perf.calibration import Calibration, load_calibrations
 from bugbug.perf.commit_risk import get_ignore_reason, score_patch
 from bugbug.perf.datasets import PERF_RISK_CALIBRATION_DB
 from bugbug.utils import get_hgmo_stack_changesets
 from bugbug_http import GIT_TRY_REPOSITORIES
 from bugbug_http.readthrough_cache import ReadthroughTTLCache
+from bugbug_models import testconfigselect, testselect
+from bugbug_models.perf_regression_predictor import (
+    MODEL_IDENTIFIER as PERF_REGRESSION_PREDICTOR,
+)
 
 logging.basicConfig(level=logging.INFO)
 LOGGER = logging.getLogger()

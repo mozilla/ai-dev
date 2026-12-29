@@ -7,7 +7,6 @@ ENV UV_PYTHON_DOWNLOADS=never
 # Install dependencies first
 RUN --mount=type=bind,source=pyproject.toml,target=/tmp/workspace/pyproject.toml \
 	--mount=type=bind,source=uv.lock,target=/tmp/workspace/uv.lock \
-	--mount=type=bind,source=VERSION,target=/tmp/workspace/VERSION \
 	cd /tmp/workspace && uv sync --frozen --no-dev --package bugbug-http-service --no-install-workspace
 
 # Setup http service as package

@@ -1,0 +1,26 @@
+[project]
+name = "bugbug-model-fixtime"
+dynamic = ["version"]
+description = "bugbug's fixtime model"
+license = "MPL-2.0"
+requires-python = ">=3.14"
+# Not published: models ship in the bugbug images.
+classifiers = ["Private :: Do Not Upload"]
+dependencies = ["bugbug"]
+
+[project.entry-points."bugbug.models"]
+fixtime = "bugbug_models.fixtime:FixTimeModel"
+
+[tool.uv.sources]
+bugbug = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "../../libs/bugbug/VERSION"
+pattern = "(?P<version>.+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["bugbug_models"]
