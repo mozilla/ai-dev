@@ -26,6 +26,7 @@
         "groups:history",
         "im:history",
         "incoming-webhook",
+        "mpim:history",
         "reactions:read",
         "reactions:write",
         "users:read",
