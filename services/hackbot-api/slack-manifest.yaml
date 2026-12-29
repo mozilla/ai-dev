@@ -19,7 +19,7 @@ display_information:
     The Slack app brings Hackbot to where you already work, so you can follow agent runs and see results in Slack.
 
     Questions, ideas, or a workflow you'd like an agent to take on? Ask in #hackbot.
-  background_color: "#2C2D30"
+  background_color: "#0E0F11"
 features:
   bot_user:
     display_name: Hackbot
