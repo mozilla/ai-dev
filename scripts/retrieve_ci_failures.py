@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from collections import defaultdict
 from concurrent.futures import ALL_COMPLETED, ThreadPoolExecutor, as_completed, wait
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 from logging import INFO, basicConfig, getLogger
 from threading import Lock
 
@@ -60,6 +60,17 @@ def query_push_id_by_revision(revision):
     if not pushes:
         raise RuntimeError(f"No autoland push found containing {revision}")
     return pushes[0]["id"]
+
+
+def query_last_push_id_before(date):
+    # Pushes are listed newest first.
+    r = utils.get_session("treeherder").get(
+        "https://treeherder.mozilla.org/api/project/autoland/push/",
+        params={"push_timestamp__lt": int(date.timestamp()), "count": 1},
+        headers={"User-Agent": utils.get_user_agent()},
+    )
+    r.raise_for_status()
+    return r.json()["results"][0]["id"]
 
 
 def query_first_push_id_by_date(date):
@@ -117,7 +128,10 @@ def get_fixed_by_commit_pushes():
     first_push_id = query_first_push_id_by_date(start.strftime("%Y-%m-%d"))
     if first_push_id <= last_processed_push_id:
         first_push_id = last_processed_push_id + 1
-    last_push_id = query_first_push_id_by_date(end.strftime("%Y-%m-%d"))
+    # Unlike the first push of today, which may not exist yet, the last push before today always does.
+    last_push_id = query_last_push_id_before(
+        datetime.combine(end.date(), time(), tzinfo=timezone.utc)
+    )
 
     logger.info(
         "Retrieving 'fixed by commit' data between %d and %d...",
