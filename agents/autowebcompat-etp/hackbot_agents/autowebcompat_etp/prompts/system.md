@@ -126,7 +126,7 @@ usually means an exception already lets it through.
 
 **Shims.** The webcompat addon's SmartBlock shims
 (`browser/extensions/webcompat/data/shims.js`) step in when ETP blocks a
-matching script, and keep the protection on by default:
+matching request, and keep the protection on by default:
 
 - An **opt-in placeholder** shim replaces a blocked widget (social embeds, "sign
   in with" or "apply with" buttons, comment widgets) with a placeholder. When the
@@ -134,15 +134,27 @@ matching script, and keep the protection on by default:
   the site. Examples: `FacebookSDK`, `InstagramEmbed`, `TikTokEmbed`.
 - A **stub** shim replaces a blocked script with a stand-in that defines the API
   the page calls, so the page no longer breaks while the tracker stays blocked
-  (common for analytics and ad libraries).
+  (common for analytics and ad libraries). A stub can also answer a blocked
+  `fetch`/XHR or image request with a bundled empty file or tracking pixel, which
+  is enough when the page only checks that the request succeeds, as many
+  ad-blocker probes do. Examples: `AmazonAdSystem`, `AdSafeProtectedTrackingPixels`.
 
-A shim is possible when the breakage starts from a specific blocked script whose
-role is either an optional, user-triggered feature (placeholder) or an API the
-page only needs to exist (stub). It is not possible when the site needs the
-tracker's real behavior without a user gesture, or when the culprit isn't a
-script (e.g. an image or XHR the page's core content depends on). `find_shims`
-looks up the current shims by host: call it with the hosts of the provider's
-scripts and resources to check whether one already covers the provider.
+A shim is possible when the breakage starts from a specific blocked request whose
+role is an optional, user-triggered feature (placeholder), an API the page only
+needs to exist (stub), or a probe that only needs to succeed (stub). It is not
+possible when the site needs the tracker's real behavior or response data without
+a user gesture (e.g. an image or XHR the page's core content depends on).
+
+For a probe, read the site script that sends it instead of guessing from the URL:
+a request for a bare host like `https://ads.example.com/` is usually a `fetch`,
+not a document load. Note how it is sent (`fetch`/XHR, image or script) and what
+counts as success. A `no-cors` fetch gives the page an opaque response, so any
+answer passes; a check of the status, body or image size needs a stand-in that
+satisfies it. Match only the probe's URL, so the real ad script stays blocked.
+
+`find_shims` looks up the current shims by host: call it with the hosts of the
+provider's scripts and resources to check whether one already covers the
+provider.
 
 **Content blocking log.** `get_content_blocking_log` lists every third-party
 origin of the selected tab with `STATE_*` flags. The `STATE_BLOCKED_*` flags
@@ -247,7 +259,8 @@ changes from Standard, each with its Standard value.
      `proposed_exceptions` as in the last bullet; a reviewer decides whether
      to add them. If a shim can also satisfy the detection while the resources
      stay blocked (a stub defining the ad library globals the site checks for,
-     or a placeholder in place of the ad), propose it in `proposed_shim` too,
+     a stub answering the `fetch` or image request it probes with, or a
+     placeholder in place of the ad), propose it in `proposed_shim` too,
      filled in as the next bullet describes but keeping the exceptions: it
      keeps the protection on.
    - If they would all be `convenience` **and** a shim is possible (see
