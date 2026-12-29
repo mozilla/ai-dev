@@ -4,8 +4,9 @@ import json
 import re
 
 import pytest
-from app.agents import AGENT_REGISTRY, model_to_env
+from app.agents import AGENT_REGISTRY, inputs_to_env
 from app.schemas import (
+    AgentInputs,
     BugFixInputs,
     BuildRepairInputs,
     TestRepairFixInputs,
@@ -18,20 +19,26 @@ from app.schemas import (
 from pydantic import ValidationError
 
 
+def model_to_env(inputs: AgentInputs) -> dict[str, str]:
+    """The environment of a registry entry's inputs, without the shared ones."""
+    shared = set(AgentInputs.model_fields)
+    return inputs_to_env(inputs.model_dump(mode="json", exclude=shared))
+
+
 def test_agent_names_are_identifiers():
     """BMO reads the agent name from a comment's front matter only if it is one."""
     for name in AGENT_REGISTRY:
         assert re.fullmatch(r"[A-Za-z0-9._-]+", name), name
 
 
-def test_model_to_env_uppercases_and_stringifies():
+def test_inputs_to_env_uppercases_and_stringifies():
     env = model_to_env(BugFixInputs(bug_id=12345, model="claude-opus", max_turns=8))
     assert env["BUG_ID"] == "12345"
     assert env["MODEL"] == "claude-opus"
     assert env["MAX_TURNS"] == "8"
 
 
-def test_model_to_env_skips_none_fields():
+def test_inputs_to_env_skips_none_fields():
     env = model_to_env(BugFixInputs(bug_id=1))
     assert env == {"BUG_ID": "1"}
     # Optional fields left unset must not leak as empty/"None" env vars.
@@ -89,7 +96,7 @@ def test_bugzilla_needinfo_flag_id_must_be_positive():
         )
 
 
-def test_model_to_env_does_not_emit_deploy_constants():
+def test_inputs_to_env_does_not_emit_deploy_constants():
     # The broker loopback URL is static Job config, not a per-run input.
     env = model_to_env(BugFixInputs(bug_id=1, model="x", max_turns=2, effort="high"))
     assert "BUGZILLA_MCP_URL" not in env
@@ -97,7 +104,7 @@ def test_model_to_env_does_not_emit_deploy_constants():
 
 def test_bug_fix_registry_uses_default_env_serializer():
     spec = AGENT_REGISTRY["bug-fix"]
-    # No hand-written build_env: the router falls back to model_to_env.
+    # No hand-written build_env: the router falls back to inputs_to_env.
     assert spec.build_env is None
     assert spec.input_schema is BugFixInputs
 
@@ -109,7 +116,7 @@ def test_build_repair_registry_entry():
     assert spec.job_name == "hackbot-agent-build-repair"
 
 
-def test_model_to_env_json_encodes_failure_tasks_and_bool():
+def test_inputs_to_env_json_encodes_failure_tasks_and_bool():
     tasks = {"build-linux64/opt": "OyF95j0oQ-CF_YuBM1b7vg"}
     env = model_to_env(
         BuildRepairInputs(

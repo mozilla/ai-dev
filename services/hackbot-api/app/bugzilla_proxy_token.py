@@ -166,9 +166,9 @@ class BugzillaScope(BaseModel):
             )
         return self
 
-    def resolve(self, inputs: Any) -> dict[str, Any]:
+    def resolve(self, inputs: dict[str, Any]) -> dict[str, Any]:
         """Render the `bugzilla` claim for one run."""
-        bug_id = getattr(inputs, "bug_id", None)
+        bug_id = inputs.get("bug_id")
         return {
             "read_only": True,
             "confidential": self.confidential,
@@ -241,7 +241,7 @@ def mint(
     run_id: str,
     agent: str,
     scope: BugzillaScope,
-    inputs: Any,
+    inputs: dict[str, Any],
     account_id: int | None,
     timeout_seconds: int,
 ) -> str:
@@ -280,7 +280,7 @@ def broker_env_for(
     run_id: str,
     agent: str,
     scope: BugzillaScope | None,
-    inputs: Any,
+    inputs: dict[str, Any],
     account_id: int | None,
     timeout_seconds: int,
 ) -> dict[str, str]:

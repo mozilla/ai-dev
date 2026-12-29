@@ -28,9 +28,7 @@ from pydantic import ValidationError
 TIMEOUT = 8 * 60 * 60
 
 
-class Inputs:
-    def __init__(self, bug_id: int | None = 1899123) -> None:
-        self.bug_id = bug_id
+INPUTS = {"bug_id": 1899123}
 
 
 def decode(token: str) -> dict:
@@ -46,7 +44,7 @@ class TestMint:
             run_id="abc",
             agent="frontend-triage",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=42,
         )
         claims = decode(token)
@@ -63,7 +61,7 @@ class TestMint:
                 run_id="abc",
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
         )
@@ -78,7 +76,7 @@ class TestMint:
                 run_id="abc",
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
         )
@@ -94,7 +92,7 @@ class TestMint:
                     run_id="abc",
                     agent="a",
                     scope=PUBLIC_READ_SCOPE,
-                    inputs=Inputs(),
+                    inputs=INPUTS,
                     account_id=None,
                 )
             )["jti"]
@@ -108,7 +106,7 @@ class TestMint:
                 run_id="abc",
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
         )["bugzilla"]
@@ -141,7 +139,7 @@ class TestScopeTemplates:
                 run_id="abc",
                 agent="a",
                 scope=scope,
-                inputs=Inputs(bug_id=1899123),
+                inputs={"bug_id": 1899123},
                 account_id=None,
             )
         )["bugzilla"]
@@ -166,7 +164,7 @@ class TestScopeTemplates:
                 run_id="abc",
                 agent="a",
                 scope=scope,
-                inputs=Inputs(bug_id=None),
+                inputs={"bug_id": None},
                 account_id=None,
             )
 
@@ -187,7 +185,7 @@ class TestScopeTemplates:
                     run_id="abc",
                     agent="a",
                     scope=scope,
-                    inputs=Inputs(bug_id=bug_id),
+                    inputs={"bug_id": bug_id},
                     account_id=None,
                 )
             )["bugzilla"]
@@ -203,7 +201,7 @@ class TestBrokerEnv:
                 run_id="abc",
                 agent="a",
                 scope=None,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
             == {}
@@ -217,7 +215,7 @@ class TestBrokerEnv:
                 run_id="abc",
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
             == {}
@@ -242,7 +240,7 @@ class TestBrokerEnv:
                 run_id="abc",
                 agent="a",
                 scope=confidential,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
 
@@ -252,7 +250,7 @@ class TestBrokerEnv:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         assert env["BUGZILLA_PROXY_URL"] == PROXY_URL
@@ -365,7 +363,7 @@ class TestServiceAccountSigning:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         assert token.endswith(".iam")
@@ -380,7 +378,7 @@ class TestServiceAccountSigning:
             run_id="abc",
             agent="frontend-triage",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=42,
         )
         claims = json.loads(fake_iam["request"]["payload"])
@@ -395,7 +393,7 @@ class TestServiceAccountSigning:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         claims = json.loads(fake_iam["request"]["payload"])
@@ -413,7 +411,7 @@ class TestLifetimeCeiling:
                 run_id="abc",
                 agent="a",
                 scope=PUBLIC_READ_SCOPE,
-                inputs=Inputs(),
+                inputs=INPUTS,
                 account_id=None,
             )
         assert "request" not in fake_iam
@@ -461,7 +459,7 @@ class TestNotAGoogleCredential:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         claims = json.loads(fake_iam["request"]["payload"])
@@ -475,7 +473,7 @@ class TestNotAGoogleCredential:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         assert "scope" not in json.loads(fake_iam["request"]["payload"])
@@ -486,7 +484,7 @@ class TestNotAGoogleCredential:
             run_id="abc",
             agent="a",
             scope=PUBLIC_READ_SCOPE,
-            inputs=Inputs(),
+            inputs=INPUTS,
             account_id=None,
         )
         aud = json.loads(fake_iam["request"]["payload"])["aud"]
@@ -608,7 +606,7 @@ class TestTemplateValidation:
                 ),
             )
         )
-        assert scope.resolve(Inputs())["grants"][0]["anchor"] == {
+        assert scope.resolve(INPUTS)["grants"][0]["anchor"] == {
             "component": ["Core::DOM"]
         }
 

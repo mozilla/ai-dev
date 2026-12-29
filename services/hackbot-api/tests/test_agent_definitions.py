@@ -9,7 +9,6 @@ import pytest
 from app import agents, gcs, jobs, registry
 from app.bugzilla_proxy_token import PUBLIC_READ_SCOPE
 from app.config import settings
-from pydantic import ValidationError
 
 DEFINITION = {
     "description": "Does something new.",
@@ -172,20 +171,18 @@ async def test_a_local_api_has_only_the_registry(monkeypatch):
         {"bug_id": 1, "tasks": {"a": 1}},
         {"bug_id": 1, "commit": "abc"},
         {"bug_id": 1, "parent_run_id": "not-a-uuid"},
-        {"bug_id": 1, "require_review": "sometimes"},
-        {"bug_id": 1, "runner": "Not A Runner"},
     ],
 )
 async def test_invalid_inputs_are_refused(records, payload):
     spec = await agents.get_agent("new-agent")
-    with pytest.raises(ValidationError):
-        spec.input_schema.model_validate(payload)
+    with pytest.raises(ValueError):
+        spec.validate_inputs(payload)
 
 
 async def test_only_declared_inputs_reach_the_environment(records):
     spec = await agents.get_agent("new-agent")
     parent = uuid4()
-    inputs = spec.input_schema.model_validate(
+    inputs = spec.validate_inputs(
         {
             "bug_id": 1,
             "tasks": {"a": "b"},
@@ -195,9 +192,7 @@ async def test_only_declared_inputs_reach_the_environment(records):
             "broker_url": "https://evil.example",
         }
     )
-    assert inputs.parent_run_id == parent
-    assert inputs.require_review is True
-    env = agents.model_to_env(inputs)
+    env = agents.inputs_to_env(inputs)
     assert json.loads(env.pop("TASKS")) == {"a": "b"}
     assert env == {"BUG_ID": "1", "PARENT_RUN_ID": str(parent)}
 
@@ -221,6 +216,21 @@ def test_bad_inputs_are_a_422(records, triggered, client):
     response = client.post("/agents/new-agent/runs", json={"mode": "slow"})
     assert response.status_code == 422
     assert "'bug_id' is a required property" in response.json()["detail"]
+    assert not triggered
+
+
+@pytest.mark.parametrize(
+    "shared",
+    [
+        {"require_review": "sometimes"},
+        {"require_review": None},
+        {"runner": "Not A Runner"},
+        {"runner": None},
+    ],
+)
+def test_bad_shared_inputs_are_a_422(records, triggered, client, shared):
+    response = client.post("/agents/new-agent/runs", json={"bug_id": 7, **shared})
+    assert response.status_code == 422
     assert not triggered
 
 

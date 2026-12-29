@@ -17,12 +17,10 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Annotated, Any, Literal
-from uuid import UUID
 
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import registry
 from app.bugzilla_proxy_token import (
@@ -53,19 +51,18 @@ from app.schemas import (
 
 log = logging.getLogger(__name__)
 
-# Shared run fields are not forwarded to the agent environment.
-_PLATFORM_FIELDS = frozenset(AgentInputs.model_fields)
-
 
 @dataclass(frozen=True)
 class AgentSpec:
     name: str
     description: str
     job_name: str
-    input_schema: type[BaseModel]
+    # The JSON Schema of the agent's inputs.
+    # TODO: Only a dict once AGENT_REGISTRY is dropped, whose entries have a model.
+    input_schema: dict[str, Any] | type[AgentInputs]
     # Optional override for the rare agent whose env vars don't map 1:1 from
-    # its input schema. Defaults to ``model_to_env`` (field -> UPPER_SNAKE env).
-    build_env: Callable[[BaseModel], dict[str, str]] | None = None
+    # its input schema. Defaults to ``inputs_to_env`` (field -> UPPER_SNAKE env).
+    build_env: Callable[[dict[str, Any]], dict[str, str]] | None = None
     # Whether this agent's recorded actions are applied AUTOMATICALLY when a run
     # succeeds. Off by default: actions are still recorded and can always be
     # applied manually from the UI; only opted-in agents auto-apply.
@@ -115,6 +112,32 @@ class AgentSpec:
                 self.execution_timeout_seconds or settings.job_execution_timeout_seconds
             )
 
+    def accepted_inputs(self) -> dict[str, Any]:
+        """The JSON Schema of what a request can have: the shared inputs and its own."""
+        if not isinstance(self.input_schema, dict):
+            return self.input_schema.model_json_schema()
+        shared = AgentInputs.model_json_schema()["properties"]
+        own = self.input_schema.get("properties", {})
+        return {**self.input_schema, "properties": {**shared, **own}}
+
+    def validate_inputs(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """The agent's own inputs from a request, or ValueError if they are invalid."""
+        if not isinstance(self.input_schema, dict):
+            return self.input_schema.model_validate(payload).model_dump(
+                mode="json", exclude=set(AgentInputs.model_fields)
+            )
+        # Null means unset. An input the agent doesn't declare is dropped, so it
+        # never reaches its environment.
+        declared = self.input_schema.get("properties", {})
+        inputs = {k: v for k, v in payload.items() if k in declared and v is not None}
+        validator = Draft202012Validator(
+            self.input_schema, format_checker=Draft202012Validator.FORMAT_CHECKER
+        )
+        errors = sorted(validator.iter_errors(inputs), key=lambda e: e.json_path)
+        if errors:
+            raise ValueError("; ".join(f"{e.json_path}: {e.message}" for e in errors))
+        return inputs
+
 
 DEFAULT_RUNNER = "default"
 
@@ -128,19 +151,19 @@ def runner_job_name(agent: AgentSpec, runner: str) -> str:
     return agent.job_name if runner == DEFAULT_RUNNER else f"{agent.job_name}--{runner}"
 
 
-def model_to_env(inputs: BaseModel) -> dict[str, str]:
-    """Serialise validated inputs into Cloud Run Job env overrides.
+def inputs_to_env(inputs: dict[str, Any]) -> dict[str, str]:
+    """Serialise an agent's validated inputs into Cloud Run Job env overrides.
 
     Each schema field maps to an upper-cased env var (``bug_id`` -> ``BUG_ID``);
-    ``None`` fields are skipped, and the agent reads them back via
+    ``None`` values are skipped, and the agent reads them back via
     ``pydantic_settings.BaseSettings`` (which upper-cases field names by
     default). Lists/dicts are JSON-encoded. Deploy-time constants (e.g. the
     broker loopback URL) are NOT inputs — they belong in the Job's static env
-    config, not here. Shared run fields are skipped.
+    config, not here.
     """
     env: dict[str, str] = {}
-    for name, value in inputs.model_dump(mode="json").items():
-        if value is None or name in _PLATFORM_FIELDS:
+    for name, value in inputs.items():
+        if value is None:
             continue
         if isinstance(value, str):
             env[name.upper()] = value
@@ -411,49 +434,10 @@ class AgentDefinition(BaseModel):
     config: AgentConfig
 
 
-@lru_cache(maxsize=128)
-def _inputs_model(schema_json: str) -> type[AgentInputs]:
-    """A model that validates inputs against an agent's own JSON Schema.
-
-    Cached by the schema, as JSON, so an agent's model is built once per version.
-    """
-    schema = json.loads(schema_json)
-    Draft202012Validator.check_schema(schema)
-    validator = Draft202012Validator(
-        schema, format_checker=Draft202012Validator.FORMAT_CHECKER
-    )
-    properties = schema.get("properties", {})
-
-    class DeclaredInputs(AgentInputs):
-        model_config = ConfigDict(extra="allow")
-
-        @model_validator(mode="before")
-        @classmethod
-        def _check_declared(cls, payload: dict[str, Any]) -> dict[str, Any]:
-            # As with a handwritten schema: null means unset, and an input the
-            # agent doesn't declare is dropped, so it never reaches its environment.
-            given = {k: v for k, v in payload.items() if v is not None}
-            declared = {k: v for k, v in given.items() if k in properties}
-            errors = sorted(validator.iter_errors(declared), key=lambda e: e.json_path)
-            if errors:
-                raise ValueError(
-                    "; ".join(f"{e.json_path}: {e.message}" for e in errors)
-                )
-            if "parent_run_id" in declared:
-                declared["parent_run_id"] = UUID(declared["parent_run_id"])
-            return declared | {k: v for k, v in given.items() if k in _PLATFORM_FIELDS}
-
-        @classmethod
-        def model_json_schema(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
-            shared = AgentInputs.model_json_schema(*args, **kwargs)
-            return {**schema, "properties": {**shared["properties"], **properties}}
-
-    return DeclaredInputs
-
-
 def _spec_from_record(name: str, record: dict[str, Any]) -> AgentSpec:
     """The agent as its deployment record defines it."""
     definition = AgentDefinition.model_validate(record["definition"])
+    Draft202012Validator.check_schema(definition.input_schema)
     default_runner = next(
         r for r in record["shape"]["runner"] if r["name"] == DEFAULT_RUNNER
     )
@@ -463,7 +447,7 @@ def _spec_from_record(name: str, record: dict[str, Any]) -> AgentSpec:
         name=name,
         description=definition.description,
         job_name=f"hackbot-agent-{name}",
-        input_schema=_inputs_model(json.dumps(definition.input_schema, sort_keys=True)),
+        input_schema=definition.input_schema,
         execution_timeout_seconds=default_runner["timeout_seconds"],
         bugzilla_scope=_BUGZILLA_SCOPES[scope] if scope else None,
         auto_apply_actions=actions.auto_apply,

@@ -39,8 +39,8 @@ agent's folder:
 uv run python ../../tools/hackbot-deploy/scripts/input_schema.py <name>
 ```
 
-It fails if an input can't be offered to callers. CI runs it for every agent, so you find out
-before your release does.
+An input can't take the name of a variable that the platform sets, such as `BROKER_URL`. CI
+checks every agent, so you find out before your release does.
 
 The API checks what a JSON Schema can express: types, required fields, choices, patterns. A
 rule in a pydantic validator, such as "one of these two", only runs in your agent, so

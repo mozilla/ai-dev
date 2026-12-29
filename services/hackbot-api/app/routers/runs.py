@@ -23,7 +23,7 @@ from app.agents import (
     AgentSpec,
     all_agents,
     get_agent,
-    model_to_env,
+    inputs_to_env,
     runner_job_name,
 )
 from app.auth import require_api_key
@@ -36,6 +36,7 @@ from app.phabricator_client import get_phabricator_client
 from app.run_scope import RunScope
 from app.schemas import (
     AgentDescriptor,
+    AgentInputs,
     ArtifactRef,
     BugRun,
     BugRuns,
@@ -96,7 +97,7 @@ async def list_agents() -> list[AgentDescriptor]:
         AgentDescriptor(
             name=spec.name,
             description=spec.description,
-            input_schema=spec.input_schema.model_json_schema(),
+            input_schema=spec.accepted_inputs(),
         )
         for spec in await all_agents()
     ]
@@ -150,7 +151,9 @@ async def create_run(
 ) -> RunRef | Response:
     agent = await _lookup_agent(agent_name)
     try:
-        inputs = agent.input_schema.model_validate(payload)
+        # The inputs every agent has, which this API handles, then the agent's own.
+        shared = AgentInputs.model_validate(payload)
+        inputs = agent.validate_inputs(payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -159,24 +162,24 @@ async def create_run(
     # is the agent's own Cloud Run Job; any other is looked up in the agent's
     # deployment record. The lookups are network calls, so they come before any query
     # here: no transaction is held across them.
-    job_name = runner_job_name(agent, inputs.runner)
-    input_env = (agent.build_env or model_to_env)(inputs)
+    job_name = runner_job_name(agent, shared.runner)
+    input_env = (agent.build_env or inputs_to_env)(inputs)
     batch_spec = None
     runner_timeout = None
-    if inputs.runner != DEFAULT_RUNNER:
-        deployed = await registry.deployed_runner(agent.name, inputs.runner)
+    if shared.runner != DEFAULT_RUNNER:
+        deployed = await registry.deployed_runner(agent.name, shared.runner)
         if deployed is None:
             raise HTTPException(
                 status_code=422,
-                detail=f"{agent.name} has no runner {inputs.runner!r}",
+                detail=f"{agent.name} has no runner {shared.runner!r}",
             )
         runner_timeout = deployed.get("timeout_seconds")
         if deployed["runtime"] == "cloud_batch":
-            batch_spec = await registry.batch_job_spec(agent.name, inputs.runner)
+            batch_spec = await registry.batch_job_spec(agent.name, shared.runner)
             if batch_spec is None:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"{agent.name}'s runner {inputs.runner!r} has no job spec yet",
+                    detail=f"{agent.name}'s runner {shared.runner!r} has no job spec yet",
                 )
             try:
                 batch.check_env(input_env)
@@ -185,17 +188,18 @@ async def create_run(
         elif deployed["runtime"] != "cloud_run_job":
             raise HTTPException(
                 status_code=422,
-                detail=f"{agent.name}'s runner {inputs.runner!r} runs on "
+                detail=f"{agent.name}'s runner {shared.runner!r} runs on "
                 f"{deployed['runtime']}, which this API can't start",
             )
 
     parent = None
-    if "parent_run_id" in inputs.model_fields_set:
-        parent = await db.get(Run, inputs.parent_run_id)
+    parent_run_id = inputs.get("parent_run_id")
+    if parent_run_id:
+        parent = await db.get(Run, uuid.UUID(parent_run_id))
         if parent is None:
             raise HTTPException(
                 status_code=422,
-                detail=f"Unknown parent run {inputs.parent_run_id}",
+                detail=f"Unknown parent run {parent_run_id}",
             )
         if parent.status != RunStatus.succeeded.value:
             raise HTTPException(
@@ -223,7 +227,6 @@ async def create_run(
 
     run_id = uuid.uuid7()
     results_prefix = gcs.run_prefix(str(run_id))
-    dumped_inputs = inputs.model_dump(mode="json")
 
     claim = (
         pg_insert(Run)
@@ -231,8 +234,8 @@ async def create_run(
             run_id=run_id,
             agent=agent.name,
             status=RunStatus.pending.value,
-            inputs=dumped_inputs,
-            bug_id=dumped_inputs.get("bug_id"),
+            inputs={**inputs, **shared.model_dump(mode="json")},
+            bug_id=inputs.get("bug_id"),
             requested_by=on_behalf_of,
             requested_via=requested_via,
             source=source,
@@ -294,7 +297,7 @@ async def create_run(
             "RESULTS_POLICY_URL": policy["url"],
             "RESULTS_POLICY_FIELDS": json.dumps(policy["fields"]),
             "SENTRY_DSN": settings.agents_sentry_dsn,
-            "HACKBOT_RUNNER": inputs.runner,
+            "HACKBOT_RUNNER": shared.runner,
             **(await _parent_artifacts_env(parent)),
         }
         # The broker's per-run environment, carrying this run's Bugzilla
@@ -329,7 +332,7 @@ async def create_run(
                 labels={
                     "run_id": str(run_id),
                     "agent": agent.name,
-                    "runner": inputs.runner,
+                    "runner": shared.runner,
                 },
             )
             execution_name = await batch.submit(batch.job_id(str(run_id)), job)

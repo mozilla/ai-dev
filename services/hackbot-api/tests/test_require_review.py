@@ -2,7 +2,7 @@
 
 import pytest
 from app import gcs, jobs
-from app.agents import AGENT_REGISTRY, model_to_env
+from app.agents import AGENT_REGISTRY
 from app.routers.runs import create_run
 from app.schemas import AgentInputs
 from conftest import FakeSession
@@ -68,11 +68,12 @@ async def test_flag_never_reaches_the_container_env(monkeypatch):
     assert triggered["env"]["BUG_ID"] == "1889001"
 
 
-def test_model_to_env_withholds_every_platform_field():
-    for spec in AGENT_REGISTRY.values():
-        env = model_to_env(spec.input_schema.model_construct(require_review=True))
-        for field in AgentInputs.model_fields:
-            assert field.upper() not in env
+def test_the_shared_inputs_are_not_the_agents_own():
+    inputs = AGENT_REGISTRY["bug-fix"].validate_inputs(
+        {"bug_id": 1, "require_review": True, "runner": "default"}
+    )
+    assert inputs["bug_id"] == 1
+    assert not inputs.keys() & AgentInputs.model_fields.keys()
 
 
 # --- validation ---------------------------------------------------------- #

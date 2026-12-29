@@ -4,7 +4,7 @@ import uuid
 
 from app.action_handlers import agents_handler
 from app.action_handlers.base import ApplyContext
-from app.agents import AGENT_REGISTRY, model_to_env
+from app.agents import AGENT_REGISTRY, inputs_to_env
 from hackbot_client import TriggeredRun
 
 
@@ -75,11 +75,11 @@ def test_bug_fix_starts_from_the_bug_alone():
     # bug-fix declares no `parent_run_id`, so what the handler sends has to
     # validate as its inputs and reach the job as nothing but the bug.
     spec = AGENT_REGISTRY["bug-fix"]
-    inputs = spec.input_schema.model_validate(
+    inputs = spec.validate_inputs(
         {"parent_run_id": str(uuid.uuid4()), "bug_id": 1234567}
     )
 
-    assert model_to_env(inputs) == {"BUG_ID": "1234567"}
+    assert inputs_to_env(inputs) == {"BUG_ID": "1234567"}
 
 
 async def test_a_child_that_failed_to_start_is_retried_under_a_new_key():
