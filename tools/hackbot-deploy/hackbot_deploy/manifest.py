@@ -45,7 +45,7 @@ def load_config(path: Path) -> DeployConfig | None:
 
 def check_input_schema(schema: dict[str, Any]) -> None:
     """Raise ManifestError for an input that hackbot-api couldn't pass to the agent."""
-    for name, declared in schema.get("properties", {}).items():
+    for name, declared in schema["properties"].items():
         if name.upper() in INPUT_RESERVED_ENV:
             raise ManifestError(
                 f"input {name}: the platform sets {name.upper()}, so it can't be an "
