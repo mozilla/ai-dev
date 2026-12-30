@@ -1,5 +1,5 @@
-from hackbot_runtime import HackbotContext, run_async
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
+from pydantic_settings import SettingsConfigDict
 
 from .agent import PerfFixScoutResult, run_perf_fix_scout
 
@@ -9,7 +9,7 @@ DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_MAX_TURNS = 30
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_id: int
     model: str = DEFAULT_MODEL
     max_turns: int = DEFAULT_MAX_TURNS
