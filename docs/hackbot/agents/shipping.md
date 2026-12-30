@@ -32,7 +32,7 @@ make up its **definition**:
 
   The settings are listed in [agents.py](../../../services/hackbot-api/app/agents.py)
   (`AgentConfig`). The table
-  is required, but can be empty: every action then waits for a person.
+  is required. If every action should wait for a person, say so with `auto_apply = false`.
 
 A release turns `AgentInputs` into a JSON Schema and stores it with the other two, so there is
 nothing to generate or commit. To see what callers will be able to set, run this in the
