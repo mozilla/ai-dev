@@ -1,11 +1,11 @@
-from hackbot_runtime import HackbotContext, run_async
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
+from pydantic_settings import SettingsConfigDict
 
 from .agent import TestPlanGeneratorResult, run_test_plan_generator
 from .firefox_install import Channel, install_firefox
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     feature_name: str
     feature_description: str
     test_scope: str
