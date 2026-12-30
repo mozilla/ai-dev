@@ -59,6 +59,7 @@ async def main(ctx: HackbotContext) -> TestRepairResult:
     from .agent import run_test_repair
 
     inputs = AgentInputs()
+    local = LocalSettings()
     if not inputs.failure_tasks:
         raise ValueError("failure_tasks must contain at least one task")
 
@@ -74,7 +75,7 @@ async def main(ctx: HackbotContext) -> TestRepairResult:
     scratch_out = scratch_dir / "out"
     scratch_out.mkdir(parents=True, exist_ok=True)
 
-    bugzilla_mcp_url = LocalSettings().bugzilla_mcp_url
+    bugzilla_mcp_url = local.bugzilla_mcp_url
     bugzilla_mcp_server = (
         {"type": "http", "url": bugzilla_mcp_url} if bugzilla_mcp_url else None
     )
