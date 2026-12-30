@@ -32,15 +32,13 @@ services:
     env_file:
       - path: ../../.env
         required: false
-    # EVERY AgentInputs field must be listed here; Docker silently drops the rest.
+    # EVERY field AgentInputs adds must be listed here; Docker silently drops the rest.
     environment:
       - RUN_ID
       - BUG_ID
       - MODEL
       - MAX_TURNS
       - EFFORT
-      - REQUIRE_REVIEW
-      - RUNNER
       # Unset or empty means the installed calculator package.
       - PERF_TRIAGE_PATH
       # The perf plugin is baked into the image (Dockerfile, repo-fetch stage).

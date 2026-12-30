@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from hackbot_runtime import BaseAgentInputs
 
 yaml = pytest.importorskip("yaml")
 
@@ -21,7 +22,9 @@ def _env() -> dict[str, str | None]:
 def test_every_agent_input_is_passed_through():
     from hackbot_agents.perf_triage.__main__ import AgentInputs
 
-    missing = {n.upper() for n in AgentInputs.model_fields} - set(_env())
+    # The shared inputs are for hackbot-api, so they do nothing in a local run.
+    own = AgentInputs.model_fields.keys() - BaseAgentInputs.model_fields.keys()
+    missing = {n.upper() for n in own} - set(_env())
     assert not missing
 
 
