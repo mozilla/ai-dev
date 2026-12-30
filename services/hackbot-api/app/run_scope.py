@@ -53,11 +53,13 @@ class RunScope:
     bugzilla: BugzillaRunScope = field(default_factory=BugzillaRunScope)
 
     @classmethod
-    def for_agent(cls, agent_scope: BugzillaScope | None, inputs: Any) -> RunScope:
+    def for_agent(
+        cls, agent_scope: BugzillaScope | None, inputs: dict[str, Any]
+    ) -> RunScope:
         """Return the scope a run gets from its agent's private Bugzilla grants."""
         if agent_scope is None:
             return cls()
-        bug_id = getattr(inputs, "bug_id", None)
+        bug_id = inputs.get("bug_id")
         groups = set()
         bug_ids = set()
         for grant in agent_scope.grants:
