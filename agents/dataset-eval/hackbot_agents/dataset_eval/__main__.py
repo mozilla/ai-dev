@@ -60,7 +60,8 @@ async def main(ctx: HackbotContext) -> DatasetEvalResult:
         rows = [row for row in rows if row["id"] in inputs.tasks]
     if not rows:
         raise AgentError(f"no examples to run in {inputs.dataset}")
-    exp = Experiment(**inputs.model_dump(exclude={"tasks", "weave_project"}))
+    shared = BaseAgentInputs.model_fields
+    exp = Experiment(**inputs.model_dump(exclude={"tasks", "weave_project", *shared}))
     return DatasetEvalResult(num_turns=0, **await Runner(exp, ctx, rows).run())
 
 

@@ -296,6 +296,34 @@ def test_weave_log_is_a_no_op_without_a_client():
     assert log.url is None
 
 
+def test_the_inputs_make_the_experiment(monkeypatch):
+    from hackbot_agents.dataset_eval import __main__ as entrypoint
+
+    made = []
+
+    class FakeRunner:
+        def __init__(self, exp, ctx, rows):
+            made.append((exp, rows))
+
+        async def run(self):
+            return {"experiment": "e", "firefox_commit": "c", "summary": {}}
+
+    monkeypatch.setattr(entrypoint, "Runner", FakeRunner)
+    monkeypatch.setattr(dataset, "load", lambda ref: [{"id": "a"}, {"id": "b"}])
+    monkeypatch.setenv("DATASET", "ds:v1")
+    monkeypatch.setenv("JUDGE_RUBRIC", "rubric:v1")
+    monkeypatch.setenv("TASKS", '["b"]')
+    # hackbot-api passes the shared inputs too.
+    monkeypatch.setenv("REQUIRE_REVIEW", "True")
+    monkeypatch.setenv("RUNNER", "default")
+
+    asyncio.run(entrypoint.main(SimpleNamespace()))
+
+    [(exp, rows)] = made
+    assert (exp.dataset, exp.judge_rubric, exp.reps) == ("ds:v1", "rubric:v1", 1)
+    assert rows == [{"id": "b"}]
+
+
 def test_label_is_appended_to_the_experiment_name():
     exp = runner.Experiment(
         "ds", "prompt-executor", "claude_code", "m", None, 1, 30, "j", None
