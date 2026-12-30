@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from jsonschema import Draft202012Validator
+import jsonschema_rs
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import registry
@@ -126,12 +126,15 @@ class AgentSpec:
         # never reaches its environment.
         declared = self.input_schema.get("properties", {})
         inputs = {k: v for k, v in payload.items() if k in declared and v is not None}
-        validator = Draft202012Validator(
-            self.input_schema, format_checker=Draft202012Validator.FORMAT_CHECKER
+        validator = jsonschema_rs.Draft202012Validator(
+            self.input_schema, validate_formats=True
         )
-        errors = sorted(validator.iter_errors(inputs), key=lambda e: e.json_path)
+        errors = [
+            ".".join(["$", *map(str, error.instance_path)]) + f": {error.message}"
+            for error in validator.iter_errors(inputs)
+        ]
         if errors:
-            raise ValueError("; ".join(f"{e.json_path}: {e.message}" for e in errors))
+            raise ValueError("; ".join(errors))
         return inputs
 
 
@@ -433,7 +436,7 @@ class AgentDefinition(BaseModel):
 def _spec_from_record(name: str, record: dict[str, Any]) -> AgentSpec:
     """The agent as its deployment record defines it."""
     definition = AgentDefinition.model_validate(record["definition"])
-    Draft202012Validator.check_schema(definition.input_schema)
+    jsonschema_rs.meta.validate(definition.input_schema)
     default_runner = next(
         r for r in record["shape"]["runner"] if r["name"] == DEFAULT_RUNNER
     )

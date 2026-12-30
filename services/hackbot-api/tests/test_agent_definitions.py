@@ -172,6 +172,7 @@ async def test_a_local_api_has_only_the_registry(monkeypatch):
         {"bug_id": 1, "mode": "medium"},
         {"bug_id": 1, "tasks": {"a": 1}},
         {"bug_id": 1, "commit": "abc"},
+        {"bug_id": 1, "commit": "a" * 40 + "\n"},
         {"bug_id": 1, "parent_run_id": "not-a-uuid"},
         {"bug_id": 1, "require_review": "sometimes"},
         {"bug_id": 1, "runner": "Not A Runner"},
@@ -219,7 +220,7 @@ def test_a_run_starts(records, triggered, client, db):
 def test_bad_inputs_are_a_422(records, triggered, client):
     response = client.post("/agents/new-agent/runs", json={"mode": "slow"})
     assert response.status_code == 422
-    assert "'bug_id' is a required property" in response.json()["detail"]
+    assert '$: "bug_id" is a required property' in response.json()["detail"]
     assert not triggered
 
 
