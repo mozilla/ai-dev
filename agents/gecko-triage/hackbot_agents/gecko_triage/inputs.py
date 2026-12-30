@@ -5,8 +5,9 @@
 
 from typing import Annotated, Literal
 
+from hackbot_runtime import BaseAgentInputs
 from pydantic import AfterValidator, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .limits import LIMITS
 
@@ -18,7 +19,7 @@ def _zero_is_none(value):
     return value or None
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_id: int
     # The team the run triages for, `teams/<team>/`. Add a team here when it gains its
     # directory. With none, `__main__` picks the team whose components include the bug's
