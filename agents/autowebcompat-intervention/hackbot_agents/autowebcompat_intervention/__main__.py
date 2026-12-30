@@ -86,6 +86,7 @@ class AutowebcompatResult(HackbotAgentResult):
 async def main(ctx: HackbotContext) -> AutowebcompatResult:
     start_time = datetime.now()
     inputs = AgentInputs()  # type: ignore
+    local = LocalSettings()
     bugzilla_mcp_server = {"type": "http", "url": ctx.broker_endpoint("/bugzilla/mcp")}
     phabricator_mcp_server = {
         "type": "http",
@@ -113,7 +114,7 @@ async def main(ctx: HackbotContext) -> AutowebcompatResult:
             effort=inputs.effort,
             log=ctx.log_path,
             verbose=True,
-            headless=LocalSettings().headless,
+            headless=local.headless,
         ),
         tracker,
         input_data,
