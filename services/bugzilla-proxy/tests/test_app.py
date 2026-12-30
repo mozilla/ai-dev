@@ -1347,3 +1347,34 @@ class TestUpstreamFailures:
         upstream.error = UpstreamError("The API key you supplied is invalid")
         response = client.get("/rest/bug", headers=auth(mint(public_scope)))
         assert "API key" not in response.json()["message"]
+
+
+def test_a_related_private_bug_is_served_and_an_unrelated_one_is_not(
+    client, mint, upstream
+):
+    scope = {
+        "confidential": True,
+        "grants": [
+            {
+                "tier": "full",
+                "anchor": {"groups": ["core-security"], "related_to": [100]},
+                "endpoints": ["bug", "bug/*/comment"],
+            }
+        ],
+    }
+    private = {"groups": ["core-security"]}
+    upstream.responses["bug"] = {
+        "bugs": [bug(**private), bug(id=200, blocks=[100], **private)]
+        + [bug(id=300, **private)]
+    }
+    headers = auth(mint(scope))
+
+    # The caller's own fields do not decide which links are looked at.
+    found = client.get("/rest/bug?include_fields=id", headers=headers)
+    assert found.json() == {"bugs": [{"id": 100}, {"id": 200}]}
+    asked = set(upstream.last_params("bug")["include_fields"].split(","))
+    assert asked >= {"blocks", "see_also", "dupe_of", "duplicates"}
+
+    assert client.get("/rest/bug/200/comment", headers=headers).status_code == 200
+    refused = client.get("/rest/bug/300/comment", headers=headers)
+    assert (refused.status_code, refused.json()["code"]) == (404, 102)

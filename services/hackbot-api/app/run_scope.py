@@ -64,6 +64,8 @@ class RunScope:
             if not grant.is_private:
                 continue
             groups.update(grant.anchor.groups)
+            # `related_to` reaches bugs only the proxy finds out, so like a
+            # product it adds its groups and no bug.
             for bug in grant.anchor.static_bugs:
                 if bug == BUG_ID_PLACEHOLDER:
                     bug = bug_id

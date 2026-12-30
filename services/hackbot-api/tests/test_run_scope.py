@@ -41,6 +41,15 @@ def test_an_agents_private_grants_give_their_groups_and_bugs():
     )
 
 
+def test_related_bugs_count_as_their_groups():
+    # Naming the run's bug would read as access to that bug alone.
+    scope = _agent_scope(Anchor(related_to=("$bug_id",), groups=("a-group",)))
+
+    assert RunScope.for_agent(scope, SimpleNamespace(bug_id=7)) == _bugzilla(
+        groups={"a-group"}
+    )
+
+
 def test_a_run_without_a_bug_leaves_out_the_runs_bug():
     scope = _agent_scope(Anchor(static_bugs=("$bug_id",), groups=("a-group",)))
 

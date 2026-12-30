@@ -1,5 +1,6 @@
 """Scope evaluation, especially the ways it must refuse."""
 
+import pytest
 from bugzilla_proxy.scope import (
     AUTH_FIELDS,
     DEFAULT_METADATA_FIELDS,
@@ -75,6 +76,46 @@ class TestAnchorRules:
         assert g.permits(public_bug(id=100))
         assert not g.permits(public_bug(id=101))
 
+    @pytest.mark.parametrize(
+        "link",
+        [
+            {"id": 100},
+            {"blocks": [900, 100]},
+            {"see_also": ["https://bugzilla.mozilla.org/show_bug.cgi?id=100"]},
+            {"dupe_of": 100},
+            {"duplicates": [100]},
+        ],
+        ids=lambda link: next(iter(link)),
+    )
+    def test_related_to_admits_the_bug_and_the_ones_linked_to_it(self, link):
+        g = grant(anchor=Anchor(related_to=frozenset({100})))
+        assert not g.permits(public_bug(id=200))
+        assert g.permits(public_bug(**{"id": 200, **link}))
+
+    @pytest.mark.parametrize(
+        "bug",
+        [
+            {"depends_on": [100]},
+            {"see_also": ["https://bugzilla.mozilla.org/show_bug.cgi?id=1000"]},
+            {"see_also": ["https://bugzilla.mozilla.org/show_bug.cgi?id=100#c1000"]},
+            {"see_also": ["https://bugzilla.redhat.com/show_bug.cgi?id=100"]},
+            {"see_also": ["https://github.com/mozilla/ai-dev/issues/100"]},
+            {"blocks": None, "see_also": None, "dupe_of": None, "duplicates": None},
+        ],
+    )
+    def test_related_to_refuses_other_links(self, bug):
+        g = grant(anchor=Anchor(related_to=frozenset({100})))
+        assert not g.permits(public_bug(**{"id": 200, **bug}))
+
+    def test_a_related_bug_is_still_held_to_the_groups(self):
+        g = grant(
+            anchor=Anchor(related_to=frozenset({100})),
+            groups=frozenset({"core-security"}),
+        )
+        related = {"id": 200, "blocks": [100]}
+        assert g.permits(public_bug(**related, groups=["core-security"]))
+        assert not g.permits(public_bug(**related, groups=["partner-nda"]))
+
     def test_keywords_match_on_intersection(self):
         g = grant(anchor=Anchor(keywords=frozenset({"regression"})))
         assert g.permits(public_bug())
@@ -109,6 +150,7 @@ class TestAnchorRules:
     def test_structural_rules_are_distinguished_from_narrowing_ones(self):
         assert Anchor(product=frozenset({"Core"})).has_structural_rule()
         assert Anchor(static_bugs=frozenset({1})).has_structural_rule()
+        assert Anchor(related_to=frozenset({1})).has_structural_rule()
         assert Anchor(
             component=frozenset({Component("Core", "DOM")})
         ).has_structural_rule()
