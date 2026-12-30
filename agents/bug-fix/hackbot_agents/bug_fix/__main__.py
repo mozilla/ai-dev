@@ -1,13 +1,18 @@
 from typing import Annotated
 
-from hackbot_runtime import HackbotContext, checkout_revision, run_async
+from hackbot_runtime import (
+    BaseAgentInputs,
+    HackbotContext,
+    checkout_revision,
+    run_async,
+)
 from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .agent import BugFixResult, run_bug_fix
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_id: int
     # When following up on an existing Phabricator revision (e.g. triggered by a
     # webhook), the revision to update and the comment that mentioned Hackbot.
