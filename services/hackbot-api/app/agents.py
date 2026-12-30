@@ -58,7 +58,7 @@ _API_INPUTS = ("require_review", "runner")
 
 def _api_input_defaults(schema: dict[str, Any]) -> dict[str, Any]:
     """The defaults an agent's JSON Schema gives the inputs this API acts on."""
-    properties = schema.get("properties", {})
+    properties = schema["properties"]
     return {
         name: properties[name]["default"]
         for name in _API_INPUTS
@@ -138,7 +138,7 @@ class AgentSpec:
             return self.input_schema.model_validate(payload).model_dump(mode="json")
         # Null means unset. An input the agent doesn't declare is dropped, so it
         # never reaches its environment.
-        declared = self.input_schema.get("properties", {})
+        declared = self.input_schema["properties"]
         given = {k: v for k, v in payload.items() if k in declared and v is not None}
         inputs = {**_api_input_defaults(self.input_schema), **given}
         validator = jsonschema_rs.Draft202012Validator(
