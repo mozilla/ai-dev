@@ -5,6 +5,7 @@ from typing import Literal
 from autowebcompat_tools.inputs import BugDataInput, BugIdInput
 from autowebcompat_tools.task import RunTracker, TaskConfig
 from hackbot_runtime import (
+    BaseAgentInputs,
     HackbotAgentResult,
     HackbotContext,
     run_async,
@@ -22,7 +23,7 @@ from .agent import (
 logger = logging.getLogger("autowebcompat-etp")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_data: str | None = None
     bug_id: int | None = None
     model: str | None = None
