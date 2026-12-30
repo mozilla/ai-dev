@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from autowebcompat_tools.inputs import BugDataInput, BugIdInput
 from autowebcompat_tools.task import RunTracker, TaskConfig
 from hackbot_runtime import (
+    BaseAgentInputs,
     HackbotAgentResult,
     HackbotContext,
     checkout_revision,
@@ -19,7 +20,7 @@ from .config import CHECKOUT_DEPTH, PHABRICATOR_READ_TOOLS
 logger = logging.getLogger("autowebcompat-intervention")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_data: str | None = None
     bug_id: int | None = None
     revision_id: int | None = None
