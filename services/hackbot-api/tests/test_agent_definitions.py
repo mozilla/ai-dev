@@ -203,6 +203,7 @@ async def test_only_declared_inputs_reach_the_environment(records):
         "BUG_ID": "1",
         "PARENT_RUN_ID": str(parent),
         "REQUIRE_REVIEW": "True",
+        "RUNNER": "default",
     }
 
 
@@ -214,7 +215,30 @@ def test_a_run_starts(records, triggered, client, db):
     assert triggered["env"]["BUG_ID"] == "7"
     assert db.added.bug_id == 7
     assert triggered["env"]["HACKBOT_RUNNER"] == "default"
-    assert db.added.inputs == {"bug_id": 7, "mode": "slow"}
+    # Only the defaults this API needs: the agent has its own for the rest.
+    assert db.added.inputs == {
+        "require_review": False,
+        "runner": "default",
+        "bug_id": 7,
+        "mode": "slow",
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [({}, True), ({"require_review": None}, True), ({"require_review": False}, False)],
+)
+def test_an_agent_can_have_its_own_default_for_review(
+    records, triggered, client, db, given, expected
+):
+    properties = {
+        **DEFINITION["input_schema"]["properties"],
+        "require_review": {"type": "boolean", "default": True},
+    }
+    schema = {**DEFINITION["input_schema"], "properties": properties}
+    records["new-agent"] = _record({**DEFINITION, "input_schema": schema})
+    client.post("/agents/new-agent/runs", json={"bug_id": 7, **given})
+    assert db.added.inputs["require_review"] is expected
 
 
 def test_bad_inputs_are_a_422(records, triggered, client):

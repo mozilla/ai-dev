@@ -52,6 +52,20 @@ from app.schemas import (
 log = logging.getLogger(__name__)
 
 
+# Inputs this API acts on, so it needs their values even if a request omits them.
+_API_INPUTS = ("require_review", "runner")
+
+
+def _api_input_defaults(schema: dict[str, Any]) -> dict[str, Any]:
+    """The defaults an agent's JSON Schema gives the inputs this API acts on."""
+    properties = schema.get("properties", {})
+    return {
+        name: properties[name]["default"]
+        for name in _API_INPUTS
+        if name in properties and "default" in properties[name]
+    }
+
+
 @dataclass(frozen=True)
 class AgentSpec:
     name: str
@@ -125,7 +139,8 @@ class AgentSpec:
         # Null means unset. An input the agent doesn't declare is dropped, so it
         # never reaches its environment.
         declared = self.input_schema.get("properties", {})
-        inputs = {k: v for k, v in payload.items() if k in declared and v is not None}
+        given = {k: v for k, v in payload.items() if k in declared and v is not None}
+        inputs = {**_api_input_defaults(self.input_schema), **given}
         validator = jsonschema_rs.Draft202012Validator(
             self.input_schema, validate_formats=True
         )
