@@ -51,6 +51,7 @@ from .shims import (
     build_shims_server,
     matching_shims,
     parse_shims,
+    unreadable_shims,
 )
 from .tracker_lists import (
     CHECK_TRACKER_LISTS_TOOL,
@@ -466,7 +467,7 @@ def bug_tags(result: EtpInvestigationResult) -> tuple[list[str], list[str]]:
 def find_existing_shims(shim: ProposedShim | None) -> list[dict[str, Any]] | None:
     """Existing shims whose URL patterns cover a host the proposal touches.
 
-    Returns None if `shims.js` couldn't be fetched.
+    Returns None if `shims.js` couldn't be fetched or parsed.
     """
     if shim is None:
         return []
@@ -478,6 +479,8 @@ def find_existing_shims(shim: ProposedShim | None) -> list[dict[str, Any]] | Non
         logger.exception("could not fetch or parse the existing shims")
         return None
 
+    if unreadable := unreadable_shims(existing):
+        logger.warning("could not read these shims: %s", ", ".join(unreadable))
     matches = matching_shims(
         existing, {pattern_host(p) for p in shim.matches + shim.unblocksOnOptIn}
     )
