@@ -32,8 +32,6 @@ services:
       - MODEL
       - MAX_TURNS
       - EFFORT
-      - REQUIRE_REVIEW
-      - RUNNER
       - BROKER_URL=http://perf-fix-scout-broker:8765
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:?error}
       # No uploader locally: summary/logs are written under /artifacts/<run_id>,
