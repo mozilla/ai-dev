@@ -87,7 +87,12 @@ class LandoClient:
         Keyed by ``landoCommitID`` rather than a revision because the push has
         no revision yet: Lando applies the patches asynchronously, so this URL
         is valid (if initially empty) the moment the job is created.
+
+        Deployments without a Treeherder mapping link to Lando's own job page.
         """
+        if not self.settings.instance_id:
+            return self.job_url(job_id)
+
         return (
             f"{TREEHERDER_URL}/jobs?repo={repo_name}"
             f"&landoInstance={self.settings.instance_id}"

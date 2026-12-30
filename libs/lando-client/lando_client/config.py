@@ -11,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # declared in mozilla-central's `.lando.ini` (one `instance_id`/`api_domain`
 # pair per section) and mapped back to a host by Treeherder itself.
 INSTANCE_IDS_BY_HOST = {
+    "lando.allizom.org": None,  # Treeherder has no mapping for staging.
     "lando.moz.tools": "lando-prod-2025",
     "lando-dev.allizom.org": "lando-dev-2025",
     "api.lando.services.mozilla.com": "lando-prod",
@@ -37,8 +38,8 @@ class LandoSettings(BaseModel):
     @model_validator(mode="after")
     def _resolve_instance_id(self) -> LandoSettings:
         host = urlsplit(self.url).hostname
-        resolved = INSTANCE_IDS_BY_HOST.get(host)
-        if not resolved and not self.instance_id:
+        resolved = INSTANCE_IDS_BY_HOST.get(host) if host else None
+        if host not in INSTANCE_IDS_BY_HOST and not self.instance_id:
             known_hosts = ", ".join(sorted(INSTANCE_IDS_BY_HOST))
             raise ValueError(
                 f"Unknown Lando host {host!r}: cannot tell which deployment "
