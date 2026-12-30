@@ -7,15 +7,21 @@
 
 from typing import Annotated, Literal
 
-from hackbot_runtime import AgentError, HackbotAgentResult, HackbotContext, run_async
+from hackbot_runtime import (
+    AgentError,
+    BaseAgentInputs,
+    HackbotAgentResult,
+    HackbotContext,
+    run_async,
+)
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from . import dataset
 from .runner import Experiment, Runner
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # Weave dataset ref, pinned by version (`name:digest`).
     dataset: str
     agent: Literal["prompt-executor"] = "prompt-executor"
