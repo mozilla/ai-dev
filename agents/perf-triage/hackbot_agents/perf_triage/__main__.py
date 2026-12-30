@@ -3,8 +3,8 @@ import logging
 from hackbot_agents.perf_triage.inputs import BugIdInput
 from hackbot_agents.perf_triage.tasks import RunTracker, TaskConfig
 from hackbot_agents.perf_triage.triage import PerfTriage
-from hackbot_runtime import HackbotContext, run_async
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
+from pydantic_settings import SettingsConfigDict
 
 from .agent import PerfTriageFindings, run_perf_triage
 from .plugin import ensure_perf_plugin
@@ -12,7 +12,7 @@ from .plugin import ensure_perf_plugin
 logger = logging.getLogger("perf-triage")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # Every field here MUST also appear in compose.yml's environment list, or
     # Docker drops it and the default silently applies (tests/test_compose_env.py).
     bug_id: int

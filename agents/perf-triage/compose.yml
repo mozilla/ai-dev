@@ -39,6 +39,8 @@ services:
       - MODEL
       - MAX_TURNS
       - EFFORT
+      - REQUIRE_REVIEW
+      - RUNNER
       # Unset or empty means the installed calculator package.
       - PERF_TRIAGE_PATH
       # The perf plugin is baked into the image (Dockerfile, repo-fetch stage).
