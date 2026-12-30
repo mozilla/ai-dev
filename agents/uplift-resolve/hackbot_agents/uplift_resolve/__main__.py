@@ -1,9 +1,9 @@
 import logging
 from typing import Annotated
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .agent import UpliftResult, run_uplift
 from .models import EFFORT, FULL_SHA_PATTERN, MODEL, UpliftSource
@@ -11,7 +11,7 @@ from .models import EFFORT, FULL_SHA_PATTERN, MODEL, UpliftSource
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     """The per-run inputs, read from the environment the platform sets.
 
     hackbot-api upper-cases each field name and JSON-encodes lists.
