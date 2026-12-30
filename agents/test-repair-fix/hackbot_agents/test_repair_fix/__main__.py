@@ -65,7 +65,8 @@ async def main(ctx: HackbotContext) -> TestRepairFixResult:
     from .agent import run_fix
 
     inputs = AgentInputs()
-    bugzilla_mcp_url = LocalSettings().bugzilla_mcp_url
+    local = LocalSettings()
+    bugzilla_mcp_url = local.bugzilla_mcp_url
     parent = ctx.parent_artifacts_dir
     analysis, task_id, investigation = _load_analysis(parent)
     logger.info("Fixing %s for task %s", analysis.culprit_commit, task_id)
