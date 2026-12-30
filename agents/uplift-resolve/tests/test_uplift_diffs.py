@@ -74,7 +74,7 @@ class StubConduit:
 
 async def test_writes_fetched_diff_to_expected_path(tmp_path):
     client = StubConduit(diffs={9: [400]})
-    source = PhabricatorSource(revision_id=9)
+    source = PhabricatorSource(kind="phabricator", revision_id=9)
 
     fetched = await fetch_source_diffs(client, [source], tmp_path)
 
@@ -91,8 +91,8 @@ async def test_two_pins_on_one_revision_do_not_share_a_file(tmp_path):
     """Every source is fetched up front, so a shared filename loses a pin."""
     client = StubConduit(diffs={9: [10, 20]})
     sources = [
-        PhabricatorSource(revision_id=9, diff_id=10),
-        PhabricatorSource(revision_id=9, diff_id=20),
+        PhabricatorSource(kind="phabricator", revision_id=9, diff_id=10),
+        PhabricatorSource(kind="phabricator", revision_id=9, diff_id=20),
     ]
 
     fetched = await fetch_source_diffs(client, sources, tmp_path)
@@ -107,7 +107,9 @@ async def test_pinned_diff_id_is_used_verbatim(tmp_path):
     client = StubConduit(diffs={9: [317, 400]})
 
     await fetch_source_diffs(
-        client, [PhabricatorSource(revision_id=9, diff_id=317)], tmp_path
+        client,
+        [PhabricatorSource(kind="phabricator", revision_id=9, diff_id=317)],
+        tmp_path,
     )
 
     assert client.raw_diff_calls == [317], (
@@ -118,7 +120,9 @@ async def test_pinned_diff_id_is_used_verbatim(tmp_path):
 async def test_missing_diff_id_falls_back_to_the_latest():
     client = StubConduit(diffs={9: [317, 400]})
 
-    diff = await PhabricatorSource(revision_id=9).resolve_diff(client)
+    diff = await PhabricatorSource(kind="phabricator", revision_id=9).resolve_diff(
+        client
+    )
 
     assert diff.id == 400, "Without a pin, the revision's newest diff is used."
 
@@ -127,21 +131,23 @@ async def test_revision_without_any_diff_is_an_agent_error():
     client = StubConduit(diffs={})
 
     with pytest.raises(AgentError, match="D9 has no diffs"):
-        await PhabricatorSource(revision_id=9).resolve_diff(client)
+        await PhabricatorSource(kind="phabricator", revision_id=9).resolve_diff(client)
 
 
 async def test_pinned_diff_from_another_revision_is_an_agent_error():
     client = StubConduit(diffs={9: [400]})
 
     with pytest.raises(AgentError, match="does not belong to D9"):
-        await PhabricatorSource(revision_id=9, diff_id=123).resolve_diff(client)
+        await PhabricatorSource(
+            kind="phabricator", revision_id=9, diff_id=123
+        ).resolve_diff(client)
 
 
 async def test_author_travels_with_the_diff(tmp_path):
     client = StubConduit(diffs={9: [400]})
 
     fetched = await fetch_source_diffs(
-        client, [PhabricatorSource(revision_id=9)], tmp_path
+        client, [PhabricatorSource(kind="phabricator", revision_id=9)], tmp_path
     )
 
     assert fetched[0].author == "Author 400 <author400@example.com>", (
@@ -153,7 +159,7 @@ async def test_base_commit_is_expanded_to_a_full_hash(tmp_path):
     client = StubConduit(diffs={9: [400]})
 
     fetched = await fetch_source_diffs(
-        client, [PhabricatorSource(revision_id=9)], tmp_path
+        client, [PhabricatorSource(kind="phabricator", revision_id=9)], tmp_path
     )
 
     assert client.resolve_calls == ["base400"], (
@@ -169,7 +175,7 @@ async def test_an_unexpandable_base_commit_is_reported_as_none(tmp_path):
     client = StubConduit(diffs={9: [400]}, unresolvable={"base400"})
 
     fetched = await fetch_source_diffs(
-        client, [PhabricatorSource(revision_id=9)], tmp_path
+        client, [PhabricatorSource(kind="phabricator", revision_id=9)], tmp_path
     )
 
     assert fetched[0].base_commit is None, (
@@ -181,7 +187,10 @@ async def test_an_unexpandable_base_commit_is_reported_as_none(tmp_path):
 async def test_requested_sources_record_what_each_input_resolved_to(tmp_path):
     """An unpinned input does not say which diff ran, so the result records it."""
     client = StubConduit(diffs={9: [317, 400]})
-    sources = [GitSource(commit="a" * 40), PhabricatorSource(revision_id=9)]
+    sources = [
+        GitSource(kind="git", commit="a" * 40),
+        PhabricatorSource(kind="phabricator", revision_id=9),
+    ]
 
     requested = describe_requested(
         sources, await fetch_source_diffs(client, sources, tmp_path)
@@ -208,7 +217,7 @@ async def test_requested_sources_record_what_each_input_resolved_to(tmp_path):
 async def test_git_sources_fetch_nothing(tmp_path):
     client = StubConduit()
 
-    sources = [GitSource(commit="a" * 40)]
+    sources = [GitSource(kind="git", commit="a" * 40)]
 
     fetched = await fetch_source_diffs(client, sources, tmp_path)
 
@@ -221,9 +230,9 @@ async def test_git_sources_fetch_nothing(tmp_path):
 async def test_a_stack_is_fetched_in_order(tmp_path):
     client = StubConduit(diffs={1: [10], 2: [88, 99]})
     sources = [
-        GitSource(commit="a" * 40),
-        PhabricatorSource(revision_id=1),
-        PhabricatorSource(revision_id=2, diff_id=88),
+        GitSource(kind="git", commit="a" * 40),
+        PhabricatorSource(kind="phabricator", revision_id=1),
+        PhabricatorSource(kind="phabricator", revision_id=2, diff_id=88),
     ]
 
     fetched = await fetch_source_diffs(client, sources, tmp_path)

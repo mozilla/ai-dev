@@ -53,7 +53,7 @@ class FetchedDiff:
 class GitSource(BaseModel):
     """A patch to uplift, identified by a git commit in the Firefox repo."""
 
-    kind: Literal["git"] = "git"
+    kind: Literal["git"]
     commit: str = Field(
         pattern=FULL_SHA_PATTERN, description="Full git commit SHA to cherry-pick."
     )
@@ -88,7 +88,7 @@ class PhabricatorSource(BaseModel):
     reach the job as environment variables, which a large diff will not fit.
     """
 
-    kind: Literal["phabricator"] = "phabricator"
+    kind: Literal["phabricator"]
     revision_id: int = Field(description="Phabricator revision id (the D-number).")
 
     # Pin the exact diff. Lando knows which one it landed; without a pin, a
