@@ -1,9 +1,9 @@
 import logging
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.phabricator import PATCH_ACTION_TYPES
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .agent import BuildRepairResult, run_build_repair
 from .config import CHECKOUT_DEPTH, NOTIFY_ONLY_WITH_PATCH
@@ -13,7 +13,7 @@ from .resolve import PushInfo, linux_build_env, resolve_push
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # Failing Taskcluster build tasks {task_name: task_id}; the agent resolves the
     # push commits from them. git_commit / bug_id are optional overrides.
     failure_tasks: dict[str, str]
