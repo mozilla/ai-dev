@@ -1,7 +1,7 @@
 import sys
 
-from hackbot_runtime import HackbotContext, run_async
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
+from pydantic_settings import SettingsConfigDict
 
 from .agent import FrontendTriageResult, run_frontend_triage
 from .notify import record_notification
@@ -24,7 +24,7 @@ DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "high"
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     bug_id: int
     model: str = DEFAULT_MODEL
     max_turns: int | None = None
