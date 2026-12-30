@@ -39,7 +39,8 @@ def checkout_and_bootstrap(ctx: HackbotContext) -> None:
 
 async def main(ctx: HackbotContext) -> GeckoTriageResult:
     inputs = AgentInputs()
-    toolkit_dir = LocalSettings().fx_bug_toolkit_dir
+    local = LocalSettings()
+    toolkit_dir = local.fx_bug_toolkit_dir
     require_toolkit(toolkit_dir)
     bugzilla_mcp_server = {"type": "http", "url": ctx.broker_endpoint("/mcp")}
 
