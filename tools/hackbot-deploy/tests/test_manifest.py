@@ -129,6 +129,12 @@ def test_package_versions(tmp_path: Path) -> None:
         manifest.package_version(tmp_path, "services/two")
 
 
+def _schema(**inputs: dict) -> str:
+    """The JSON Schema of an AgentInputs with these fields and the shared ones."""
+    shared = {"require_review": {"type": "boolean"}, "runner": {"type": "string"}}
+    return json.dumps({"type": "object", "properties": {**shared, **inputs}})
+
+
 def _agent(root: Path, table: str, schema: str | None = None) -> tuple[Path, Path]:
     toml, inputs = root / "hackbot.toml", root / "my-agent.inputs.json"
     toml.write_text(table)
@@ -144,9 +150,9 @@ def test_the_definition_carries_the_whole_file_but_the_shape(tmp_path: Path) -> 
         "[not_known_here]\nx = 1\n"
         "[[deploy.runner]]\nname = 'default'\n"
     )
-    assert manifest.load_definition(*_agent(tmp_path, table, '{"type": "object"}')) == {
+    assert manifest.load_definition(*_agent(tmp_path, table, _schema())) == {
         "description": "Mine.",
-        "input_schema": {"type": "object"},
+        "input_schema": json.loads(_schema()),
         "config": {
             "actions": {"auto_apply": True, "github": {"repository": "a/b"}},
             "not_known_here": {"x": 1},
@@ -155,7 +161,7 @@ def test_the_definition_carries_the_whole_file_but_the_shape(tmp_path: Path) -> 
 
 
 def test_an_empty_actions_table_is_enough(tmp_path: Path) -> None:
-    definition = manifest.load_definition(*_agent(tmp_path, "[actions]\n", "{}"))
+    definition = manifest.load_definition(*_agent(tmp_path, "[actions]\n", _schema()))
     assert definition and definition["config"] == {"actions": {}}
 
 
@@ -177,7 +183,7 @@ def test_a_definition_needs_the_input_schema(
         ("broker_url", {"type": "string"}, "the platform sets BROKER_URL"),
         ("sentry_environment", {"type": "string"}, "sets SENTRY_ENVIRONMENT"),
         ("run_id", {"type": "string"}, "the platform sets RUN_ID"),
-        ("runner", {"type": "string"}, "hackbot-api handles it"),
+        ("runner", {"type": "integer"}, "must be .*string"),
         ("bug_id", {"type": "string"}, "must be .*integer"),
         ("parent_run_id", {"type": "string"}, "must be .*uuid"),
     ],
@@ -185,7 +191,7 @@ def test_a_definition_needs_the_input_schema(
 def test_inputs_the_platform_could_not_pass_are_refused(
     tmp_path: Path, name: str, declared: dict, message: str
 ) -> None:
-    schema = json.dumps({"properties": {name: declared}})
+    schema = _schema(**{name: declared})
     with pytest.raises(manifest.ManifestError, match=f"input {name}: .*{message}"):
         manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
 
@@ -201,8 +207,14 @@ def test_inputs_the_platform_could_not_pass_are_refused(
 def test_inputs_the_platform_can_pass_are_accepted(
     tmp_path: Path, name: str, declared: dict
 ) -> None:
-    schema = json.dumps({"properties": {name: declared}})
+    schema = _schema(**{name: declared})
     assert manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
+
+
+def test_an_agent_has_to_have_the_shared_inputs(tmp_path: Path) -> None:
+    schema = json.dumps({"properties": {"bug_id": {"type": "integer"}}})
+    with pytest.raises(manifest.ManifestError, match="BaseAgentInputs"):
+        manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
 
 
 def test_a_definition_needs_a_description(tmp_path: Path) -> None:

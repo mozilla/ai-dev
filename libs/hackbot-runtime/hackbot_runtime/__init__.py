@@ -2,6 +2,7 @@ from hackbot_runtime.actions.recorder import ActionsRecorder
 from hackbot_runtime.config import HackbotConfig
 from hackbot_runtime.context import HackbotContext
 from hackbot_runtime.errors import AgentError
+from hackbot_runtime.inputs import BaseAgentInputs
 from hackbot_runtime.pull_request import checkout_pull_request
 from hackbot_runtime.results import HackbotAgentResult
 from hackbot_runtime.revision import checkout_revision
@@ -12,6 +13,7 @@ from hackbot_runtime.uploader import SignedPolicyUploader
 __all__ = [
     "ActionsRecorder",
     "AgentError",
+    "BaseAgentInputs",
     "HackbotAgentResult",
     "HackbotConfig",
     "HackbotContext",

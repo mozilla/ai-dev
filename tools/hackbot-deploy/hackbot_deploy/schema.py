@@ -120,11 +120,14 @@ BROKER_RESERVED_ENV = frozenset(
 # override.
 INPUT_RESERVED_ENV = (AGENT_RESERVED_ENV | RUN_ENV) - {"WEAVE_PROJECT"}
 
-# Inputs hackbot-api adds to every agent's and handles itself.
-SHARED_INPUTS = frozenset({"require_review", "runner"})
+# Inputs every agent has to have, from hackbot-runtime's BaseAgentInputs. A request's
+# undeclared inputs are dropped, so without them its `require_review` would be too.
+SHARED_INPUTS = ("require_review", "runner")
 
 # Inputs hackbot-api reads itself, so what they accept isn't the agent's choice.
 INPUT_SCHEMAS = {
+    "require_review": {"type": "boolean"},
+    "runner": {"type": "string"},
     "bug_id": {"type": "integer"},
     "parent_run_id": {"type": "string", "format": "uuid"},
 }
