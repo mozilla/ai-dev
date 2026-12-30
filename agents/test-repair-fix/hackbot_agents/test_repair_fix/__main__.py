@@ -12,7 +12,7 @@ from hackbot_agents.test_repair.resolve import (
     Investigation,
     sheriff_classification,
 )
-from hackbot_runtime import AgentError, HackbotContext, run_async
+from hackbot_runtime import AgentError, BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.phabricator import PATCH_ACTION_TYPES
 from pydantic import Field
@@ -25,7 +25,7 @@ from .notify import build_email, recipients
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # The test-repair run to continue from; the investigation, verdict and failure
     # logs come from its artifacts, which the runtime fetches. Callers have to give a
     # UUID, but the id of a local run isn't one.
