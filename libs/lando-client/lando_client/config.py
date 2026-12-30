@@ -38,20 +38,28 @@ class LandoSettings(BaseModel):
     @model_validator(mode="after")
     def _resolve_instance_id(self) -> LandoSettings:
         host = urlsplit(self.url).hostname
-        resolved = INSTANCE_IDS_BY_HOST.get(host) if host else None
-        if host not in INSTANCE_IDS_BY_HOST and not self.instance_id:
+        if host is None or host not in INSTANCE_IDS_BY_HOST:
+            if self.instance_id:
+                return self
+
             known_hosts = ", ".join(sorted(INSTANCE_IDS_BY_HOST))
             raise ValueError(
                 f"Unknown Lando host {host!r}: cannot tell which deployment "
                 "Treeherder should link to. Set LANDO_INSTANCE_ID explicitly "
                 f"(known hosts: {known_hosts})."
             )
-        if resolved and self.instance_id and self.instance_id != resolved:
+
+        resolved = INSTANCE_IDS_BY_HOST[host]
+        if resolved is None:
+            # Staging has no Treeherder ID. Keep any explicit override.
+            return self
+
+        if self.instance_id and self.instance_id != resolved:
             raise ValueError(
                 f"LANDO_INSTANCE_ID {self.instance_id!r} does not match the "
                 f"known deployment for {host!r} ({resolved!r})."
             )
-        if resolved and not self.instance_id:
+        if not self.instance_id:
             self.instance_id = resolved
 
         return self
