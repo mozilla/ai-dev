@@ -1,20 +1,18 @@
 """scripts/input_schema.py: exporting an agent's inputs as JSON Schema."""
 
-import importlib.util
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Annotated
-from uuid import UUID
 
 import pytest
 from hackbot_deploy import manifest
-from pydantic import Field
-from pydantic_settings import BaseSettings
+from pydantic import BaseModel, Field
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "tools/hackbot-deploy/scripts/input_schema.py"
@@ -24,15 +22,6 @@ DEFINED_AGENTS = sorted(
     for path in REPO.glob("agents/*/hackbot.toml")
     if "actions" in tomllib.loads(path.read_text())
 )
-
-
-@pytest.fixture(scope="session")
-def script():
-    # A standalone script, not part of the package: load it from its path.
-    spec = importlib.util.spec_from_file_location("input_schema", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(scope="session")
@@ -68,22 +57,37 @@ def test_every_agent_has_a_definition_that_can_be_released(
     assert manifest.load_definition(REPO / "agents" / agent / "hackbot.toml", inputs)
 
 
-class AgentInputs(BaseSettings):
-    bug_id: int
-    parent_run_id: UUID | None = None
-    max_turns: Annotated[int, Field(ge=1)] = 30
+class BaseAgentInputs(BaseModel):
+    """Stands in for hackbot-runtime's, which isn't installed here."""
 
 
-def test_it_prints_the_schema(script, monkeypatch, capsys):
+def _print_schema(monkeypatch, inputs: type | None) -> None:
+    """Run the script on an agent whose ``AgentInputs`` is ``inputs``."""
+    runtime = ModuleType("hackbot_runtime")
+    runtime.BaseAgentInputs = BaseAgentInputs
     module = ModuleType("hackbot_agents.my_agent.__main__")
-    module.AgentInputs = AgentInputs
-    for name in ("hackbot_agents", "hackbot_agents.my_agent"):
-        monkeypatch.setitem(sys.modules, name, ModuleType(name))
-    monkeypatch.setitem(sys.modules, module.__name__, module)
+    module.AgentInputs = inputs
+    packages = (ModuleType("hackbot_agents"), ModuleType("hackbot_agents.my_agent"))
+    for fake in (runtime, *packages, module):
+        monkeypatch.setitem(sys.modules, fake.__name__, fake)
     monkeypatch.setattr(sys, "argv", ["input_schema", "my-agent"])
+    runpy.run_path(str(SCRIPT), run_name="__main__")
 
-    script.main()
+
+def test_it_prints_the_schema(monkeypatch, capsys):
+    class AgentInputs(BaseAgentInputs):
+        bug_id: int
+        max_turns: Annotated[int, Field(ge=1)] = 30
+
+    _print_schema(monkeypatch, AgentInputs)
     schema = json.loads(capsys.readouterr().out)
-    assert set(schema["properties"]) == {"bug_id", "parent_run_id", "max_turns"}
+    assert set(schema["properties"]) == {"bug_id", "max_turns"}
     assert schema["required"] == ["bug_id"]
     assert schema["properties"]["max_turns"]["minimum"] == 1
+
+
+@pytest.mark.parametrize("inputs", [None, BaseModel])
+def test_only_inputs_with_the_shared_ones_count(monkeypatch, capsys, inputs):
+    with pytest.raises(SystemExit):
+        _print_schema(monkeypatch, inputs)
+    assert "based on BaseAgentInputs" in capsys.readouterr().err

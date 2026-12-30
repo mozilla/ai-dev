@@ -12,7 +12,7 @@ import argparse
 import importlib
 import json
 
-from pydantic_settings import BaseSettings
+from hackbot_runtime import BaseAgentInputs
 
 
 def main() -> None:
@@ -21,8 +21,8 @@ def main() -> None:
     args = parser.parse_args()
     module_name = f"hackbot_agents.{args.agent.replace('-', '_')}.__main__"
     model = getattr(importlib.import_module(module_name), "AgentInputs", None)
-    if not (isinstance(model, type) and issubclass(model, BaseSettings)):
-        parser.error(f"{module_name} has no AgentInputs settings class")
+    if not (isinstance(model, type) and issubclass(model, BaseAgentInputs)):
+        parser.error(f"{module_name} has no AgentInputs based on BaseAgentInputs")
     print(json.dumps(model.model_json_schema()))
 
 

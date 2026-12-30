@@ -18,7 +18,6 @@ from hackbot_deploy.schema import (
     INPUT_RESERVED_ENV,
     INPUT_SCHEMAS,
     NAME_PATTERN,
-    SHARED_INPUTS,
     DeployConfig,
 )
 
@@ -45,15 +44,8 @@ def load_config(path: Path) -> DeployConfig | None:
 
 
 def check_input_schema(schema: dict[str, Any]) -> None:
-    """Raise ManifestError if hackbot-api couldn't use the agent's inputs."""
-    properties = schema.get("properties", {})
-    for name in SHARED_INPUTS:
-        if name not in properties:
-            raise ManifestError(
-                f"input {name}: missing; AgentInputs has to inherit from "
-                "hackbot-runtime's BaseAgentInputs"
-            )
-    for name, declared in properties.items():
+    """Raise ManifestError for an input that hackbot-api couldn't pass to the agent."""
+    for name, declared in schema.get("properties", {}).items():
         if name.upper() in INPUT_RESERVED_ENV:
             raise ManifestError(
                 f"input {name}: the platform sets {name.upper()}, so it can't be an "

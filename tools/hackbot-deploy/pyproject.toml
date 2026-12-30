@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pydantic-settings>=2.0", "pytest>=8.0.0"]
+dev = ["pytest>=8.0.0"]
 
 [project.scripts]
 hackbot-deploy = "hackbot_deploy.cli:main"

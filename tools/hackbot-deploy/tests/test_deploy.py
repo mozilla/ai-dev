@@ -273,8 +273,7 @@ def test_a_release_records_the_schema_the_image_printed(
     assert not released
     assert "no usable input schema" in failed[0]
 
-    shared = {"require_review": {"type": "boolean"}, "runner": {"type": "string"}}
-    schema = {"type": "object", "properties": shared}
+    schema = {"type": "object", "properties": {"bug_id": {"type": "integer"}}}
     (tmp_path / "scout.inputs.json").write_text(json.dumps(schema))
     released, failed = release.run(
         cloud, DEV, planned, tmp_path, actor="test", root=tmp_path

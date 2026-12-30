@@ -130,9 +130,8 @@ def test_package_versions(tmp_path: Path) -> None:
 
 
 def _schema(**inputs: dict) -> str:
-    """The JSON Schema of an AgentInputs with these fields and the shared ones."""
-    shared = {"require_review": {"type": "boolean"}, "runner": {"type": "string"}}
-    return json.dumps({"type": "object", "properties": {**shared, **inputs}})
+    """The JSON Schema of an AgentInputs with these fields."""
+    return json.dumps({"type": "object", "properties": inputs})
 
 
 def _agent(root: Path, table: str, schema: str | None = None) -> tuple[Path, Path]:
@@ -183,7 +182,6 @@ def test_a_definition_needs_the_input_schema(
         ("broker_url", {"type": "string"}, "the platform sets BROKER_URL"),
         ("sentry_environment", {"type": "string"}, "sets SENTRY_ENVIRONMENT"),
         ("run_id", {"type": "string"}, "the platform sets RUN_ID"),
-        ("runner", {"type": "integer"}, "must be .*string"),
         ("bug_id", {"type": "string"}, "must be .*integer"),
         ("parent_run_id", {"type": "string"}, "must be .*uuid"),
     ],
@@ -209,12 +207,6 @@ def test_inputs_the_platform_can_pass_are_accepted(
 ) -> None:
     schema = _schema(**{name: declared})
     assert manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
-
-
-def test_an_agent_has_to_have_the_shared_inputs(tmp_path: Path) -> None:
-    schema = json.dumps({"properties": {"bug_id": {"type": "integer"}}})
-    with pytest.raises(manifest.ManifestError, match="BaseAgentInputs"):
-        manifest.load_definition(*_agent(tmp_path, "[actions]\n", schema))
 
 
 def test_a_definition_needs_a_description(tmp_path: Path) -> None:
