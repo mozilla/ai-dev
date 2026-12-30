@@ -10,16 +10,18 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
-from app import actions_applier, agents
+from app import actions_applier
 from app.actions_applier import (
     apply_all_pending,
     on_run_completed,
     resolve_placeholders,
 )
-from app.agents import AGENT_REGISTRY, AgentSpec
-from app.schemas import AgentInputs, RunStatus
+from app.agents import AgentSpec
+from app.schemas import RunStatus
+from conftest import AGENT_NAMES, agent_spec
 from phabricator_client import PhabricatorClient, PhabricatorSettings
 from sqlalchemy.dialects import postgresql
 
@@ -223,11 +225,7 @@ async def test_github_review_grouping_respects_auto_apply_policy(
         return rows
 
     monkeypatch.setattr(actions_applier, "ensure_action_rows", ensure)
-    monkeypatch.setattr(
-        agents,
-        "AGENT_REGISTRY",
-        {"bug-fix": _spec(never=frozenset({held_type}))},
-    )
+    _deploy(monkeypatch, _spec(never=frozenset({held_type})))
     handler = _RecordingHandler(
         SimpleNamespace(status="applied", result={}, error=None)
     )
@@ -300,19 +298,24 @@ class _FakeRun:
 
 
 def _spec(*, auto=True, consent=False, always=frozenset(), never=frozenset()):
-    """A real `AgentSpec` built with `replace` off a registry entry.
+    """A real `AgentSpec` built with `replace` off a real agent's.
 
     Every field then takes its production default, so a field added later can't read
     as absent. A hand-rolled namespace would instead raise `AttributeError` inside
     `_auto_apply_blocker`.
     """
     return replace(
-        AGENT_REGISTRY["bug-fix"],
+        agent_spec("bug-fix"),
         auto_apply_actions=auto,
         auto_apply_requires_consent=consent,
         always_apply_actions=always,
         never_apply_actions=never,
     )
+
+
+def _deploy(monkeypatch, spec: AgentSpec | None):
+    """Make ``spec`` the run's agent; None for one that isn't deployed."""
+    monkeypatch.setattr(actions_applier, "get_agent", AsyncMock(return_value=spec))
 
 
 def _auto_applies(spec, run):
@@ -427,10 +430,10 @@ def test_a_run_with_no_findings_at_all_is_held():
 
 
 def test_the_real_frontend_triage_spec_asks_for_consent():
-    # Asserts the live registry entry rather than a paraphrase of it. Without
-    # `auto_apply_requires_consent` the agent's verdict is ignored and a medium- or
+    # Asserts the agent's own settings rather than a paraphrase of them. Without
+    # `requires_consent` the agent's verdict is ignored and a medium- or
     # low-confidence run posts the same as a high one.
-    spec = AGENT_REGISTRY["frontend-triage"]
+    spec = agent_spec("frontend-triage")
     assert spec.auto_apply_actions is True
     assert spec.auto_apply_requires_consent is True
 
@@ -442,9 +445,10 @@ def test_which_agents_auto_apply_without_asking_for_consent():
     # it is a decision about that agent, so this records the gap rather than
     # closing it. Failing here means a new agent opted in without bounding what it
     # records.
+    specs = [agent_spec(name) for name in AGENT_NAMES]
     unbounded = {
-        name
-        for name, spec in AGENT_REGISTRY.items()
+        spec.name
+        for spec in specs
         if spec.auto_apply_actions and not spec.auto_apply_requires_consent
     }
     assert unbounded == {"autowebcompat-intervention", "bug-fix"}
@@ -533,9 +537,9 @@ async def test_a_partial_claim_is_rolled_back_rather_than_half_applied():
 
 
 def _patch_applier(monkeypatch, *, auto: bool | None, consent=False):
-    """Stub ensure/apply and the registry; record what got called.
+    """Stub ensure/apply and the agent; record what got called.
 
-    `auto=None` means the agent isn't in the registry at all.
+    `auto=None` means the agent isn't deployed at all.
     """
     calls = {"ensured": False, "applied": False}
 
@@ -548,8 +552,7 @@ def _patch_applier(monkeypatch, *, auto: bool | None, consent=False):
 
     monkeypatch.setattr(actions_applier, "ensure_action_rows", fake_ensure)
     monkeypatch.setattr(actions_applier, "_apply_pending_rows", fake_apply)
-    registry = {} if auto is None else {"bug-fix": _spec(auto=auto, consent=consent)}
-    monkeypatch.setattr(agents, "AGENT_REGISTRY", registry)
+    _deploy(monkeypatch, None if auto is None else _spec(auto=auto, consent=consent))
     return calls
 
 
@@ -633,7 +636,7 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
     )
     monkeypatch.setattr(actions_applier, "ensure_action_rows", fake_ensure)
     monkeypatch.setattr(actions_applier, "_apply_pending_rows", fake_apply)
-    monkeypatch.setattr(agents, "AGENT_REGISTRY", {"bug-fix": spec})
+    _deploy(monkeypatch, spec)
 
     await on_run_completed(
         _FakeDB(), _FakeRun(status=RunStatus.succeeded.value), _CLIENT, _CLIENT
@@ -643,13 +646,14 @@ async def test_succeeded_run_only_applies_eligible_action_types(monkeypatch):
 
 
 def test_agents_do_not_auto_apply_unless_they_opt_in():
-    # Auto-apply is opt-in: an agent whose registry entry leaves it unset records
+    # Auto-apply is opt-in: an agent whose definition leaves it unset records
     # its actions for a human to apply, even when the run vouches for itself.
     spec = AgentSpec(
         name="new-agent",
         description="An agent that doesn't opt in to auto-apply.",
         job_name="hackbot-agent-new-agent",
-        input_schema=AgentInputs,
+        input_schema={"type": "object", "properties": {}},
+        execution_timeout_seconds=3600,
     )
     assert not _auto_applies(spec, _run_with_findings(auto_apply=True))
 
@@ -1229,7 +1233,7 @@ async def test_comment_and_needinfo_clear_coalesce_into_one_update(monkeypatch):
 
 
 def test_build_repair_mails_unattended_but_holds_the_revision():
-    spec = AGENT_REGISTRY["build-repair"]
+    spec = agent_spec("build-repair")
     run = _run_with_findings()
     assert _action_auto_applies(spec, run, "email.send")
     assert not _action_auto_applies(spec, run, "phabricator.submit_patch")

@@ -96,7 +96,7 @@ async def list_agents() -> list[AgentDescriptor]:
         AgentDescriptor(
             name=spec.name,
             description=spec.description,
-            input_schema=spec.accepted_inputs(),
+            input_schema=spec.input_schema,
         )
         for spec in await all_agents()
     ]
@@ -161,7 +161,7 @@ async def create_run(
     # here: no transaction is held across them.
     runner = inputs.get("runner", DEFAULT_RUNNER)
     job_name = runner_job_name(agent, runner)
-    input_env = (agent.build_env or inputs_to_env)(inputs)
+    input_env = inputs_to_env(inputs)
     batch_spec = None
     runner_timeout = None
     if runner != DEFAULT_RUNNER:
@@ -280,11 +280,7 @@ async def create_run(
                 batch.run_seconds(batch_spec) + settings.batch_queue_allowance_seconds
             )
         else:
-            timeout = (
-                runner_timeout
-                or agent.execution_timeout_seconds
-                or settings.job_execution_timeout_seconds
-            )
+            timeout = runner_timeout or agent.execution_timeout_seconds
         policy = await gcs.generate_results_policy(str(run_id), timeout)
         env_overrides: dict[str, str] = {
             # First, so an input can't replace what the platform sets.

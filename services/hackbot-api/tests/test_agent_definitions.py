@@ -2,13 +2,13 @@
 
 import json
 import tomllib
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from app import agents, gcs, jobs, registry
+from app import agents, gcs, jobs
 from app.bugzilla_proxy_token import PUBLIC_READ_SCOPE
 from app.config import settings
+from conftest import AGENT_NAMES, AGENTS_DIR, agent_spec
 
 DEFINITION = {
     "description": "Does something new.",
@@ -64,19 +64,9 @@ def _record(definition: dict | None = None) -> dict:
 
 
 @pytest.fixture
-def records(monkeypatch):
-    """The environment's deployment records, by agent."""
-    store: dict = {"new-agent": _record(DEFINITION)}
-
-    async def read_json(name):
-        return store.get(name.removeprefix("deployments/agents/").removesuffix(".json"))
-
-    async def list_names(prefix):
-        return [f"{prefix}{name}.json" for name in store]
-
-    monkeypatch.setattr(registry, "_read_json", read_json)
-    monkeypatch.setattr(registry, "_list_names", list_names)
-    return store
+def records(records):
+    records["new-agent"] = _record(DEFINITION)
+    return records
 
 
 @pytest.fixture
@@ -110,28 +100,6 @@ async def test_the_spec_comes_from_the_record(records):
     assert spec.execution_timeout_seconds == 1800
 
 
-async def test_a_definition_wins_over_the_registry(records):
-    records["bug-fix"] = _record(DEFINITION)
-    assert (await agents.get_agent("bug-fix")).description == "Does something new."
-    listed = [s for s in await agents.all_agents() if s.name == "bug-fix"]
-    assert [spec.description for spec in listed] == ["Does something new."]
-
-
-async def test_the_registry_is_the_fallback(records):
-    # Released before it had a definition, and never released here at all.
-    records["bug-fix"] = _record()
-    for name in ("bug-fix", "build-repair"):
-        assert await agents.get_agent(name) is agents.AGENT_REGISTRY[name]
-    names = {spec.name for spec in await agents.all_agents()}
-    assert names == {*agents.AGENT_REGISTRY, "new-agent"}
-
-
-async def test_an_unusable_definition_does_not_fall_back(records):
-    # The old entry could apply what the definition meant to hold.
-    records["bug-fix"] = _record(_configured(actions={"hold_on_fridays": True}))
-    assert await agents.get_agent("bug-fix") is None
-
-
 async def test_an_unknown_agent(records):
     assert await agents.get_agent("nope") is None
 
@@ -157,10 +125,10 @@ async def test_an_unusable_definition_only_affects_its_agent(records, definition
     assert "new-agent" in names
 
 
-async def test_a_local_api_has_only_the_registry(monkeypatch):
+async def test_a_local_api_has_no_agents(monkeypatch):
     monkeypatch.setattr(settings, "registry_bucket", "")
     assert await agents.get_agent("new-agent") is None
-    assert len(await agents.all_agents()) == len(agents.AGENT_REGISTRY)
+    assert await agents.all_agents() == []
 
 
 @pytest.mark.parametrize(
@@ -260,7 +228,6 @@ def test_the_agent_is_listed_with_its_inputs(records, client):
     assert listed["new-agent"]["input_schema"] == DEFINITION["input_schema"]
 
 
-AGENTS_DIR = Path(__file__).parents[3] / "agents"
 # Every table an agent can have, whoever reads it. A misspelt one would be ignored.
 KNOWN_TABLES = {
     "actions",
@@ -274,21 +241,9 @@ KNOWN_TABLES = {
 }
 
 
-@pytest.mark.parametrize(
-    "path", sorted(AGENTS_DIR.glob("*/hackbot.toml")), ids=lambda path: path.parent.name
-)
-def test_every_agent_config_is_one_this_api_can_use(path):
+@pytest.mark.parametrize("name", AGENT_NAMES)
+def test_every_agent_config_is_one_this_api_can_use(name):
     """The deploy carries the file as it is, so a mistake has to be caught here."""
-    config = tomllib.loads(path.read_text())
+    config = tomllib.loads((AGENTS_DIR / name / "hackbot.toml").read_text())
     assert set(config) <= KNOWN_TABLES
-    # TODO: Require it once AGENT_REGISTRY is dropped.
-    if "actions" not in config:
-        assert path.parent.name in agents.AGENT_REGISTRY
-        return
-    shape = config.pop("deploy")
-    for runner in shape["runner"]:
-        runner.setdefault("timeout_seconds", 7200)
-    definition = {**DEFINITION, "config": config}
-    agents._spec_from_record(
-        path.parent.name, {"shape": shape, "definition": definition}
-    )
+    agent_spec(name)

@@ -101,7 +101,7 @@ steps:
               break
             fi
             docker inspect --format='{{index .RepoDigests 0}}' "$$image" > "/workspace/$$agent-$$target.digest"
-            # `release` fails an agent that needs the schema and has no valid one.
+            # `release` fails an agent that has no valid schema.
             if [ "$$target" = agent ]; then
               docker run --rm -i --network none --entrypoint python "$$image" - "$$agent" \
                 < tools/hackbot-deploy/scripts/input_schema.py > "/workspace/$$agent.inputs.json" \

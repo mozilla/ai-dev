@@ -25,8 +25,9 @@ images and shape in a record always belong together. Each history entry keeps
 its shape, so a rollback restores the shape with the images.
 
 The record also carries the agent's *definition*, which hackbot-api reads: its
-description, its inputs' JSON Schema and the rest of its ``hackbot.toml``. It is released, promoted and rolled
-back with the shape, but Terraform has no use for it, so it isn't part of it.
+description, its inputs' JSON Schema and the rest of its ``hackbot.toml``. It is
+released, promoted and rolled back with the shape, but Terraform has no use for
+it, so it isn't part of it.
 
 Services have no shape. Their infrastructure is written by hand in
 webservices-infra and changes there first, so an infra change that new code
@@ -392,9 +393,9 @@ def deploy_agent(
     ``images`` maps container name to image digest: ``agent``, plus ``broker``
     for agents with a broker on any runner. ``shape`` is the agent's
     ``[deploy]`` table in canonical form; the images must have been built
-    for it. ``definition`` is what hackbot-api needs to know about the agent, if
-    it isn't registered there by hand. With ``rollback``, leave them all out to
-    go back to the deployment before the current one.
+    for it. ``definition`` is what hackbot-api needs to know about the agent.
+    With ``rollback``, leave them all out to go back to the deployment before
+    the current one.
     """
     if rollback and (images is not None or shape is not None):
         raise DeployError(_ROLLBACK_WITH_IMAGES)
@@ -415,6 +416,10 @@ def deploy_agent(
     if shape is None:
         raise DeployError(
             f"{agent} in {env.name}: no shape given; Terraform builds the agent from its record's shape"
+        )
+    if not definition:
+        raise DeployError(
+            f"{agent} in {env.name}: no definition given; hackbot-api can't start the agent without one"
         )
 
     check_shape(agent, shape)

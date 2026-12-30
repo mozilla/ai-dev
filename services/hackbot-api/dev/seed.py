@@ -15,7 +15,6 @@ from typing import Any
 from uuid import UUID
 
 from app import gcs
-from app.agents import AGENT_REGISTRY
 from app.database import connection
 from app.database.models import Run, RunAction
 
@@ -37,8 +36,8 @@ def load_samples() -> list[tuple[dict[str, Any], dict[str, Path]]]:
 
 
 def build_run(sample: dict[str, Any], artifacts: dict[str, Path]) -> Run:
-    schema = AGENT_REGISTRY[sample["agent"]].input_schema
-    inputs = schema.model_validate(sample["inputs"]).model_dump(mode="json")
+    # As the API records them: with the defaults of the inputs it acts on.
+    inputs = {"require_review": False, "runner": "default", **sample["inputs"]}
     created_at = datetime.now(timezone.utc) - timedelta(minutes=sample["minutes_ago"])
 
     summary = None

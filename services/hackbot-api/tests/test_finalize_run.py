@@ -16,6 +16,7 @@ from app.jobs import ExecutionStatus
 from app.routers import runs as runs_module
 from app.routers.runs import finalize_run
 from app.schemas import ArtifactRef, RunStatus, RunSummary
+from conftest import agent_record
 
 
 @dataclass
@@ -126,8 +127,11 @@ def test_has_unsubmitted_patch(actions, artifacts, expected):
     assert runs_module._has_unsubmitted_patch(summary, artifact_refs) is expected
 
 
-async def test_logs_error_when_succeeded_run_records_no_actions(monkeypatch, caplog):
+async def test_logs_error_when_succeeded_run_records_no_actions(
+    monkeypatch, caplog, records
+):
     run = _FakeRun()
+    records[run.agent] = agent_record(run.agent)
     db = _FakeDB()
     monkeypatch.setattr(jobs, "get_execution_status", _async(ExecutionStatus.succeeded))
     monkeypatch.setattr(gcs, "read_summary", _async(RunSummary(status="ok")))

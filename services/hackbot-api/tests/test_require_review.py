@@ -2,10 +2,17 @@
 
 import pytest
 from app import gcs, jobs
-from app.agents import AGENT_REGISTRY
 from app.routers.runs import create_run
-from app.schemas import AgentInputs
-from conftest import FakeSession
+from conftest import FakeSession, agent_record
+
+
+@pytest.fixture(autouse=True)
+def _agents(records):
+    bug = {"bug_id": {"type": "integer"}}
+    tasks = {"failure_tasks": {"type": "object"}}
+    records["bug-fix"] = agent_record("bug-fix", **bug)
+    records["autowebcompat-repro"] = agent_record("autowebcompat-repro", **bug)
+    records["build-repair"] = agent_record("build-repair", **tasks)
 
 
 async def _create(monkeypatch, payload: dict, agent: str = "bug-fix"):
@@ -75,9 +82,3 @@ async def test_non_boolean_flag_is_rejected(monkeypatch):
     with pytest.raises(Exception) as exc:
         await _create(monkeypatch, {"bug_id": 1889001, "require_review": "sometimes"})
     assert getattr(exc.value, "status_code", None) == 422
-
-
-def test_flag_is_declared_once_on_the_shared_base():
-    assert "require_review" in AgentInputs.model_fields
-    for spec in AGENT_REGISTRY.values():
-        assert issubclass(spec.input_schema, AgentInputs)
