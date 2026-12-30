@@ -530,8 +530,6 @@ def test_a_run_on_a_runner_goes_to_its_job(client, db, triggered, registry_state
     [(job_name, env)] = triggered
     assert job_name == "hackbot-agent-bug-fix--big"
     assert env["HACKBOT_RUNNER"] == "big"
-    # A platform field: the agent gets it as HACKBOT_RUNNER, not as an input.
-    assert "RUNNER" not in env
     assert db.added.inputs["runner"] == "big"
 
 

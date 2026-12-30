@@ -113,19 +113,15 @@ class AgentSpec:
             )
 
     def accepted_inputs(self) -> dict[str, Any]:
-        """The JSON Schema of what a request can have: the shared inputs and its own."""
+        """The JSON Schema of what a request can have."""
         if not isinstance(self.input_schema, dict):
             return self.input_schema.model_json_schema()
-        shared = AgentInputs.model_json_schema()["properties"]
-        own = self.input_schema.get("properties", {})
-        return {**self.input_schema, "properties": {**shared, **own}}
+        return self.input_schema
 
     def validate_inputs(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """The agent's own inputs from a request, or ValueError if they are invalid."""
+        """The agent's inputs from a request, or ValueError if they are invalid."""
         if not isinstance(self.input_schema, dict):
-            return self.input_schema.model_validate(payload).model_dump(
-                mode="json", exclude=set(AgentInputs.model_fields)
-            )
+            return self.input_schema.model_validate(payload).model_dump(mode="json")
         # Null means unset. An input the agent doesn't declare is dropped, so it
         # never reaches its environment.
         declared = self.input_schema.get("properties", {})

@@ -57,23 +57,15 @@ async def test_every_agent_accepts_and_persists_the_flag(monkeypatch):
             assert run.inputs["require_review"] is value
 
 
-# --- what the agent is allowed to see ------------------------------------ #
+# --- what the agent sees -------------------------------------------------- #
 
 
-async def test_flag_never_reaches_the_container_env(monkeypatch):
+async def test_the_agent_gets_the_flag_as_an_input(monkeypatch):
     _, triggered = await _create(
         monkeypatch, {"bug_id": 1889001, "require_review": True}
     )
-    assert "REQUIRE_REVIEW" not in triggered["env"]
+    assert triggered["env"]["REQUIRE_REVIEW"] == "True"
     assert triggered["env"]["BUG_ID"] == "1889001"
-
-
-def test_the_shared_inputs_are_not_the_agents_own():
-    inputs = AGENT_REGISTRY["bug-fix"].validate_inputs(
-        {"bug_id": 1, "require_review": True, "runner": "default"}
-    )
-    assert inputs["bug_id"] == 1
-    assert not inputs.keys() & AgentInputs.model_fields.keys()
 
 
 # --- validation ---------------------------------------------------------- #

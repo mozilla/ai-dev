@@ -13,7 +13,10 @@ Your agent tells Hackbot about itself, so the API needs no change. Three things 
 make up its **definition**:
 
 - **`AgentInputs`**, in `__main__.py`, is its public interface. The API validates requests
-  against it and passes each field to your agent. Every field is
+  against it and passes each field to your agent. It inherits from hackbot-runtime's
+  `BaseAgentInputs`, which has the inputs of every agent: `require_review`, which holds the
+  run's actions for a person, and `runner`, which picks where it runs. The API handles both,
+  so your agent has nothing to do for them. Every field is
   an input that callers can set. What the deployment sets isn't one: get it from the runtime, such
   as the broker with `ctx.broker_endpoint("/mcp")`. Keep any other setting, such as an option for
   local runs, in a separate settings class.

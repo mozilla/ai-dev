@@ -23,7 +23,7 @@ such as the bug.
 Your code is a Python package with one entry point:
 
 ```python
-class AgentInputs(BaseSettings):        # this run's inputs
+class AgentInputs(BaseAgentInputs):     # this run's inputs
     bug_id: int
 
 

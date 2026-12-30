@@ -73,13 +73,15 @@ async def test_a_recorded_bug_is_passed_to_the_chained_run():
 
 def test_bug_fix_starts_from_the_bug_alone():
     # bug-fix declares no `parent_run_id`, so what the handler sends has to
-    # validate as its inputs and reach the job as nothing but the bug.
+    # validate as its inputs and reach the job without it.
     spec = AGENT_REGISTRY["bug-fix"]
     inputs = spec.validate_inputs(
         {"parent_run_id": str(uuid.uuid4()), "bug_id": 1234567}
     )
 
-    assert inputs_to_env(inputs) == {"BUG_ID": "1234567"}
+    env = inputs_to_env(inputs)
+    assert env["BUG_ID"] == "1234567"
+    assert "PARENT_RUN_ID" not in env
 
 
 async def test_a_child_that_failed_to_start_is_retried_under_a_new_key():

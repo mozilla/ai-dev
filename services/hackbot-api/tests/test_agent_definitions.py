@@ -26,6 +26,8 @@ DEFINITION = {
     "input_schema": {
         "type": "object",
         "properties": {
+            "require_review": {"type": "boolean", "default": False},
+            "runner": {"type": "string", "pattern": "^[a-z]+$", "default": "default"},
             "bug_id": {"type": "integer"},
             "mode": {"enum": ["fast", "slow"], "default": "fast"},
             "tasks": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -171,6 +173,8 @@ async def test_a_local_api_has_only_the_registry(monkeypatch):
         {"bug_id": 1, "tasks": {"a": 1}},
         {"bug_id": 1, "commit": "abc"},
         {"bug_id": 1, "parent_run_id": "not-a-uuid"},
+        {"bug_id": 1, "require_review": "sometimes"},
+        {"bug_id": 1, "runner": "Not A Runner"},
     ],
 )
 async def test_invalid_inputs_are_refused(records, payload):
@@ -194,7 +198,11 @@ async def test_only_declared_inputs_reach_the_environment(records):
     )
     env = agents.inputs_to_env(inputs)
     assert json.loads(env.pop("TASKS")) == {"a": "b"}
-    assert env == {"BUG_ID": "1", "PARENT_RUN_ID": str(parent)}
+    assert env == {
+        "BUG_ID": "1",
+        "PARENT_RUN_ID": str(parent),
+        "REQUIRE_REVIEW": "True",
+    }
 
 
 def test_a_run_starts(records, triggered, client, db):
@@ -204,33 +212,14 @@ def test_a_run_starts(records, triggered, client, db):
     assert triggered["timeout"] == 1800
     assert triggered["env"]["BUG_ID"] == "7"
     assert db.added.bug_id == 7
-    assert db.added.inputs == {
-        "require_review": False,
-        "runner": "default",
-        "bug_id": 7,
-        "mode": "slow",
-    }
+    assert triggered["env"]["HACKBOT_RUNNER"] == "default"
+    assert db.added.inputs == {"bug_id": 7, "mode": "slow"}
 
 
 def test_bad_inputs_are_a_422(records, triggered, client):
     response = client.post("/agents/new-agent/runs", json={"mode": "slow"})
     assert response.status_code == 422
     assert "'bug_id' is a required property" in response.json()["detail"]
-    assert not triggered
-
-
-@pytest.mark.parametrize(
-    "shared",
-    [
-        {"require_review": "sometimes"},
-        {"require_review": None},
-        {"runner": "Not A Runner"},
-        {"runner": None},
-    ],
-)
-def test_bad_shared_inputs_are_a_422(records, triggered, client, shared):
-    response = client.post("/agents/new-agent/runs", json={"bug_id": 7, **shared})
-    assert response.status_code == 422
     assert not triggered
 
 
@@ -241,15 +230,9 @@ def test_an_input_cannot_replace_what_the_platform_sets(records, triggered, clie
     assert triggered["env"]["RESULTS_PREFIX"] != "runs/other/"
 
 
-def test_the_agent_is_listed_with_the_shared_inputs(records, client):
+def test_the_agent_is_listed_with_its_inputs(records, client):
     listed = {agent["name"]: agent for agent in client.get("/agents").json()}
-    schema = listed["new-agent"]["input_schema"]
-    assert set(schema["properties"]) == {
-        "require_review",
-        "runner",
-        *DEFINITION["input_schema"]["properties"],
-    }
-    assert schema["required"] == ["bug_id"]
+    assert listed["new-agent"]["input_schema"] == DEFINITION["input_schema"]
 
 
 AGENTS_DIR = Path(__file__).parents[3] / "agents"
