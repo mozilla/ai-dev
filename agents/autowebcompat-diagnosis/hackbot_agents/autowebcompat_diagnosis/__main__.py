@@ -59,6 +59,7 @@ class AutowebcompatResult(HackbotAgentResult):
 async def main(ctx: HackbotContext) -> AutowebcompatResult:
     start_time = datetime.now()
     inputs = AgentInputs()  # type: ignore
+    local = LocalSettings()
 
     if inputs.bug_data is not None:
         input_data: BugDataInput | BugIdInput = BugDataInput(bug_data=inputs.bug_data)
@@ -73,7 +74,7 @@ async def main(ctx: HackbotContext) -> AutowebcompatResult:
             effort=inputs.effort,
             log=ctx.log_path,
             verbose=True,
-            headless=LocalSettings().headless,
+            headless=local.headless,
         ),
         tracker,
         input_data,
