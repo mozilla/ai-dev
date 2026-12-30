@@ -4,7 +4,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.repo import record_backout
 from hackbot_runtime.actions.slack import record_message
@@ -32,7 +32,7 @@ _LANDO_TASK_TYPE_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_\-() ]*[A-Za-z0-9)])
 _LANDO_TEST_PATH_RE = re.compile(r"/?[A-Za-z0-9_][A-Za-z0-9_\-./]*")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # {task_name: task_id}. Everything about the failure is resolved from the task id.
     failure_tasks: dict[str, str]
     model: str | None = None
