@@ -59,7 +59,7 @@ def check_input_schema(schema: dict[str, Any]) -> None:
                 raise ManifestError(f"input {name}: its schema must be {expected}")
 
 
-def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | None:
+def load_definition(path: Path, input_schema: Path) -> dict[str, Any] | None:
     """Return what hackbot-api needs to know about the agent of a ``hackbot.toml``.
 
     The description in the ``pyproject.toml`` next to it, its inputs' JSON Schema,
@@ -81,8 +81,6 @@ def load_definition(path: Path, input_schema: Path | None) -> dict[str, Any] | N
             description = tomllib.load(fh)["project"]["description"]
     except (OSError, KeyError) as exc:
         raise ManifestError(f"{pyproject}: no project description ({exc})") from exc
-    if not input_schema:
-        raise ManifestError(f"{path}: an [actions] table needs the inputs' JSON Schema")
     try:
         schema = json.loads(input_schema.read_text())
     except (OSError, ValueError) as exc:

@@ -222,8 +222,7 @@ def _summary(record: dict[str, Any]) -> dict[str, Any]:
 # A rollback that took images would skip the stale-build check and put any
 # image on an environment without going through a deploy.
 _ROLLBACK_WITH_IMAGES = (
-    "a rollback only goes back through the recorded deployments and takes no "
-    "images; deploy a specific image with deploy"
+    "a rollback only goes back through the recorded deployments and takes no images"
 )
 
 
