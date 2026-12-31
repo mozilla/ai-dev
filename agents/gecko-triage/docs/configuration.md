@@ -40,7 +40,7 @@ whose component no team lists, or more than one team lists.
 - The system prompt names no team rules, and the general rules tell the model to skip
   the team-specific steps.
 - The run never vouches for unattended apply. `findings.auto_apply` is always `false`, so
-  a person applies its actions, also when `auto_apply_actions` is `True`.
+  a person applies its actions, also when `auto_apply` in `hackbot.toml` is `true`.
 
 ## The team file
 
@@ -139,13 +139,13 @@ may post without the tag.
 
 These are the standard Hackbot and BugBot settings, the same as for other agents.
 
-| Setting                 | Where                                                                          | Effect                                                                                                                                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Manual or automatic     | `auto_apply_actions` on `gecko-triage` in `services/hackbot-api/app/agents.py` | `False`: every run waits in the Hackbot UI for a person. `True`: a run that vouches for itself (`findings.auto_apply`) reaches the bug with nobody in between. A run with no team, or a team without `auto_apply`, never vouches. |
-| How often runs start    | `every_hours` for `gecko_triage` in BugBot's `configs/rules.json`              | The BugBot rule acts once per interval and picks the bugs changed since its last run                                                                                                                                              |
-| How many runs at a time | `max_triggers` in the same entry                                               | The rest wait for the next cron                                                                                                                                                                                                   |
+| Setting                 | Where                                                             | Effect                                                                                                                                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual or automatic     | `auto_apply` in the `[actions]` table of `hackbot.toml`           | `false`: every run waits in the Hackbot UI for a person. `true`: a run that vouches for itself (`findings.auto_apply`) reaches the bug with nobody in between. A run with no team, or a team without `auto_apply`, never vouches. |
+| How often runs start    | `every_hours` for `gecko_triage` in BugBot's `configs/rules.json` | The BugBot rule acts once per interval and picks the bugs changed since its last run                                                                                                                                              |
+| How many runs at a time | `max_triggers` in the same entry                                  | The rest wait for the next cron                                                                                                                                                                                                   |
 
-The first is a hackbot-api deploy; the other two wait for a BugBot release.
+The first is a release of this agent; the other two wait for a BugBot release.
 
 ## Adding a team
 
@@ -156,6 +156,5 @@ The first is a hackbot-api deploy; the other two wait for a BugBot release.
 4. Add the team to `TEAMS` in BugBot's `gecko_triage` rule (mozilla/bugbot,
    `bugbot/rules/gecko_triage.py`), with the same components as `team.toml`, so it starts
    runs with `team=<new team>`. Nothing checks that the two lists agree.
-5. Add the team to `team` in `GeckoTriageInputs` (`services/hackbot-api/app/schemas.py`).
-   hackbot-api refuses a run for a team that is not listed there. The agent and its image
-   stay the same.
+5. Add the team to `team` in `AgentInputs` (`inputs.py`) and release the agent.
+   hackbot-api refuses a run for a team that is not listed there.

@@ -143,8 +143,8 @@ of these bugs restricted or unreadable, or fails, the run sets
 The ids stay in the findings and never reach a public comment. While the agent is
 human-gated, a person reviews every apply anyway.
 
-While the agent is human-gated (`auto_apply_actions=False` in hackbot-api), none of these
-reach the bug until a person applies them in the Hackbot UI. Once `auto_apply_actions` is `True`, Hackbot
+While the agent is human-gated (`auto_apply = false` in `hackbot.toml`), none of these
+reach the bug until a person applies them in the Hackbot UI. Once it is `true`, Hackbot
 applies them all, moves and resolutions too, for a run that vouches for itself
 (`findings.auto_apply`), with no person in between. A move to another product also
 sets the version to `unspecified` and the milestone to `---`, which exist in every
@@ -159,5 +159,5 @@ that a person can set it.
 ## How to stop it
 
 - On one bug: add `[gecko-triage:skip]` to the whiteboard.
-- Everywhere: set `auto_apply_actions=False` for `gecko-triage` in hackbot-api. The agent
+- Everywhere: set `auto_apply = false` in `hackbot.toml` and release the agent. It
   still records actions, but nothing reaches a bug without a person.

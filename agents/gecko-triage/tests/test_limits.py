@@ -122,7 +122,8 @@ def test_an_unknown_effort_is_refused():
 
 def test_each_subagent_takes_its_effort_from_the_file():
     from hackbot_agents.gecko_triage import agent
-    from hackbot_agents.gecko_triage.config import LIMITS, TRIAGE_SCOPE
+    from hackbot_agents.gecko_triage.config import TRIAGE_SCOPE
+    from hackbot_agents.gecko_triage.limits import LIMITS
 
     made = {
         "investigator": agent.make_investigator(),

@@ -146,7 +146,6 @@ def test_the_run_inputs_default_to_the_limits_and_the_env_overrides_them(
     monkeypatch,
 ):
     monkeypatch.setenv("BUG_ID", "1")
-    monkeypatch.setenv("BROKER_URL", "http://broker")
     monkeypatch.delenv("MAX_TURNS", raising=False)
     monkeypatch.delenv("MAX_BUDGET_USD", raising=False)
     inputs = AgentInputs()

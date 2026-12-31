@@ -1,3 +1,10 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+# Human-gated while the agent is checked by hand: every run waits in the UI. Set it to
+# true to let vouched runs (`findings.auto_apply`) reach the bug with nobody in between.
+auto_apply = false
+requires_consent = true
+
 [source]
 repo_url = "https://github.com/mozilla-firefox/firefox.git"
 checkout_path = "/workspace/firefox"

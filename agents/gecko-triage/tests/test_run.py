@@ -23,11 +23,13 @@ class FakeContext:
     async def prepare_repo(self):
         self.prepared = True
 
+    def broker_endpoint(self, path):
+        return f"http://127.0.0.1:8765{path}"
+
 
 @pytest.fixture
 def wired(monkeypatch):
     monkeypatch.setenv("BUG_ID", str(BUG))
-    monkeypatch.setenv("BROKER_URL", "http://127.0.0.1:8765/")
     monkeypatch.setattr(run, "require_toolkit", lambda _dir: None)
     calls = {}
 

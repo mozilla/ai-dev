@@ -76,8 +76,8 @@ flowchart TD
     model --> hooks --> summary
     agent -.->|reads| broker -.-> bz
     summary --> apply
-    apply -->|auto_apply_actions False| ui --> bz
-    apply -->|"auto_apply_actions True<br/>and findings.auto_apply"| bz
+    apply -->|auto_apply = false| ui --> bz
+    apply -->|"auto_apply = true<br/>and findings.auto_apply"| bz
 ```
 
 The agent never holds a Bugzilla key and never writes. It records actions; hackbot-api
@@ -134,9 +134,9 @@ use a key that cannot read private bugs or private comments.
    team whose `team.toml` sets `auto_apply = true`, the run recorded a comment and the
    final message carries a decision. A dropped write, a security group, a `needinfo_warning` or a `restricted_warning` sets it to
    false. A fix tag dropped from a run that is not `analyzed` does not. A close also
-   needs its confirm, as "Close verification" says. The hackbot-api entry has
-   `auto_apply_requires_consent=True`; with `auto_apply_actions=False` every run waits
-   for a person, and with `True` such runs apply with nobody in between.
+   needs its confirm, as "Close verification" says. `[actions]` in `hackbot.toml` has
+   `requires_consent = true`; with `auto_apply = false` every run waits
+   for a person, and with `true` such runs apply with nobody in between.
 
 A comment carries no memory line. Its last line is the runtime's reaction footer, and
 the style limits skip that footer.
@@ -368,20 +368,20 @@ and CI reading, at the image's versions:
 
 ## Inputs
 
-| Env var              | Required | Meaning                                                                               |
-| -------------------- | -------- | ------------------------------------------------------------------------------------- |
-| `BUG_ID`             | yes      | The bug to triage                                                                     |
-| `TEAM`               | no       | The team, `teams/<team>/`. Unset: the team that lists the bug's component, else none  |
-| `BROKER_URL`         | yes      | Bugzilla broker base URL; the agent appends `/mcp`                                    |
-| `FX_BUG_TOOLKIT_DIR` | no       | The fx-bug-toolkit plugin checkout; the image sets `/opt/fx-bug-toolkit`              |
-| `BOT_ALIASES`        | no       | Pilot only: comma-separated logins that count as the bot, like `hackbot@mozilla.tld`  |
-| `MODEL`, `EFFORT`    | no       | The model (default in `run.py`) and the main effort (default in `shared/limits.toml`) |
-| `MAX_TURNS`          | no       | Turn limit of the main agent; the default is in `shared/limits.toml`; 0 is no limit   |
-| `MAX_BUDGET_USD`     | no       | Cost limit for one run; the default is in `shared/limits.toml`; 0 is no limit         |
-| `TURN_LIMITS_FILE`   | no       | Another limits file in place of `shared/limits.toml`                                  |
+| Env var              | Required | Meaning                                                                                  |
+| -------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `BUG_ID`             | yes      | The bug to triage                                                                        |
+| `TEAM`               | no       | The team, `teams/<team>/`. Unset: the team that lists the bug's component, else none     |
+| `BROKER_URL`         | yes      | Bugzilla broker base URL; the agent appends `/mcp`                                       |
+| `FX_BUG_TOOLKIT_DIR` | no       | The fx-bug-toolkit plugin checkout; the image sets `/opt/fx-bug-toolkit`                 |
+| `BOT_ALIASES`        | no       | Pilot only: comma-separated logins that count as the bot, like `hackbot@mozilla.tld`     |
+| `MODEL`, `EFFORT`    | no       | The model (default in `inputs.py`) and the main effort (default in `shared/limits.toml`) |
+| `MAX_TURNS`          | no       | Turn limit of the main agent; the default is in `shared/limits.toml`; 0 is no limit      |
+| `MAX_BUDGET_USD`     | no       | Cost limit for one run; the default is in `shared/limits.toml`; 0 is no limit            |
+| `TURN_LIMITS_FILE`   | no       | Another limits file in place of `shared/limits.toml`                                     |
 
-A run that hackbot-api starts cannot turn a limit off: `GeckoTriageInputs` in
-`services/hackbot-api/app/schemas.py` refuses 0. Only `limits.toml` or `TURN_LIMITS_FILE`
+A run that hackbot-api starts cannot turn a limit off: the schema of
+`AgentInputs` (`inputs.py`) refuses 0. Only `limits.toml` or `TURN_LIMITS_FILE`
 can do that.
 
 The bot accounts are `hackbot@mozilla.tld` and the logins in `BOT_ALIASES`. The agent
@@ -477,9 +477,8 @@ The tests run as one team. `test_no_team.py` checks a run with no team. `test_ru
 checks every team in `teams/`: its file loads, it has every team rules file, and the
 general rules name none of its components.
 
-## Registration
+## Definition
 
-`GeckoTriageInputs` in `services/hackbot-api/app/schemas.py`, a `gecko-triage` entry in
-`app/agents.py` (job `hackbot-agent-gecko-triage`), the UI list in
+`AgentInputs` in `inputs.py`, `[actions]` in `hackbot.toml`, the UI list in
 `services/hackbot-ui/lib/agents.ts`, and the compose include in the root
 `docker-compose.yml`.

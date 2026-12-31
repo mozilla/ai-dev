@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+from pathlib import Path
 
 import pytest
 from conftest import (
@@ -320,17 +321,9 @@ def test_the_bot_account_needs_the_tag_even_as_an_alias(bug_new, comments_return
     assert not s.bot_has_last_word
 
 
-def test_the_tag_is_the_agent_name_hackbot_api_registers():
-    import re
-    from pathlib import Path
-
-    agents = (
-        Path(__file__).parents[3] / "services" / "hackbot-api" / "app" / "agents.py"
-    )
-    match = re.search(
-        r'"gecko-triage":\s*AgentSpec\(\s*name="([^"]+)"', agents.read_text()
-    )
-    assert match and match[1] == AGENT_TAG
+def test_the_tag_is_the_agent_name():
+    # Hackbot names an agent after its folder.
+    assert Path(__file__).parents[1].name == AGENT_TAG
 
 
 def test_an_alias_comment_gives_the_bot_the_last_word(bug_new, comments_returning):
