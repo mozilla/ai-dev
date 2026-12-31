@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-test-plan-generator"
 dynamic = ["version"]
-description = "Cloud Run Job image that generates and runs Firefox QA test plans"
+description = "Generate Firefox QA test cases from feature details, run them in Firefox through DevTools MCP, and report pass/fail/unsuitable results."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",

@@ -1,3 +1,7 @@
+# Every action a run records waits for a person.
+[actions]
+auto_apply = false
+
 # test-plan-generator needs no platform prep: no [source] checkout and no
 # [firefox] build. It downloads a fresh Firefox of the chosen channel at startup
 # and drives it through the Firefox DevTools MCP server.
