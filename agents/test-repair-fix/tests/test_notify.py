@@ -95,12 +95,21 @@ def test_the_author_is_not_addressed_while_classified_intermittent(classificatio
     assert recipients(_result(), "author@mozilla.com", classification) == []
 
 
-def test_the_author_is_told_up_front_why_they_are_on_the_email():
-    _, body = _email(culprit_author="author@mozilla.com")
-    why = f"**author@mozilla.com**, your [`{GIT_REVISION[:12]}`]({GIT_URL}) was backed"
-    assert why in body
-    assert body.index(why) < body.index("- **Failing:**")
-    assert "not to land on its own" in body
+@pytest.mark.parametrize("parent_revision", [None, 325120])
+def test_a_pending_revision_is_not_evidence_of_a_backout(parent_revision):
+    _, body = _email(
+        culprit_author="author@mozilla.com",
+        revision_pending=True,
+        parent_revision=parent_revision,
+    )
+    assert (
+        f"**author@mozilla.com**, the tests below regressed with your"
+        f" [`{GIT_REVISION[:12]}`]({GIT_URL})" in body
+    )
+    assert body.index("land the fix as a follow-up") < body.index("- **Failing:**")
+    assert "If it was backed out" in body
+    assert "moz-phab patch" not in body
+    assert "git rebase" not in body
 
 
 def test_no_author_note_when_nobody_is_addressed():
@@ -115,25 +124,17 @@ def test_the_patch_section_frames_a_placeholder_the_apply_step_fills():
     assert "{patch}" not in body
 
 
-def test_a_stacked_revision_comes_with_the_reland_recipe():
+def test_a_stacked_revision_identifies_the_parent_without_replaying_it():
     _, body = _email(revision_pending=True, parent_revision=325120)
     assert (
         "**Phabricator:** *Apply pending actions* on the "
         "[run page](https://hackbot.moz.tools/runs/fix-run) files this patch as"
-        " a child revision of D325120. To reland:" in body
+        " a WIP revision stacked on D325120." in body
     )
-    recipe = body.split("```\n", 2)[1]
-    assert recipe.splitlines() == [
-        "moz-phab patch D325120",
-        "moz-phab patch D<new> --apply-to @",
-        "git rebase -i @~1   # squash the fix into your patch",
-        "moz-phab patch D<next> --skip-dependencies   # each later patch in your stack",
-        "moz-phab submit",
-    ]
-    assert body.index("To reland:") < body.index("## Proposed patch")
+    assert body.index("D325120") < body.index("## Proposed patch")
 
 
-def test_an_unstacked_revision_says_how_to_pull_it_onto_the_patch():
+def test_an_unstacked_revision_names_the_bug():
     _, body = _email(revision_pending=True)
     assert (
         "files this patch as a WIP revision on "

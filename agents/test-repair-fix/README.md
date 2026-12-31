@@ -20,10 +20,9 @@ its own for the developer.
 
 ## The patch
 
-The tree is prepared at the culprit commit itself, so the patch is a change to that
-commit, for its author to squash in and reland -- the backout still stands. The
-analysis is written to settle the backout, so the agent first confirms the root cause
-in the culprit's diff and finds every place it applies, then fixes all of them.
+The tree is prepared at the culprit commit itself. The agent confirms the root
+cause in that commit's diff and finds every place it applies, then fixes all of
+them. A backout recommendation does not establish whether a backout happened.
 
 The agent writes a mozconfig mirroring the failing CI build (debug/opt, plus
 asan/tsan/ccov), runs `mach bootstrap`, builds, and runs the failing tests with mach.
@@ -46,9 +45,12 @@ For the culprit's author, not the sheriffs:
 - `fix.md` - root cause, patch and verification, under 40 lines
 - `proposed_patch` and `verified` in `summary.json`'s `findings`
 
-When a patch was proposed, an `email.send` action carries `fix.md`, the reland steps
-and the patch to the culprit's author, linking back to the analysis run (see
-[notify.py](hackbot_agents/test_repair_fix/notify.py)); the team is copied apply-side. The author is not addressed while the job is classified intermittent.
+When a patch was proposed, an `email.send` action carries `fix.md` and the patch
+to the culprit's author. It suggests a follow-up if the change is still in the
+tree and folding the fix into a reland if it was backed out. It links back to
+the analysis run (see [notify.py](hackbot_agents/test_repair_fix/notify.py));
+the team is copied apply-side. The author is not addressed while the job is
+classified intermittent.
 
 ## Test the agent
 

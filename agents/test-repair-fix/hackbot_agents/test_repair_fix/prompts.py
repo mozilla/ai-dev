@@ -35,11 +35,10 @@ tree this big. Use the Bugzilla and Phabricator tools you were given.
 FIX_TEMPLATE = """\
 You are fixing a regression in a Firefox CI test for the developer who caused it.
 A test-repair analysis has already blamed commit {culprit_commit}{bug_note}
-(confidence {confidence}), and sheriffs back it out. Propose a patch for the
-culprit's author to squash into their existing patches and reland: a change to
-the original patch, not a follow-up on top of it, and never a replacement for the
-backout. The author relies on it being correct, so verify it rather than assume
-it.
+(confidence {confidence}). Propose a fix against that commit. A recommendation
+to back it out does not mean it was backed out. The author can land the fix as
+a follow-up if the commit is still in the tree, or fold it into a reland if
+it was backed out. Verify the fix rather than assume it is correct.
 
 Failing test groups (manifests) and the tests that failed in each:
 {failing_tests}
@@ -73,9 +72,8 @@ run `git show {culprit_commit} -- <dir>` rather than guessing a sibling's name.
    not bear the analysis out, make no patch and say why in your final message.
 2. Make the smallest change that addresses the root cause everywhere it applies.
    Do not add code comments explaining the fix or what it replaced: the revision
-   summary carries that, and the patch is squashed into the author's own. Add a
-   comment only where the code would be unclear without it, as the surrounding
-   code would.
+   summary carries that. Add a comment only where the code would be unclear
+   without it, as the surrounding code would.
 {verify_step}
 4. Write summary.md, fix.md and result.json to {out_dir} in one Bash command,
    with a heredoc per file:
@@ -89,8 +87,8 @@ run `git show {culprit_commit} -- <dir>` rather than guessing a sibling's name.
           is attached, so do not walk through it
        ## Verification -- what was built and run and with what result, or why it
           could not be verified
-     Do not restate the backout or the CI history: the author has the analysis
-     for that.
+     Do not assume a backout or prescribe landing steps in either document.
+     The notification covers how to use the patch.
    - result.json: "proposed_patch" (true if you left a patch in the tree) and
      "verified" (true only if the failing test(s) ran here and passed, on the
      failing platform's OS).
@@ -105,10 +103,9 @@ BUG_NOTE = " (bug {bug_id})"
 REPORT_INSTRUCTIONS = """
 5. Submit the patch with the `phabricator_submit_patch` action: bug_id={bug_id},{parent}
    a title of the form "Bug {bug_id} - <what the fix does>", a summary naming the
-   culprit commit and the failing test(s) and saying the patch is meant to be
-   squashed into the culprit and relanded, and a test_plan stating how it was
-   verified. If you are not confident in the patch, record nothing and say so in
-   your final message.
+   culprit commit and the failing test(s), and a test_plan stating how it was
+   verified. Do not assume the culprit was backed out. If you are not confident
+   in the patch, record nothing and say so in your final message.
 """
 
 VERIFY_LOCAL = """\
