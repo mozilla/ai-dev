@@ -4,7 +4,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.repo import record_backout
 from hackbot_runtime.actions.slack import record_message
@@ -32,15 +32,22 @@ _LANDO_TASK_TYPE_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_\-() ]*[A-Za-z0-9)])
 _LANDO_TEST_PATH_RE = re.compile(r"/?[A-Za-z0-9_][A-Za-z0-9_\-./]*")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # {task_name: task_id}. Everything about the failure is resolved from the task id.
     failure_tasks: dict[str, str]
-    bugzilla_mcp_url: str = ""
     model: str | None = None
     max_turns: int | None = None
 
     # Compose passes unset per-run inputs as empty strings; treat those as absent.
     model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
+
+
+class LocalSettings(BaseSettings):
+    """Options for local runs, which callers can't set."""
+
+    bugzilla_mcp_url: str = ""
+
+    model_config = SettingsConfigDict(extra="ignore")
 
 
 def _checkout_pin(investigation: Investigation) -> tuple[str, int]:
@@ -52,6 +59,7 @@ async def main(ctx: HackbotContext) -> TestRepairResult:
     from .agent import run_test_repair
 
     inputs = AgentInputs()
+    local = LocalSettings()
     if not inputs.failure_tasks:
         raise ValueError("failure_tasks must contain at least one task")
 
@@ -67,10 +75,9 @@ async def main(ctx: HackbotContext) -> TestRepairResult:
     scratch_out = scratch_dir / "out"
     scratch_out.mkdir(parents=True, exist_ok=True)
 
+    bugzilla_mcp_url = local.bugzilla_mcp_url
     bugzilla_mcp_server = (
-        {"type": "http", "url": inputs.bugzilla_mcp_url}
-        if inputs.bugzilla_mcp_url
-        else None
+        {"type": "http", "url": bugzilla_mcp_url} if bugzilla_mcp_url else None
     )
     ref, depth = _checkout_pin(investigation)
     logger.info("Pinning checkout to %s with depth %s", ref, depth)
