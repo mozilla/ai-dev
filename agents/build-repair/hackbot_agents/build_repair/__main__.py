@@ -1,9 +1,9 @@
 import logging
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.phabricator import PATCH_ACTION_TYPES
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .agent import BuildRepairResult, run_build_repair
 from .config import CHECKOUT_DEPTH, NOTIFY_ONLY_WITH_PATCH
@@ -13,11 +13,12 @@ from .resolve import PushInfo, linux_build_env, resolve_push
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
+    # Failing Taskcluster build tasks {task_name: task_id}; the agent resolves the
+    # push commits from them. git_commit / bug_id are optional overrides.
     failure_tasks: dict[str, str]
     git_commit: str | None = None
     bug_id: int | None = None
-    broker_url: str
     run_try_push: bool = False
     model: str | None = None
     max_turns: int | None = None
@@ -25,10 +26,6 @@ class AgentInputs(BaseSettings):
     # Compose passes unset per-run inputs as empty strings (``${BUG_ID:-}``);
     # treat those as absent so optional fields fall back to their defaults.
     model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
-
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/mcp"
 
 
 async def main(ctx: HackbotContext) -> BuildRepairResult:
@@ -52,7 +49,7 @@ async def main(ctx: HackbotContext) -> BuildRepairResult:
     result = await run_build_repair(
         bugzilla_mcp_server={
             "type": "http",
-            "url": inputs.bugzilla_mcp_url,
+            "url": ctx.broker_endpoint("/mcp"),
         },
         source_repo=ctx.repo_path,
         fx_ctx=ctx.firefox,

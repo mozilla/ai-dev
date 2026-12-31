@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-build-repair"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the build-repair agent for hackbot-api"
+description = "Analyze a Firefox build failure at a specific commit and produce a candidate fix patch."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk,phabricator]",
