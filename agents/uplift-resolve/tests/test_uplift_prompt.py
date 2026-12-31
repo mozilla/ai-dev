@@ -51,8 +51,8 @@ def fetched_for(
 def test_render_sources_describes_a_mixed_stack():
     """One work item per source, in order, each with what its kind needs."""
     sources = [
-        GitSource(commit=COMMIT),
-        PhabricatorSource(revision_id=88, diff_id=500),
+        GitSource(kind="git", commit=COMMIT),
+        PhabricatorSource(kind="phabricator", revision_id=88, diff_id=500),
     ]
 
     git_line, phab_line = render_sources(sources, fetched_for(*sources)).splitlines()
@@ -79,9 +79,9 @@ def test_render_sources_describes_a_mixed_stack():
 def test_render_sources_names_each_source_by_its_d_number():
     """Reviewers read the report on the revisions, so sources are named by revision."""
     sources = [
-        GitSource(commit=COMMIT, revision_id=4342),
-        GitSource(commit=COMMIT),
-        PhabricatorSource(revision_id=88, diff_id=500),
+        GitSource(kind="git", commit=COMMIT, revision_id=4342),
+        GitSource(kind="git", commit=COMMIT),
+        PhabricatorSource(kind="phabricator", revision_id=88, diff_id=500),
     ]
 
     named, unnamed, phab = render_sources(sources, fetched_for(*sources)).splitlines()
@@ -98,10 +98,10 @@ def test_render_sources_names_each_source_by_its_d_number():
 
 
 def test_git_source_revision_id_is_optional():
-    assert GitSource(commit=COMMIT).revision_id is None, (
+    assert GitSource(kind="git", commit=COMMIT).revision_id is None, (
         "Callers that don't know the revision can still send a bare commit."
     )
-    assert GitSource(commit=COMMIT, revision_id=4342).revision_id == 4342, (
+    assert GitSource(kind="git", commit=COMMIT, revision_id=4342).revision_id == 4342, (
         "A revision ID sent with the commit should be kept."
     )
 
@@ -128,7 +128,7 @@ def test_the_workflow_cherry_picks_without_a_trailer():
 
 def test_render_sources_says_what_phabricator_did_not_record():
     """A base commit is not guaranteed, and guessing one lands a bad patch."""
-    sources = [PhabricatorSource(revision_id=88)]
+    sources = [PhabricatorSource(kind="phabricator", revision_id=88)]
 
     text = render_sources(sources, fetched_for(*sources, base_commit=None))
 
@@ -142,7 +142,7 @@ def test_render_sources_refuses_a_phabricator_source_that_was_not_fetched():
     # Rendering a path the diff was never written to would point the agent at a
     # file that does not exist, so this is a failure rather than a guess.
     with pytest.raises(AgentError, match="must be fetched"):
-        render_sources([PhabricatorSource(revision_id=88)], [None])
+        render_sources([PhabricatorSource(kind="phabricator", revision_id=88)], [None])
 
 
 def test_render_bug_block_is_present_only_when_there_is_a_bug():
@@ -177,7 +177,10 @@ def test_the_workflow_holds_no_per_run_detail():
 
 
 def test_the_task_prompt_holds_the_run(tmp_path):
-    sources = [GitSource(commit=COMMIT), PhabricatorSource(revision_id=77)]
+    sources = [
+        GitSource(kind="git", commit=COMMIT),
+        PhabricatorSource(kind="phabricator", revision_id=77),
+    ]
 
     prompt = build_user_prompt(
         target_branch="release",
@@ -208,7 +211,7 @@ def test_the_task_prompt_holds_the_run(tmp_path):
 
 
 def test_the_task_prompt_omits_the_bug_section_without_a_bug(tmp_path):
-    sources = [GitSource(commit=COMMIT)]
+    sources = [GitSource(kind="git", commit=COMMIT)]
 
     prompt = build_user_prompt(
         target_branch="beta",

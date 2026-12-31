@@ -61,7 +61,9 @@ async def test_git_sources_are_fetched_with_their_parent(tmp_path, git_in):
         "The shallow stable checkout should start without the commit to uplift."
     )
 
-    await agent.fetch_source_commits(checkout, [GitSource(commit=to_uplift)], [None])
+    await agent.fetch_source_commits(
+        checkout, [GitSource(kind="git", commit=to_uplift)], [None]
+    )
 
     assert has_commit(git_in, checkout, to_uplift), (
         "The commit to uplift should be fetched before the session starts."
@@ -78,7 +80,9 @@ async def test_a_git_source_that_cannot_be_fetched_fails_the_run(tmp_path, git_i
     )
 
     with pytest.raises(AgentError, match="could not fetch"):
-        await agent.fetch_source_commits(checkout, [GitSource(commit="f" * 40)], [None])
+        await agent.fetch_source_commits(
+            checkout, [GitSource(kind="git", commit="f" * 40)], [None]
+        )
 
 
 async def test_a_phabricator_base_that_cannot_be_fetched_is_skipped(tmp_path, git_in):
@@ -92,8 +96,8 @@ async def test_a_phabricator_base_that_cannot_be_fetched_is_skipped(tmp_path, gi
         FetchedDiff(path=diff_path, author=None, base_commit="f" * 40, diff_id=3),
     ]
     sources = [
-        PhabricatorSource(revision_id=1, diff_id=2),
-        PhabricatorSource(revision_id=1, diff_id=3),
+        PhabricatorSource(kind="phabricator", revision_id=1, diff_id=2),
+        PhabricatorSource(kind="phabricator", revision_id=1, diff_id=3),
     ]
 
     await agent.fetch_source_commits(checkout, sources, fetched)
@@ -128,7 +132,9 @@ async def test_a_stack_keeps_every_source_attached_to_its_parent(tmp_path, git_i
     )
 
     await agent.fetch_source_commits(
-        checkout, [GitSource(commit=commit) for commit in stack], [None] * len(stack)
+        checkout,
+        [GitSource(kind="git", commit=commit) for commit in stack],
+        [None] * len(stack),
     )
 
     shallow_roots = agent.read_shallow_roots(checkout)

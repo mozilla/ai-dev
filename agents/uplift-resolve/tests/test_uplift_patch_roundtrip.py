@@ -172,7 +172,7 @@ async def test_a_run_uplift_resolution_reapplies(
         broker_url="http://localhost:8765",
         source_repo=checkout,
         target_branch="stable",
-        sources=[GitSource(commit=to_uplift)],
+        sources=[GitSource(kind="git", commit=to_uplift)],
         publish_file=publisher,
     )
 

@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-uplift-resolve"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the uplift conflict-resolution agent for hackbot-api"
+description = "Resolve the merge conflicts from cherry-picking patches (git commits and/or Phabricator revisions) onto a stable uplift branch, and return the resolved patch with a confidence level for human review."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",

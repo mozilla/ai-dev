@@ -71,7 +71,7 @@ async def run(monkeypatch, session, repo, **overrides):
         broker_url="http://uplift-resolve-broker:8765",
         source_repo=repo,
         target_branch="beta",
-        sources=[GitSource(commit="a" * 40)],
+        sources=[GitSource(kind="git", commit="a" * 40)],
     )
     kwargs.update(overrides)
     monkeypatch.setattr(agent, "run_session", session)

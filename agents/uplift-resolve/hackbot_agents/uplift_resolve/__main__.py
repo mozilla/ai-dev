@@ -1,9 +1,9 @@
 import logging
 from typing import Annotated
 
-from hackbot_runtime import HackbotContext, run_async
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from .agent import UpliftResult, run_uplift
 from .models import EFFORT, FULL_SHA_PATTERN, MODEL, UpliftSource
@@ -11,12 +11,10 @@ from .models import EFFORT, FULL_SHA_PATTERN, MODEL, UpliftSource
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     """The per-run inputs, read from the environment the platform sets.
 
-    Mirrors `UpliftInputs` in hackbot-api, which upper-cases each field name
-    and JSON-encodes lists. Deploy-time constants arrive the same way, from the
-    Job's static env rather than the caller.
+    hackbot-api upper-cases each field name and JSON-encodes lists.
     """
 
     # The stable branch ref to uplift onto, e.g. `release`, `beta`, `esr128`.
@@ -27,11 +25,7 @@ class AgentInputs(BaseSettings):
     target_commit: Annotated[str | None, Field(pattern=FULL_SHA_PATTERN)] = None
 
     # The patches to apply onto the branch, in this order; a stack is several.
-    sources: list[UpliftSource]
-
-    # The broker sidecar, serving the Bugzilla and Phabricator tools and the
-    # Conduit proxy diffs are fetched through.
-    broker_url: str
+    sources: Annotated[list[UpliftSource], Field(min_length=1)]
 
     # The originating bug, for context when a conflict's intent is unclear.
     bug_id: int | None = None
@@ -48,23 +42,6 @@ class AgentInputs(BaseSettings):
     # Compose passes unset inputs as empty strings (``${BUG_ID:-}``).
     model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
 
-    def broker_endpoint(self, path: str) -> str:
-        return f"{self.broker_url.rstrip('/')}/{path.lstrip('/')}"
-
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return self.broker_endpoint("/bugzilla/mcp")
-
-    @property
-    def phabricator_mcp_url(self) -> str:
-        """The broker's Phabricator MCP endpoint.
-
-        Derived from the broker URL rather than taken as its own input: both
-        endpoints are served by the same sidecar, so there is nothing for a
-        caller to configure independently.
-        """
-        return self.broker_endpoint("/phabricator/mcp")
-
 
 async def main(ctx: HackbotContext) -> UpliftResult:
     inputs = AgentInputs()
@@ -77,13 +54,14 @@ async def main(ctx: HackbotContext) -> UpliftResult:
     return await run_uplift(
         bugzilla_mcp_server={
             "type": "http",
-            "url": inputs.bugzilla_mcp_url,
+            "url": ctx.broker_endpoint("/bugzilla/mcp"),
         },
         phabricator_mcp_server={
             "type": "http",
-            "url": inputs.phabricator_mcp_url,
+            "url": ctx.broker_endpoint("/phabricator/mcp"),
         },
-        broker_url=inputs.broker_url,
+        # For the Conduit proxy, which diffs are fetched through.
+        broker_url=ctx.broker_url,
         source_repo=source_repo,
         target_branch=inputs.target_branch,
         target_commit=inputs.target_commit,
