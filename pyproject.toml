@@ -68,7 +68,7 @@ dependencies = [
 
 [project.optional-dependencies]
 nlp = [
-    "spacy==3.8.18",
+    "spacy==3.8.21",
 ]
 nn = [
     "torch==2.15.0",
@@ -93,7 +93,7 @@ test = [
 ]
 spawn-pipeline = [
     "json-e==4.8.4",
-    "pyyaml==6.0.4",
+    "pyyaml==6.0.5",
     "requests==2.34.2",
     "taskcluster==117.2.0",
 ]
