@@ -38,7 +38,7 @@ class LandoSettings(BaseModel):
     @model_validator(mode="after")
     def _resolve_instance_id(self) -> LandoSettings:
         host = urlsplit(self.url).hostname
-        if host is None or host not in INSTANCE_IDS_BY_HOST:
+        if host not in INSTANCE_IDS_BY_HOST:
             if self.instance_id:
                 return self
 
