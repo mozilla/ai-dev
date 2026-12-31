@@ -1,16 +1,17 @@
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from autowebcompat_tools.inputs import BugDataInput, BugIdInput
 from autowebcompat_tools.task import RunTracker, TaskConfig
 from hackbot_runtime import (
+    BaseAgentInputs,
     HackbotAgentResult,
     HackbotContext,
     checkout_revision,
     run_async,
 )
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agent import AutowebcompatInterventionResult, run_autowebcompat_intervention
@@ -19,12 +20,11 @@ from .config import CHECKOUT_DEPTH, PHABRICATOR_READ_TOOLS
 logger = logging.getLogger("autowebcompat-intervention")
 
 
-class AgentInputs(BaseSettings):
-    broker_url: str
+class AgentInputs(BaseAgentInputs):
     bug_data: str | None = None
     bug_id: int | None = None
     revision_id: int | None = None
-    comment: str | None = None
+    comment: Annotated[str | None, Field(min_length=1)] = None
     model: str | None = None
     max_turns: int | None = None
     effort: (
@@ -35,9 +35,18 @@ class AgentInputs(BaseSettings):
         | Literal["max"]
         | None
     ) = None
-    headless: bool = False
 
-    model_config = SettingsConfigDict(extra="ignore")
+    # The validators below, for hackbot-api to check before it starts a run.
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        json_schema_extra={
+            "anyOf": [{"required": ["bug_data"]}, {"required": ["bug_id"]}],
+            "dependentRequired": {
+                "revision_id": ["comment", "bug_id"],
+                "comment": ["revision_id"],
+            },
+        },
+    )
 
     @model_validator(mode="after")
     def require_subject(self) -> AgentInputs:
@@ -59,13 +68,13 @@ class AgentInputs(BaseSettings):
             raise ValueError("comment (COMMENT) requires revision_id")
         return self
 
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/bugzilla/mcp"
 
-    @property
-    def phabricator_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/phabricator/mcp"
+class LocalSettings(BaseSettings):
+    """Options for local runs, which callers can't set."""
+
+    headless: bool = False
+
+    model_config = SettingsConfigDict(extra="ignore")
 
 
 class AutowebcompatResult(HackbotAgentResult):
@@ -77,10 +86,16 @@ class AutowebcompatResult(HackbotAgentResult):
 async def main(ctx: HackbotContext) -> AutowebcompatResult:
     start_time = datetime.now()
     inputs = AgentInputs()  # type: ignore
+    local = LocalSettings()
+    bugzilla_mcp_server = {"type": "http", "url": ctx.broker_endpoint("/bugzilla/mcp")}
+    phabricator_mcp_server = {
+        "type": "http",
+        "url": ctx.broker_endpoint("/phabricator/mcp"),
+    }
 
     if inputs.revision_id is not None:
         await checkout_revision(
-            ctx, inputs.revision_id, inputs.broker_url, depth=CHECKOUT_DEPTH
+            ctx, inputs.revision_id, ctx.broker_url, depth=CHECKOUT_DEPTH
         )
     else:
         await ctx.prepare_repo(depth=CHECKOUT_DEPTH)
@@ -99,14 +114,14 @@ async def main(ctx: HackbotContext) -> AutowebcompatResult:
             effort=inputs.effort,
             log=ctx.log_path,
             verbose=True,
-            headless=inputs.headless,
+            headless=local.headless,
         ),
         tracker,
         input_data,
         source_repo=ctx.repo_path,
         fx_ctx=ctx.firefox,
-        bugzilla_mcp_server={"type": "http", "url": inputs.bugzilla_mcp_url},
-        phabricator_mcp_server={"type": "http", "url": inputs.phabricator_mcp_url},
+        bugzilla_mcp_server=bugzilla_mcp_server,
+        phabricator_mcp_server=phabricator_mcp_server,
         phabricator_read_tools=PHABRICATOR_READ_TOOLS,
         actions_recorder=ctx.actions,
         revision_id=inputs.revision_id,

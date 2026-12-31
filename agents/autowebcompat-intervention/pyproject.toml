@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-autowebcompat-intervention"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the autowebcompat-intervention agent for hackbot-api"
+description = "Write a Firefox webcompat intervention for a broken-site bug: confirm the breakage reproduces, write the intervention and a test, verify that it fixes the site, and submit a patch. Also follows up on review comments on revisions it filed."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk,phabricator]",
