@@ -154,7 +154,7 @@ Three bugs that exercise the classes this agent handles:
 
 ## Inputs
 
-Environment variables. `hackbot-api` derives them from the input schema; locally
+Environment variables. `hackbot-api` sets the ones in `AgentInputs`; locally
 they come from `.env`, `compose.yml`, or the command line.
 
 | Env var             | Required | Meaning                                                                                                          |
@@ -369,12 +369,11 @@ the entry is what turns automatic triage on; no bugbot change or release is need
 `tests/test_plan.py` fails if `scope.json` is stale, if the entry has no `trees`, if a
 `related` key does not resolve, or if its `notes` name a path the citation hook would then refuse.
 
-## Registration
+## Definition
 
-Registered with `hackbot-api` as `FrontendTriageInputs` in
-`services/hackbot-api/app/schemas.py` and a `frontend-triage` entry in
-`app/agents.py` (job `hackbot-agent-frontend-triage`). Local Compose runs don't
-need the API.
+`hackbot-api` gets the inputs from `AgentInputs` in `__main__.py` and the action policy
+from `[actions]` in `hackbot.toml`, with each release. Local Compose runs don't need the
+API.
 
 `tests/` covers what an unattended run's reach depends on: the record-time hooks
 (`test_hooks.py`), the plan parsing and `may_apply_unattended` (`test_plan.py`), the

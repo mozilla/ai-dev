@@ -1,3 +1,13 @@
+# What happens to the actions a run records. It ships with the agent's next release.
+[actions]
+# Triage results reach a real bug unattended, so only the ones the agent marked
+# `auto_apply` qualify. Everything else stays for manual apply.
+auto_apply = true
+requires_consent = true
+# Except the Slack notification: for a held run it is the only signal that an analysis
+# is waiting, so holding it with the comment hides the run.
+always_apply = ["slack.post_message"]
+
 [source]
 repo_url = "https://github.com/mozilla-firefox/firefox.git"
 checkout_path = "/workspace/firefox"
