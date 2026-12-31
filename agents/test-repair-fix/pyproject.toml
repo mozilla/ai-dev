@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-test-repair-fix"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the test-repair-fix agent for hackbot-api"
+description = "Propose a patch for the regression a test-repair run blamed, for the culprit's author to squash into their patch and reland."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-agent-test-repair",

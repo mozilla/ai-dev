@@ -34,7 +34,7 @@ failure here is evidence the patch is wrong while a pass proves nothing.
 When the culprit's bug is known -- `culprit_bug`, from the culprit's commit subject --
 it records a `phabricator.submit_patch` action: a WIP revision carrying the patch, stacked as a child of the culprit's own revision when
 its commit footer names one. The action waits for a human -- see
-`always_apply_actions` in [`agents.py`](../../services/hackbot-api/app/agents.py).
+`always_apply` in [`hackbot.toml`](hackbot.toml).
 
 ## Output
 

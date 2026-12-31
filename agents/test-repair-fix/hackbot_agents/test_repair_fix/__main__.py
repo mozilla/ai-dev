@@ -3,6 +3,7 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Annotated
 
 from hackbot_agents.test_repair.agent import TestRepairResult
 from hackbot_agents.test_repair.notify import resolve_culprit_author
@@ -11,9 +12,10 @@ from hackbot_agents.test_repair.resolve import (
     Investigation,
     sheriff_classification,
 )
-from hackbot_runtime import AgentError, HackbotContext, run_async
+from hackbot_runtime import AgentError, BaseAgentInputs, HackbotContext, run_async
 from hackbot_runtime.actions.email import record_email
 from hackbot_runtime.actions.phabricator import PATCH_ACTION_TYPES
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .agent import TestRepairFixResult
@@ -23,15 +25,26 @@ from .notify import build_email, recipients
 logger = logging.getLogger(__name__)
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
+    # The test-repair run to continue from; the investigation, verdict and failure
+    # logs come from its artifacts, which the runtime fetches. Callers have to give a
+    # UUID, but the id of a local run isn't one.
+    parent_run_id: Annotated[str, Field(json_schema_extra={"format": "uuid"})]
     # When set, the agent proposes a patch but cannot build or run it.
     skip_firefox_build: bool = SKIP_FIREFOX_BUILD
-    bugzilla_mcp_url: str = ""
     model: str | None = None
     max_turns: int | None = None
 
     # Compose passes unset per-run inputs as empty strings; treat those as absent.
     model_config = SettingsConfigDict(extra="ignore", env_ignore_empty=True)
+
+
+class LocalSettings(BaseSettings):
+    """Options for local runs, which callers can't set."""
+
+    bugzilla_mcp_url: str = ""
+
+    model_config = SettingsConfigDict(extra="ignore")
 
 
 def _load_analysis(parent: Path) -> tuple[TestRepairResult, str, Investigation]:
@@ -52,6 +65,8 @@ async def main(ctx: HackbotContext) -> TestRepairFixResult:
     from .agent import run_fix
 
     inputs = AgentInputs()
+    local = LocalSettings()
+    bugzilla_mcp_url = local.bugzilla_mcp_url
     parent = ctx.parent_artifacts_dir
     analysis, task_id, investigation = _load_analysis(parent)
     logger.info("Fixing %s for task %s", analysis.culprit_commit, task_id)
@@ -67,9 +82,7 @@ async def main(ctx: HackbotContext) -> TestRepairFixResult:
     source_repo = await ctx.prepare_repo(ref=analysis.culprit_commit)
     result = await run_fix(
         bugzilla_mcp_server=(
-            {"type": "http", "url": inputs.bugzilla_mcp_url}
-            if inputs.bugzilla_mcp_url
-            else None
+            {"type": "http", "url": bugzilla_mcp_url} if bugzilla_mcp_url else None
         ),
         source_repo=source_repo,
         fx_ctx=ctx.firefox,
