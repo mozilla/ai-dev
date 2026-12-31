@@ -267,21 +267,20 @@ def test_override_matching_the_default_is_dropped(investigation, etp, convenienc
     assert task.exceptions == (True, etp != "strict")
 
 
-def test_agent_inputs_read_exception_overrides(monkeypatch):
-    from hackbot_agents.autowebcompat_etp.__main__ import AgentInputs
+def test_settings_read_exception_overrides(monkeypatch):
+    from hackbot_agents.autowebcompat_etp.__main__ import AgentInputs, LocalSettings
 
-    monkeypatch.setenv("BROKER_URL", "http://broker")
-    inputs = AgentInputs()
+    inputs = LocalSettings()
     assert inputs.exceptions_baseline is None
     assert inputs.exceptions_convenience is None
 
     monkeypatch.setenv("EXCEPTIONS_BASELINE", "true")
     monkeypatch.setenv("EXCEPTIONS_CONVENIENCE", "false")
     monkeypatch.setenv("MODE", "retest")
-    inputs = AgentInputs()
+    inputs = LocalSettings()
     assert inputs.exceptions_baseline is True
     assert inputs.exceptions_convenience is False
-    assert inputs.mode == "retest"
+    assert AgentInputs().mode == "retest"
 
 
 def test_final_result_keeps_counts_without_paths(tmp_path):
