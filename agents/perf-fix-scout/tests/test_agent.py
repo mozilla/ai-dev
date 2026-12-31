@@ -11,7 +11,7 @@ from hackbot_agents.perf_fix_scout.agent import (
     render_bug,
     run_perf_fix_scout,
 )
-from hackbot_runtime import ActionsRecorder, AgentError
+from hackbot_runtime import ActionsRecorder, AgentError, BaseAgentInputs
 
 AGENT_DIR = Path(__file__).resolve().parents[1]
 SERVER = {"type": "http", "url": "http://broker/mcp"}
@@ -201,7 +201,8 @@ def test_broker_serves_only_the_tools_the_agent_reads_with():
 def test_every_agent_input_is_passed_through_by_compose():
     # Docker drops any variable compose.yml does not list.
     compose = (AGENT_DIR / "compose.yml").read_text()
-    for name in AgentInputs.model_fields:
+    # The shared inputs are for hackbot-api, so they do nothing in a local run.
+    for name in AgentInputs.model_fields.keys() - BaseAgentInputs.model_fields.keys():
         assert re.search(rf"^\s*- {name.upper()}\b", compose, re.MULTILINE), name
 
 

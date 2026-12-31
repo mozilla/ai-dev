@@ -1,7 +1,7 @@
 [project]
 name = "hackbot-agent-perf-fix-scout"
 dynamic = ["version"]
-description = "Cloud Run Job image that runs the perf-fix-scout agent for hackbot-api"
+description = "Decide whether a Bugzilla bug is simple enough to solve unattended, and if so post the analysis on the bug and start the bug-fix agent on it."
 requires-python = ">=3.14"
 dependencies = [
     "hackbot-runtime[claude-sdk]",
