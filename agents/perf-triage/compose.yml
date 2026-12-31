@@ -32,7 +32,7 @@ services:
     env_file:
       - path: ../../.env
         required: false
-    # EVERY AgentInputs field must be listed here; Docker silently drops the rest.
+    # EVERY field AgentInputs adds must be listed here; Docker silently drops the rest.
     environment:
       - RUN_ID
       - BUG_ID

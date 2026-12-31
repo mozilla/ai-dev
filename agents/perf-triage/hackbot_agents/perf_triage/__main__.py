@@ -3,8 +3,8 @@ import logging
 from hackbot_agents.perf_triage.inputs import BugIdInput
 from hackbot_agents.perf_triage.tasks import RunTracker, TaskConfig
 from hackbot_agents.perf_triage.triage import PerfTriage
-from hackbot_runtime import HackbotContext, run_async
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from hackbot_runtime import BaseAgentInputs, HackbotContext, run_async
+from pydantic_settings import SettingsConfigDict
 
 from .agent import PerfTriageFindings, run_perf_triage
 from .plugin import ensure_perf_plugin
@@ -12,10 +12,9 @@ from .plugin import ensure_perf_plugin
 logger = logging.getLogger("perf-triage")
 
 
-class AgentInputs(BaseSettings):
+class AgentInputs(BaseAgentInputs):
     # Every field here MUST also appear in compose.yml's environment list, or
     # Docker drops it and the default silently applies (tests/test_compose_env.py).
-    broker_url: str
     bug_id: int
     model: str | None = None
     max_turns: int | None = None
@@ -23,15 +22,11 @@ class AgentInputs(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore")
 
-    @property
-    def bugzilla_mcp_url(self) -> str:
-        return f"{self.broker_url.rstrip('/')}/mcp"
-
 
 async def main(ctx: HackbotContext) -> PerfTriageFindings:
     inputs = AgentInputs()  # type: ignore[call-arg]
     logger.info("perf plugin at %s", ensure_perf_plugin())
-    server = {"type": "http", "url": inputs.bugzilla_mcp_url}
+    server = {"type": "http", "url": ctx.broker_endpoint("/mcp")}
     tracker = RunTracker()
     config = TaskConfig(
         model=inputs.model,
