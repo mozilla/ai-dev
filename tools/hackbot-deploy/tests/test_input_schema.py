@@ -5,7 +5,6 @@ import os
 import runpy
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Annotated
@@ -16,19 +15,14 @@ from pydantic import BaseModel, Field
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "tools/hackbot-deploy/scripts/input_schema.py"
-# TODO: Every agent, once hackbot-api's AGENT_REGISTRY is dropped.
-DEFINED_AGENTS = sorted(
-    path.parent.name
-    for path in REPO.glob("agents/*/hackbot.toml")
-    if "actions" in tomllib.loads(path.read_text())
-)
+AGENTS = sorted(path.parent.name for path in REPO.glob("agents/*/hackbot.toml"))
 
 
 @pytest.fixture(scope="session")
 def agents_python(tmp_path_factory):
-    """The Python of an environment with every defined agent installed."""
+    """The Python of an environment with every agent installed."""
     venv = tmp_path_factory.mktemp("agents") / "venv"
-    packages = [f"--package=hackbot-agent-{name}" for name in DEFINED_AGENTS]
+    packages = [f"--package=hackbot-agent-{name}" for name in AGENTS]
     subprocess.run(
         ["uv", "sync", "--frozen", "--quiet", *packages],
         cwd=REPO,
@@ -38,7 +32,7 @@ def agents_python(tmp_path_factory):
     return venv / "bin" / "python"
 
 
-@pytest.mark.parametrize("agent", DEFINED_AGENTS)
+@pytest.mark.parametrize("agent", AGENTS)
 def test_every_agent_has_a_definition_that_can_be_released(
     agent, agents_python, tmp_path
 ):

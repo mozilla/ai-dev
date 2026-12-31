@@ -161,11 +161,12 @@ def test_the_definition_carries_the_whole_file_but_the_shape(tmp_path: Path) -> 
 
 def test_an_empty_actions_table_is_enough(tmp_path: Path) -> None:
     definition = manifest.load_definition(*_agent(tmp_path, "[actions]\n", _schema()))
-    assert definition and definition["config"] == {"actions": {}}
+    assert definition["config"] == {"actions": {}}
 
 
-def test_an_agent_without_the_table_has_no_definition(tmp_path: Path) -> None:
-    assert manifest.load_definition(*_agent(tmp_path, "[source]\n")) is None
+def test_a_definition_needs_the_actions_table(tmp_path: Path) -> None:
+    with pytest.raises(manifest.ManifestError, match=r"no \[actions\] table"):
+        manifest.load_definition(*_agent(tmp_path, "[source]\n", _schema()))
 
 
 @pytest.mark.parametrize("schema", [None, "not json"])

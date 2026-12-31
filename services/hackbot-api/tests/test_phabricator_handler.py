@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from app.action_handlers import ApplyContext, ArtifactTooLargeError, phabricator_handler
 from app.action_handlers.registry import PATCH_ACTION_TYPES, get_handler
+from conftest import agent_record
 from phabricator_client import PhabricatorClient, PhabricatorSettings
 
 _CLIENT = PhabricatorClient(PhabricatorSettings(api_key="api-" + "a" * 28))
@@ -776,15 +777,16 @@ async def test_repository_phid_looks_up_by_short_name(monkeypatch):
 @pytest.mark.parametrize(
     ("agent", "draft"),
     [
-        # Opted in with `submit_patches_for_review`: filed ready for review.
+        # Opted in with `ready_for_review`: filed ready for review.
         ("autowebcompat-intervention", False),
-        # Registered but not opted in: still a draft.
+        # Not opted in: still a draft.
         ("bug-fix", True),
     ],
 )
 async def test_submit_patch_files_a_draft_unless_the_agent_opted_in(
-    monkeypatch, agent, draft
+    monkeypatch, records, agent, draft
 ):
+    records[agent] = agent_record(agent)
     fake, calls = _fake_conduit(
         {
             "differential.creatediff": {"phid": "PHID-DIFF-1", "diffid": 1},

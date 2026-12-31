@@ -220,9 +220,9 @@ def token_lifetime(timeout_seconds: int) -> int:
     """How long a token must live to cover a run of ``timeout_seconds``.
 
     Raises when IAM could not sign one that long, in terms of the timeout,
-    since IAM's own rejection would not mention it. Checked when the agent
-    registry is built, so an agent that could never get a token stops the
-    service starting instead of failing every run.
+    since IAM's own rejection would not mention it. Checked when the agent's
+    definition is read, so an agent that could never get a token is unavailable
+    instead of failing every run.
     """
     lifetime = timeout_seconds + settings.bugzilla_proxy_token_grace_seconds
     if lifetime > MAX_TOKEN_LIFETIME_SECONDS:

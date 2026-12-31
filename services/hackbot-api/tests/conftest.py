@@ -1,4 +1,6 @@
 import os
+import tomllib
+from pathlib import Path
 
 # The global Settings embeds required nested models, validated when Settings() is
 # built at import: PhabricatorSettings needs a 32-char api_key, WebhookSettings
@@ -23,6 +25,8 @@ os.environ.setdefault("AUTH_AUDIENCE", "https://hackbot.example")
 os.environ.setdefault("SLACK_BOT_TOKEN", "xoxb-test-token")
 
 import pytest  # noqa: E402
+from app import registry  # noqa: E402
+from app.agents import AgentSpec, _spec_from_record  # noqa: E402
 from app.auth import require_api_key  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.database.models import Account, Run  # noqa: E402
@@ -35,6 +39,44 @@ from sqlalchemy.exc import (  # noqa: E402
     MultipleResultsFound,
     NoResultFound,
 )
+
+AGENTS_DIR = Path(__file__).parents[3] / "agents"
+AGENT_NAMES = sorted(path.parent.name for path in AGENTS_DIR.glob("*/hackbot.toml"))
+
+
+def agent_record(name: str, **inputs: dict) -> dict:
+    """The deployment record of one of this checkout's agents.
+
+    Its settings are the real ones. Its inputs are the shared ones and ``inputs``,
+    since getting the real ones takes having the agent installed.
+    """
+    config = tomllib.loads((AGENTS_DIR / name / "hackbot.toml").read_text())
+    shape = config.pop("deploy")
+    for runner in shape["runner"]:
+        runner.setdefault("timeout_seconds", 7200)
+    properties = {
+        "require_review": {"type": "boolean", "default": False},
+        "runner": {
+            "type": "string",
+            "pattern": "^[a-z](-?[a-z0-9])*$",
+            "maxLength": 20,
+            "default": "default",
+        },
+        **inputs,
+    }
+    return {
+        "shape": shape,
+        "definition": {
+            "description": f"The {name} agent.",
+            "config": config,
+            "input_schema": {"type": "object", "properties": properties},
+        },
+    }
+
+
+def agent_spec(name: str, **inputs: dict) -> AgentSpec:
+    """One of this checkout's agents, as the API would read it once released."""
+    return _spec_from_record(name, agent_record(name, **inputs))
 
 
 def _statement_values(stmt, table=Run.__table__) -> dict:
@@ -155,6 +197,22 @@ class FakeSession:
 
     async def get(self, model, key):
         return None
+
+
+@pytest.fixture
+def records(monkeypatch):
+    """The environment's deployment records, by agent. A test adds what it needs."""
+    store: dict = {}
+
+    async def read_json(name):
+        return store.get(name.removeprefix("deployments/agents/").removesuffix(".json"))
+
+    async def list_names(prefix):
+        return [f"{prefix}{name}.json" for name in store]
+
+    monkeypatch.setattr(registry, "_read_json", read_json)
+    monkeypatch.setattr(registry, "_list_names", list_names)
+    return store
 
 
 @pytest.fixture

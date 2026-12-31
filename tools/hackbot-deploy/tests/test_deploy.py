@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ SHAPE2 = {
     ],
 }
 HASH = config_hash("bug-fix", SHAPE)
+DEFINITION = {"description": "d", "input_schema": {}, "config": {"actions": {}}}
 
 
 def image(name: str, n: int) -> str:
@@ -148,13 +150,23 @@ def ship(
     cloud: FakeCloud,
     n: int,
     created: str = "2026-10-09T10:00:00Z",
+    definition: dict[str, Any] | None = DEFINITION,
     **kw: Any,
 ):
     images = {
         "agent": cloud.build(image("bug-fix-agent", n), HASH, created),
         "broker": cloud.build(image("bug-fix-broker", n), HASH, created),
     }
-    return deploy_agent(cloud, "bug-fix", DEV, images, shape=SHAPE, actor="test", **kw)
+    return deploy_agent(
+        cloud,
+        "bug-fix",
+        DEV,
+        images,
+        shape=SHAPE,
+        definition=definition,
+        actor="test",
+        **kw,
+    )
 
 
 def test_deploys_and_records(cloud: FakeCloud) -> None:
@@ -203,6 +215,7 @@ def test_the_container_set_must_match_the_runners(cloud: FakeCloud) -> None:
             DEV,
             {"agent": cloud.build(image("bug-fix-agent", 1), HASH)},
             shape=SHAPE,
+            definition=DEFINITION,
         )
 
 
@@ -248,6 +261,27 @@ def test_the_definition_moves_with_the_shape(cloud: FakeCloud) -> None:
     stage = deploy.ENVIRONMENTS["stage"]
     deploy.promote(cloud, "agents/bug-fix", DEV, stage)
     assert cloud.record(stage, "agents/bug-fix")["definition"] == old
+
+
+def test_a_definition_is_required(cloud: FakeCloud) -> None:
+    with pytest.raises(DeployError, match="no definition given"):
+        ship(cloud, 1, definition=None)
+
+
+def test_an_agent_cannot_go_back_to_before_it_had_a_definition(
+    cloud: FakeCloud,
+) -> None:
+    ship(cloud, 1)
+    ship(cloud, 2, created="2026-10-09T11:00:00Z")
+    key = (DEV.registry_bucket, "deployments/agents/bug-fix.json")
+    record = cloud.record(DEV, "agents/bug-fix")
+    del record["history"][0]["definition"]
+    stored = cloud.objects[key]
+    cloud.objects[key] = replace(stored, data=json.dumps(record).encode())
+
+    with pytest.raises(DeployError, match="no definition given"):
+        deploy_agent(cloud, "bug-fix", DEV, rollback=True)
+    assert cloud.record(DEV, "agents/bug-fix") == record
 
 
 def test_a_release_records_the_schema_the_image_printed(
@@ -654,12 +688,23 @@ def write_agent(root, agent: str, version: str, broker: bool = False) -> None:
     (root / "agents" / agent).mkdir(parents=True)
     (root / "agents" / agent / "VERSION").write_text(f"{version}\n")
     table = (
+        "[actions]\n"
         '[[deploy.runner]]\nname = "default"\nruntime = "cloud_run_job"\n'
         'cpu = "1"\nmemory = "1Gi"\n'
     )
     if broker:
         table += "[deploy.runner.broker]\n"
     (root / "agents" / agent / "hackbot.toml").write_text(table)
+    (root / "agents" / agent / "pyproject.toml").write_text(
+        '[project]\ndescription = "Mine."\n'
+    )
+
+
+def write_input_schema(digests: Path, agent: str) -> None:
+    """What the build writes after running the agent's image."""
+    (digests / f"{agent}.inputs.json").write_text(
+        '{"type": "object", "properties": {}}'
+    )
 
 
 @pytest.fixture
@@ -676,6 +721,7 @@ def repo(tmp_path, cloud: FakeCloud):
             "broker": cloud.build(image("bug-fix-broker", 1), HASH),
         },
         shape=SHAPE,
+        definition=DEFINITION,
     )
     return tmp_path
 
@@ -759,6 +805,8 @@ def test_release_deploys_what_built_and_names_what_failed(
     (digests / "bug-fix-broker.digest").write_text(
         cloud.build(image("bug-fix-broker", 2), digest) + "\n"
     )
+    write_input_schema(digests, "bug-fix")
+    write_input_schema(digests, "test-repair")
     # test-repair's image was built for another shape than the checkout's.
     (digests / "test-repair-agent.digest").write_text(
         cloud.build(image("test-repair-agent", 2), "h1") + "\n"
@@ -899,7 +947,9 @@ def test_a_batch_runner_is_deployed_by_the_record() -> None:
     shape = repro_shape({**DEFAULT, "broker": broker}, {**ANDROID, "broker": {}})
     images = repro_images(cloud, 1, shape, "agent", "broker")
 
-    result = deploy_agent(cloud, "repro", DEV, images, shape=shape, actor="test")
+    result = deploy_agent(
+        cloud, "repro", DEV, images, shape=shape, definition=DEFINITION, actor="test"
+    )
 
     assert result.action == "deployed"
     # The record is what the API reads for the Batch runner.
@@ -914,11 +964,18 @@ def test_a_broker_only_on_a_batch_runner_still_needs_its_image() -> None:
     shape = repro_shape(DEFAULT, {**ANDROID, "broker": {}})
     with pytest.raises(DeployError, match=r"runs containers \['agent', 'broker'\]"):
         deploy_agent(
-            cloud, "repro", DEV, repro_images(cloud, 1, shape, "agent"), shape=shape
+            cloud,
+            "repro",
+            DEV,
+            repro_images(cloud, 1, shape, "agent"),
+            shape=shape,
+            definition=DEFINITION,
         )
 
     images = repro_images(cloud, 1, shape, "agent", "broker")
-    deploy_agent(cloud, "repro", DEV, images, shape=shape, actor="test")
+    deploy_agent(
+        cloud, "repro", DEV, images, shape=shape, definition=DEFINITION, actor="test"
+    )
     assert cloud.record(DEV, "agents/repro")["images"] == images
 
 
@@ -1078,7 +1135,16 @@ def ship_shaped(
         "agent": cloud.build(image("bug-fix-agent", n), digest),
         "broker": cloud.build(image("bug-fix-broker", n), digest),
     }
-    return deploy_agent(cloud, "bug-fix", env, images, shape=shape, actor="test", **kw)
+    return deploy_agent(
+        cloud,
+        "bug-fix",
+        env,
+        images,
+        shape=shape,
+        definition=DEFINITION,
+        actor="test",
+        **kw,
+    )
 
 
 def test_a_shape_change_ships_with_a_release() -> None:
@@ -1157,6 +1223,7 @@ def release_to_stage(
         containers = [short]
         if name.startswith("agents/"):
             containers = [f"{short}-agent"] + [f"{short}-broker"] * item.has_broker
+            write_input_schema(digests, short)
         for container in containers:
             ref = cloud.build(
                 image(container, n),

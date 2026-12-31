@@ -59,7 +59,7 @@ def check_input_schema(schema: dict[str, Any]) -> None:
                 raise ManifestError(f"input {name}: its schema must be {expected}")
 
 
-def load_definition(path: Path, input_schema: Path) -> dict[str, Any] | None:
+def load_definition(path: Path, input_schema: Path) -> dict[str, Any]:
     """Return what hackbot-api needs to know about the agent of a ``hackbot.toml``.
 
     The description in the ``pyproject.toml`` next to it, its inputs' JSON Schema,
@@ -70,10 +70,8 @@ def load_definition(path: Path, input_schema: Path) -> dict[str, Any] | None:
     """
     with path.open("rb") as fh:
         config = tomllib.load(fh)
-    # TODO: Require it once hackbot-api's AGENT_REGISTRY is dropped. Until then, an
-    # agent without it is one that is still registered there.
     if "actions" not in config:
-        return None
+        raise ManifestError(f"{path}: no [actions] table")
     config.pop("deploy", None)
     pyproject = path.with_name("pyproject.toml")
     try:

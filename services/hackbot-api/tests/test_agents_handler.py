@@ -4,7 +4,8 @@ import uuid
 
 from app.action_handlers import agents_handler
 from app.action_handlers.base import ApplyContext
-from app.agents import AGENT_REGISTRY, inputs_to_env
+from app.agents import inputs_to_env
+from conftest import agent_spec
 from hackbot_client import TriggeredRun
 
 
@@ -74,7 +75,7 @@ async def test_a_recorded_bug_is_passed_to_the_chained_run():
 def test_bug_fix_starts_from_the_bug_alone():
     # bug-fix declares no `parent_run_id`, so what the handler sends has to
     # validate as its inputs and reach the job without it.
-    spec = AGENT_REGISTRY["bug-fix"]
+    spec = agent_spec("bug-fix", bug_id={"type": "integer"})
     inputs = spec.validate_inputs(
         {"parent_run_id": str(uuid.uuid4()), "bug_id": 1234567}
     )

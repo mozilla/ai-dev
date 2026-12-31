@@ -10,19 +10,28 @@ GCS/Cloud Run collaborators are monkeypatched and the DB session is the shared
 
 import json
 import uuid
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from app import batch, bugzilla_proxy_token, gcs, jobs, registry
+from app import agents, batch, bugzilla_proxy_token, gcs, jobs, registry
 from app.accounts import get_account_id
-from app.agents import AGENT_REGISTRY
 from app.auth import require_api_key
 from app.bugzilla_proxy_token import Anchor, BugzillaScope, Grant
 from app.database.models import Account
 from app.schemas import IdentityProvider, RunStatus
+from conftest import agent_record
 from sqlalchemy import Select
 from sqlalchemy.dialects import postgresql
+
+
+@pytest.fixture(autouse=True)
+def _agents(records):
+    records["bug-fix"] = agent_record(
+        "bug-fix", bug_id={"type": "integer"}, comment={"type": "string"}
+    )
+    records["test-repair-fix"] = agent_record(
+        "test-repair-fix", parent_run_id={"type": "string", "format": "uuid"}
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -286,15 +295,12 @@ def test_a_run_that_cannot_start_records_why_and_keeps_its_key(
     assert db.added.dedupe_key == "push:autoland:abc"
 
 
-def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch):
+def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch, records):
     # Agents may set their own execution timeout, and a token that expires
     # before the run does fails it partway, so minting gets the same timeout
     # the execution is started with.
-    monkeypatch.setitem(
-        AGENT_REGISTRY,
-        "bug-fix",
-        replace(AGENT_REGISTRY["bug-fix"], execution_timeout_seconds=2 * 60 * 60),
-    )
+    [default] = records["bug-fix"]["shape"]["runner"]
+    default["timeout_seconds"] = 3 * 60 * 60
     seen = {}
 
     def capture(**kwargs):
@@ -309,7 +315,7 @@ def test_the_token_covers_the_agents_own_timeout(client, db, monkeypatch):
     monkeypatch.setattr(jobs, "trigger_execution", fake_trigger)
 
     _create(client)
-    assert seen == {"mint": 2 * 60 * 60, "execution": 2 * 60 * 60}
+    assert seen == {"mint": 3 * 60 * 60, "execution": 3 * 60 * 60}
 
 
 def test_the_bugzilla_token_names_the_account_of_the_run(client, db, monkeypatch):
@@ -534,13 +540,10 @@ def test_a_run_on_a_runner_goes_to_its_job(client, db, triggered, registry_state
 
 
 def test_cloud_run_uses_the_selected_runners_timeout(
-    client, monkeypatch, registry_state
+    client, monkeypatch, records, registry_state
 ):
-    monkeypatch.setitem(
-        AGENT_REGISTRY,
-        "bug-fix",
-        replace(AGENT_REGISTRY["bug-fix"], execution_timeout_seconds=1800),
-    )
+    [default] = records["bug-fix"]["shape"]["runner"]
+    default["timeout_seconds"] = 1800
     registry_state["runners"]["default"]["timeout_seconds"] = 1800
     registry_state["runners"]["big"]["timeout_seconds"] = 7200
     seen = {}
@@ -664,7 +667,6 @@ def test_an_input_too_large_for_batch_is_refused_before_a_run_exists(
         json={
             "bug_id": 7,
             "runner": "android",
-            "revision_id": 1,
             "comment": "x" * (101 * 1024),
         },
     )
@@ -709,9 +711,10 @@ def _private_scope(anchor):
     )
 
 
-def _give_scope(monkeypatch, agent_name, scope):
-    spec = replace(AGENT_REGISTRY[agent_name], bugzilla_scope=scope)
-    monkeypatch.setitem(AGENT_REGISTRY, agent_name, spec)
+def _give_scope(monkeypatch, records, agent_name, scope):
+    config = records[agent_name]["definition"]["config"]
+    config["bugzilla"] = {"scope": "public_read"}
+    monkeypatch.setitem(agents._BUGZILLA_SCOPES, "public_read", scope)
 
     # Skip proxy token generation since we're only testing scope attribution.
     def fake_broker_env_for(**kwargs):
@@ -730,9 +733,11 @@ def test_a_run_of_an_agent_without_private_grants_has_an_empty_scope(client, db)
     assert db.added.scope == {}
 
 
-def test_a_run_saves_its_agents_private_grants_as_its_scope(client, db, monkeypatch):
+def test_a_run_saves_its_agents_private_grants_as_its_scope(
+    client, db, monkeypatch, records
+):
     anchor = Anchor(static_bugs=("$bug_id",), groups=("core-security", "a-group"))
-    _give_scope(monkeypatch, "bug-fix", _private_scope(anchor))
+    _give_scope(monkeypatch, records, "bug-fix", _private_scope(anchor))
 
     _create(client)
 
@@ -741,9 +746,11 @@ def test_a_run_saves_its_agents_private_grants_as_its_scope(client, db, monkeypa
     }
 
 
-def test_a_chained_run_adds_its_parents_scope_to_its_own(client, db, monkeypatch):
+def test_a_chained_run_adds_its_parents_scope_to_its_own(
+    client, db, monkeypatch, records
+):
     anchor = Anchor(product=("Firefox",), groups=("own-group",))
-    _give_scope(monkeypatch, "test-repair-fix", _private_scope(anchor))
+    _give_scope(monkeypatch, records, "test-repair-fix", _private_scope(anchor))
     parent = _parent(
         scope={"bugzilla": {"groups": ["parent-group"], "bug_ids": [7, 3]}}
     )

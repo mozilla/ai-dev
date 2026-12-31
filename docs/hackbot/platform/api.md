@@ -88,8 +88,8 @@ forward**:
 ### What works locally
 
 The local API has no real credentials, so it can't change the real services. Reading runs,
-actions and artifacts works. New runs are recorded but fail to start, and applying actions
-fails.
+actions and artifacts works. It has no deployment records either, so it knows no agents and
+can't start runs, and applying actions fails.
 
 ### Sample runs
 

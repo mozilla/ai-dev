@@ -4,18 +4,11 @@ An agent describes itself. Its ``hackbot.toml``, the description in its
 ``pyproject.toml`` and the JSON Schema of its ``AgentInputs`` make up its
 *definition*, which its release writes to its deployment record. So a new agent
 needs nothing here.
-
-``AGENT_REGISTRY`` is only for the migration, and goes away after it. It holds the
-agents registered by hand, and is the fallback for an agent whose record has no
-definition yet. To migrate one, give it an ``[actions]`` table and release it: each
-environment switches to the definition with that release. Once all of them have,
-remove its entry and its input schema.
 """
 
 import asyncio
 import json
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -28,25 +21,6 @@ from app.bugzilla_proxy_token import (
     PUBLIC_READ_WITH_ATTACHMENTS,
     BugzillaScope,
     token_lifetime,
-)
-from app.config import settings
-from app.schemas import (
-    AgentInputs,
-    AutowebcompatDiagnosisInputs,
-    AutowebcompatEtpInputs,
-    AutowebcompatInterventionInputs,
-    AutowebcompatReproInputs,
-    BugFixInputs,
-    BuildRepairInputs,
-    DatasetEvalInputs,
-    FrontendTriageInputs,
-    GeckoTriageInputs,
-    PerfFixScoutInputs,
-    PerfTriageInputs,
-    TestPlanGeneratorInputs,
-    TestRepairFixInputs,
-    TestRepairInputs,
-    UpliftInputs,
 )
 
 log = logging.getLogger(__name__)
@@ -72,11 +46,9 @@ class AgentSpec:
     description: str
     job_name: str
     # The JSON Schema of the agent's inputs.
-    # TODO: Only a dict once AGENT_REGISTRY is dropped, whose entries have a model.
-    input_schema: dict[str, Any] | type[AgentInputs]
-    # Optional override for the rare agent whose env vars don't map 1:1 from
-    # its input schema. Defaults to ``inputs_to_env`` (field -> UPPER_SNAKE env).
-    build_env: Callable[[dict[str, Any]], dict[str, str]] | None = None
+    input_schema: dict[str, Any]
+    # How long an execution may run.
+    execution_timeout_seconds: int
     # Whether this agent's recorded actions are applied AUTOMATICALLY when a run
     # succeeds. Off by default: actions are still recorded and can always be
     # applied manually from the UI; only opted-in agents auto-apply.
@@ -107,8 +79,6 @@ class AgentSpec:
     # review. Off by default: new revisions are filed as drafts, so an engineer can
     # commandeer them and submit for review.
     submit_patches_for_review: bool = False
-    # How long an execution may run; the API-wide default when unset.
-    execution_timeout_seconds: int | None = None
     # The one GitHub repository ("owner/repo") this agent's `github.submit_patch`
     # actions may open pull requests on; unset, they are refused. It is set here,
     # not taken from the run, because the run's artifact is agent-written. It must
@@ -119,23 +89,13 @@ class AgentSpec:
     def __post_init__(self) -> None:
         # A run's Bugzilla token must outlive it, and IAM caps how long a token
         # can live, so an agent with a scope and too long a timeout could never
-        # be served. Refused here, when the registry is built, rather than as a
+        # be served. Refused here, when its definition is read, rather than as a
         # failed start on every run.
         if self.bugzilla_scope is not None:
-            token_lifetime(
-                self.execution_timeout_seconds or settings.job_execution_timeout_seconds
-            )
-
-    def accepted_inputs(self) -> dict[str, Any]:
-        """The JSON Schema of what a request can have."""
-        if not isinstance(self.input_schema, dict):
-            return self.input_schema.model_json_schema()
-        return self.input_schema
+            token_lifetime(self.execution_timeout_seconds)
 
     def validate_inputs(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The agent's inputs from a request, or ValueError if they are invalid."""
-        if not isinstance(self.input_schema, dict):
-            return self.input_schema.model_validate(payload).model_dump(mode="json")
         # Null means unset. An input the agent doesn't declare is dropped, so it
         # never reaches its environment.
         declared = self.input_schema["properties"]
@@ -186,194 +146,6 @@ def inputs_to_env(inputs: dict[str, Any]) -> dict[str, str]:
         else:
             env[name.upper()] = str(value)
     return env
-
-
-# TODO: Drop this once every agent has a definition in its deployment record. It is
-# only the fallback for those that don't yet (see the top of this file), so don't
-# add agents here. Remove each entry, and its inputs in schemas.py, as its agent
-# migrates.
-AGENT_REGISTRY: dict[str, AgentSpec] = {
-    "bug-fix": AgentSpec(
-        name="bug-fix",
-        description="Investigate a Bugzilla bug and produce a candidate fix patch against the Firefox source tree.",
-        job_name="hackbot-agent-bug-fix",
-        input_schema=BugFixInputs,
-        bugzilla_scope=PUBLIC_READ_WITH_ATTACHMENTS,
-        auto_apply_actions=True,
-        expects_actions=True,
-    ),
-    "autowebcompat-repro": AgentSpec(
-        name="autowebcompat-repro",
-        description=(
-            "Reproduce a Firefox web-compatibility issue in headless Firefox "
-            "(from inline report text or a Bugzilla bug id) and return findings."
-        ),
-        job_name="hackbot-agent-autowebcompat-repro",
-        input_schema=AutowebcompatReproInputs,
-    ),
-    "autowebcompat-diagnosis": AgentSpec(
-        name="autowebcompat-diagnosis",
-        description=(
-            "Diagnose the root cause of a Firefox web-compatibility "
-            "issue by comparing Firefox and Chrome, and "
-            "produce a reduced HTML testcase."
-        ),
-        job_name="hackbot-agent-autowebcompat-diagnosis",
-        input_schema=AutowebcompatDiagnosisInputs,
-    ),
-    "autowebcompat-etp": AgentSpec(
-        name="autowebcompat-etp",
-        description=(
-            "Investigate a site breakage report caused by Firefox's Enhanced "
-            "Tracking Protection and propose a fix."
-        ),
-        job_name="hackbot-agent-autowebcompat-etp",
-        input_schema=AutowebcompatEtpInputs,
-    ),
-    "build-repair": AgentSpec(
-        name="build-repair",
-        description="Analyze a Firefox build failure at a specific commit and produce a candidate fix patch.",
-        job_name="hackbot-agent-build-repair",
-        input_schema=BuildRepairInputs,
-        auto_apply_actions=False,
-        always_apply_actions=frozenset({"email.send"}),
-    ),
-    "frontend-triage": AgentSpec(
-        name="frontend-triage",
-        description=(
-            "Triage a user-facing Firefox bug (read-only): desktop frontend, "
-            "Firefox for Android, the Windows installer, or the application "
-            "updater. Produce a root-cause analysis and proposed fix plan."
-        ),
-        job_name="hackbot-agent-frontend-triage",
-        input_schema=FrontendTriageInputs,
-        # Triage results reach a real bug unattended, so only the ones the agent
-        # marked `auto_apply` qualify. Everything else stays for manual apply.
-        auto_apply_actions=True,
-        auto_apply_requires_consent=True,
-        # Except the Slack notification: for a held run it is the only signal that
-        # an analysis is waiting, so holding it with the comment hides the run.
-        always_apply_actions=frozenset({"slack.post_message"}),
-    ),
-    "gecko-triage": AgentSpec(
-        name="gecko-triage",
-        description=(
-            "Triage a Gecko bug. Each team can add its own rules. With no "
-            "team, the run uses the shared rules for the bug's component. Inventory "
-            "what the report contains and read its "
-            "profiles and logs. Ask the reporter for what is missing, or set severity "
-            "and priority. Come back when the bug changes."
-        ),
-        job_name="hackbot-agent-gecko-triage",
-        input_schema=GeckoTriageInputs,
-        # Human-gated while the agent is checked by hand: every run waits in the UI.
-        # Set `auto_apply_actions=True` to let vouched runs (`findings.auto_apply`)
-        # reach the bug with nobody in between.
-        auto_apply_actions=False,
-        auto_apply_requires_consent=True,
-    ),
-    "perf-fix-scout": AgentSpec(
-        name="perf-fix-scout",
-        description=(
-            "Decide whether a Bugzilla bug is simple enough to solve unattended, "
-            "and if so post the analysis on the bug and start the bug-fix agent "
-            "on it."
-        ),
-        job_name="hackbot-agent-perf-fix-scout",
-        input_schema=PerfFixScoutInputs,
-        # A run records its comment and the bug-fix hand-off only when it judged
-        # the bug simple enough, and vouches for exactly those runs with
-        # `findings.auto_apply`.
-        auto_apply_actions=True,
-        auto_apply_requires_consent=True,
-        # The timeout the agent's hackbot.toml declares. Unset, a run started
-        # through the API gets the API-wide default instead, hours longer than
-        # a verdict should ever take.
-        execution_timeout_seconds=30 * 60,
-    ),
-    "perf-triage": AgentSpec(
-        name="perf-triage",
-        description=(
-            "Rate a Firefox performance bug with the Performance Impact "
-            "Calculator, analysing a linked profile, and set Performance Impact."
-        ),
-        job_name="hackbot-agent-perf-triage",
-        input_schema=PerfTriageInputs,
-        # Writes cf_performance_impact unattended, but only for runs whose rating
-        # held under every value of the inputs the bug left open (findings.auto_apply).
-        auto_apply_actions=True,
-        auto_apply_requires_consent=True,
-        # The #perf-triage notice is how anyone learns a run was held or failed.
-        always_apply_actions=frozenset({"slack.post_message"}),
-    ),
-    "test-repair": AgentSpec(
-        name="test-repair",
-        description=(
-            "Analyze a Firefox CI test failure: classify it as a regression or an "
-            "intermittent, blame the culprit commit, and propose a fix patch for "
-            "regressions."
-        ),
-        job_name="hackbot-agent-test-repair",
-        input_schema=TestRepairInputs,
-        auto_apply_actions=False,
-        always_apply_actions=frozenset(
-            {"email.send", "slack.post_message", "agents.start_run"}
-        ),
-    ),
-    "test-repair-fix": AgentSpec(
-        name="test-repair-fix",
-        description=(
-            "Propose a patch for the regression a test-repair run blamed, for the "
-            "culprit's author to squash into their patch and reland."
-        ),
-        job_name="hackbot-agent-test-repair-fix",
-        input_schema=TestRepairFixInputs,
-        auto_apply_actions=False,
-        always_apply_actions=frozenset({"email.send"}),
-    ),
-    "test-plan-generator": AgentSpec(
-        name="test-plan-generator",
-        description=(
-            "Generate Firefox QA test cases from feature details (up to 20 test cases), "
-            "run them in Firefox through DevTools MCP, and report pass/fail/unsuitable results."
-        ),
-        job_name="hackbot-agent-test-plan-generator",
-        input_schema=TestPlanGeneratorInputs,
-    ),
-    "uplift-resolve": AgentSpec(
-        name="uplift-resolve",
-        description=(
-            "Resolve the merge conflicts from cherry-picking patches (git commits "
-            "and/or Phabricator revisions) onto a stable uplift branch, and return "
-            "the resolved patch with a confidence level for human review."
-        ),
-        job_name="hackbot-agent-uplift-resolve",
-        input_schema=UpliftInputs,
-    ),
-    "autowebcompat-intervention": AgentSpec(
-        name="autowebcompat-intervention",
-        description=(
-            "Write a Firefox webcompat intervention for a broken-site bug: "
-            "confirm the breakage reproduces, write the intervention and a "
-            "test, verify that it fixes the site, and submit a patch. Also "
-            "follows up on review comments on revisions it filed."
-        ),
-        job_name="hackbot-agent-autowebcompat-intervention",
-        input_schema=AutowebcompatInterventionInputs,
-        auto_apply_actions=True,
-        submit_patches_for_review=True,
-    ),
-    "dataset-eval": AgentSpec(
-        name="dataset-eval",
-        description=(
-            "Run an agent over an eval dataset, grade every example, and log the "
-            "evaluation to Weave."
-        ),
-        job_name="hackbot-agent-dataset-eval",
-        input_schema=DatasetEvalInputs,
-        execution_timeout_seconds=48 * 60 * 60,
-    ),
-}
 
 
 _BUGZILLA_SCOPES = {
@@ -478,13 +250,11 @@ async def get_agent(name: str) -> AgentSpec | None:
     """The agent called ``name``, or None if this environment can't run one.
 
     That includes an agent whose definition this API can't use, which is logged
-    as an error. It doesn't fall back to ``AGENT_REGISTRY``, whose entry may be out
-    of date and apply actions that the definition holds.
+    as an error.
     """
     record = await registry.record(name)
-    if not record or "definition" not in record:
-        # TODO: Return None once AGENT_REGISTRY is dropped.
-        return AGENT_REGISTRY.get(name)
+    if not record:
+        return None
     try:
         return _spec_from_record(name, record)
     except Exception:
@@ -494,6 +264,6 @@ async def get_agent(name: str) -> AgentSpec | None:
 
 async def all_agents() -> list[AgentSpec]:
     """Every agent this environment can run."""
-    names = {*AGENT_REGISTRY, *await registry.deployed_agents()}
-    specs = await asyncio.gather(*(get_agent(name) for name in sorted(names)))
+    names = await registry.deployed_agents()
+    specs = await asyncio.gather(*(get_agent(name) for name in names))
     return [spec for spec in specs if spec is not None]

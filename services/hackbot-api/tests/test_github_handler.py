@@ -15,14 +15,13 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from app import agents
 from app.action_handlers import github_handler
 from app.action_handlers.base import ApplyContext
 from app.action_handlers.registry import PATCH_ACTION_TYPES, get_handler
 from app.actions_applier import _apply_pending_rows
-from app.agents import AGENT_REGISTRY
 from app.config import GitHubAppSettings
 from app.github import GitHubApp
+from conftest import agent_spec
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -392,23 +391,24 @@ class _FakeGitData:
 
 
 @pytest.fixture
-def agent_registry(monkeypatch):
-    """Registers ``test-agent`` with ``owner/repo`` as its GitHub repository."""
+def deployed_agent(monkeypatch):
+    """Deploys ``test-agent`` with ``owner/repo`` as its GitHub repository."""
 
-    def register(github_repository: str | None = f"{OWNER}/{REPO}") -> None:
+    def deploy(github_repository: str | None = f"{OWNER}/{REPO}") -> None:
         spec = replace(
-            AGENT_REGISTRY["bug-fix"],
+            agent_spec("bug-fix"),
             name="test-agent",
             github_repository=github_repository,
         )
-        monkeypatch.setattr(agents, "AGENT_REGISTRY", {"test-agent": spec})
+        get_agent = AsyncMock(side_effect={"test-agent": spec}.get)
+        monkeypatch.setattr(github_handler, "get_agent", get_agent)
 
-    register()
-    return register
+    deploy()
+    return deploy
 
 
 @pytest.fixture
-def fake_github(monkeypatch, pem, agent_registry):
+def fake_github(monkeypatch, pem, deployed_agent):
     def install(**kwargs) -> _FakeGitData:
         fake = _FakeGitData(**kwargs)
         app = GitHubApp(
@@ -592,10 +592,10 @@ async def test_submit_patch_targets_the_configured_repository(fake_github):
 
 
 async def test_submit_patch_fails_for_an_agent_without_a_github_repository(
-    fake_github, agent_registry
+    fake_github, deployed_agent
 ):
     fake = fake_github()
-    agent_registry(github_repository=None)
+    deployed_agent(github_repository=None)
 
     result = await github_handler.SubmitPatchHandler().apply(_PARAMS, _ctx())
 
@@ -661,7 +661,7 @@ async def test_submit_patch_fails_when_github_rejects_a_call(fake_github):
 
 
 async def test_submit_patch_fails_when_the_github_app_is_not_configured(
-    monkeypatch, agent_registry
+    monkeypatch, deployed_agent
 ):
     monkeypatch.setattr(github_handler.settings, "github", None)
     github_handler._app.cache_clear()

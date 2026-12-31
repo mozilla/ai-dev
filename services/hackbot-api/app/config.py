@@ -137,9 +137,9 @@ class Settings(BaseSettings):
     signed_policy_grace_seconds: int = 60 * 60
 
     # The deployment registry, written by Terraform and the deploy pipeline:
-    # deployments/agents/<agent>.json (the images deployed and the agent's
-    # shape, its runners) and batch/<instance>.json (the static part of each
-    # Cloud Batch runner's job). Read for runs on a non-default runner.
+    # deployments/agents/<agent>.json (the images deployed, the agent's shape
+    # and its definition) and batch/<instance>.json (the static part of each
+    # Cloud Batch runner's job). Without it, this API knows no agents.
     registry_bucket: str = ""
     # How long a Cloud Batch job may wait for its VM and image before the
     # agent starts, on top of its run time, for the signed upload policy.

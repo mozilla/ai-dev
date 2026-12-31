@@ -21,7 +21,6 @@ from app.bugzilla_proxy_token import (
     Grant,
 )
 from app.config import settings
-from app.schemas import AgentInputs
 from pydantic import ValidationError
 
 # A run's execution timeout, which the token's lifetime follows.
@@ -422,13 +421,13 @@ class TestLifetimeCeiling:
         )
 
     def test_an_agent_whose_timeout_no_token_can_cover_is_refused(self):
-        """Caught when the registry is built, not as a failed start per run."""
+        """Caught when its definition is read, not as a failed start per run."""
         with pytest.raises(ValueError, match="execution_timeout_seconds"):
             AgentSpec(
                 name="long",
                 description="d",
                 job_name="hackbot-agent-long",
-                input_schema=AgentInputs,
+                input_schema={"type": "object", "properties": {}},
                 bugzilla_scope=PUBLIC_READ_SCOPE,
                 execution_timeout_seconds=48 * 60 * 60,
             )
@@ -438,7 +437,7 @@ class TestLifetimeCeiling:
             name="long",
             description="d",
             job_name="hackbot-agent-long",
-            input_schema=AgentInputs,
+            input_schema={"type": "object", "properties": {}},
             execution_timeout_seconds=48 * 60 * 60,
         )
 
