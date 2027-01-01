@@ -31,6 +31,26 @@ MODELS_NAMES = [
     "regressor",
 ]
 
+# The models in MODELS_NAMES which classify bugs (subclasses of bugbug.model.BugModel).
+BUG_MODELS: list[str] = [
+    "defectenhancementtask",
+    "component",
+    "componentspecific",
+    "regression",
+    "stepstoreproduce",
+    "spambug",
+    "accessibility",
+    "performancebug",
+    "worksforme",
+    "fenixcomponent",
+]
+
+# The models in MODELS_NAMES which classify issues (subclasses of bugbug.model.IssueModel).
+ISSUE_MODELS: list[str] = [
+    "invalidcompatibilityreport",
+    "needsdiagnosis",
+]
+
 # The models in MODELS_NAMES which classify comments (subclasses of bugbug.model.CommentModel).
 COMMENT_MODELS: list[str] = []
 

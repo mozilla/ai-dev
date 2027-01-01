@@ -44,9 +44,10 @@ from bugbug_http.jobs import (
     schedule_tests_from_patch,
 )
 from bugbug_http.model_names import (
+    BUG_MODELS,
     COMMENT_MODELS,
     COMMIT_MODELS,
-    MODELS_NAMES,
+    ISSUE_MODELS,
     PUSH_CLASSIFIERS,
 )
 from bugbug_http.sentry import setup_sentry
@@ -168,8 +169,14 @@ class NotAvailableYet(Schema):
     ready = fields.Boolean(metadata={"enum": [False]})
 
 
-class ModelName(Schema):
-    model_name = fields.String(metadata={"enum": MODELS_NAMES, "example": "component"})
+class BugModelName(Schema):
+    model_name = fields.String(metadata={"enum": BUG_MODELS, "example": "component"})
+
+
+class IssueModelName(Schema):
+    model_name = fields.String(
+        metadata={"enum": ISSUE_MODELS, "example": "needsdiagnosis"}
+    )
 
 
 class PushModelName(Schema):
@@ -211,7 +218,8 @@ spec.components.schema(CommitPrediction.__name__, schema=CommitPrediction)
 spec.components.schema(BugCommitPrediction.__name__, schema=BugCommitPrediction)
 spec.components.schema(BugCommitsPrediction.__name__, schema=BugCommitsPrediction)
 spec.components.schema(NotAvailableYet.__name__, schema=NotAvailableYet)
-spec.components.schema(ModelName.__name__, schema=ModelName)
+spec.components.schema(BugModelName.__name__, schema=BugModelName)
+spec.components.schema(IssueModelName.__name__, schema=IssueModelName)
 spec.components.schema(PushModelName.__name__, schema=PushModelName)
 spec.components.schema(CommitModelName.__name__, schema=CommitModelName)
 spec.components.schema(UnauthorizedError.__name__, schema=UnauthorizedError)
@@ -586,7 +594,7 @@ def model_prediction(model_name, bug_id):
       parameters:
       - name: model_name
         in: path
-        schema: ModelName
+        schema: BugModelName
       - name: bug_id
         in: path
         schema:
@@ -618,7 +626,7 @@ def model_prediction(model_name, bug_id):
     else:
         LOGGER.info("Request with API TOKEN %r", auth)
 
-    if model_name not in MODELS_NAMES:
+    if model_name not in BUG_MODELS:
         return jsonify({"error": f"Model {model_name} doesn't exist"}), 404
 
     # Get the latest change from Bugzilla for the bug
@@ -1168,7 +1176,7 @@ def model_prediction_github(model_name, owner, repo, issue_num):
       parameters:
       - name: model_name
         in: path
-        schema: ModelName
+        schema: IssueModelName
       - name: owner
         in: path
         schema:
@@ -1210,7 +1218,7 @@ def model_prediction_github(model_name, owner, repo, issue_num):
     else:
         LOGGER.info("Request with API TOKEN %r", auth)
 
-    if model_name not in MODELS_NAMES:
+    if model_name not in ISSUE_MODELS:
         return jsonify({"error": f"Model {model_name} doesn't exist"}), 404
 
     # Get the latest change date from github for the issue
@@ -1283,7 +1291,7 @@ def batch_prediction(model_name):
       parameters:
       - name: model_name
         in: path
-        schema: ModelName
+        schema: BugModelName
       requestBody:
         description: The list of bugs to classify
         content:
@@ -1356,7 +1364,7 @@ def batch_prediction(model_name):
     else:
         LOGGER.info("Request with API TOKEN %r", auth)
 
-    if model_name not in MODELS_NAMES:
+    if model_name not in BUG_MODELS:
         return jsonify({"error": f"Model {model_name} doesn't exist"}), 404
 
     # TODO Check is JSON is valid and validate against a request schema
@@ -1547,7 +1555,7 @@ def batch_prediction_broken_site_report(model_name):
       parameters:
       - name: model_name
         in: path
-        schema: ModelName
+        schema: IssueModelName
       requestBody:
         description: The list of reports to classify
         content:
@@ -1629,7 +1637,7 @@ def batch_prediction_broken_site_report(model_name):
     else:
         LOGGER.info("Request with API TOKEN %r", auth)
 
-    if model_name not in MODELS_NAMES:
+    if model_name not in ISSUE_MODELS:
         return jsonify({"error": f"Model {model_name} doesn't exist"}), 404
 
     batch_body = orjson.loads(request.data)

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import orjson
+import pytest
 
 from bugbug_http import app, models
 from bugbug_http.app import API_TOKEN, JobInfo
@@ -297,6 +298,128 @@ def test_unknown_model(client):
 
     assert rv.status_code == 404
     assert rv.json == {"error": f"Model {unknown_model} doesn't exist"}
+
+
+NON_BUG_MODELS = [
+    "testlabelselect",
+    "testgroupselect",
+    "testconfigselectvalue",
+    "invalidcompatibilityreport",
+    "needsdiagnosis",
+    "perfregressionpredictor",
+    "regressor",
+]
+
+NON_ISSUE_MODELS = [
+    "defectenhancementtask",
+    "component",
+    "componentspecific",
+    "regression",
+    "stepstoreproduce",
+    "spambug",
+    "accessibility",
+    "performancebug",
+    "worksforme",
+    "fenixcomponent",
+    "testlabelselect",
+    "testgroupselect",
+    "testconfigselectvalue",
+    "perfregressionpredictor",
+    "regressor",
+]
+
+
+@pytest.mark.parametrize("model_name", NON_BUG_MODELS)
+def test_model_predict_id_rejects_non_bug_model(client, jobs, monkeypatch, model_name):
+    bugzilla_calls = []
+
+    def get_bugs_last_change_time(bug_ids):
+        bugzilla_calls.append(bug_ids)
+        return {}
+
+    monkeypatch.setattr(app, "get_bugs_last_change_time", get_bugs_last_change_time)
+
+    rv = client.get(
+        f"/{model_name}/predict/12345",
+        headers={API_TOKEN: "test"},
+    )
+
+    assert rv.status_code == 404
+    assert rv.json == {"error": f"Model {model_name} doesn't exist"}
+    assert bugzilla_calls == []
+    assert not jobs
+
+
+@pytest.mark.parametrize("model_name", NON_BUG_MODELS)
+def test_model_predict_batch_rejects_non_bug_model(
+    client, jobs, monkeypatch, model_name
+):
+    bugzilla_calls = []
+
+    def get_bugs_last_change_time(bug_ids):
+        bugzilla_calls.append(bug_ids)
+        return {}
+
+    monkeypatch.setattr(app, "get_bugs_last_change_time", get_bugs_last_change_time)
+
+    rv = client.post(
+        f"/{model_name}/predict/batch",
+        json={"bugs": [12345]},
+        headers={API_TOKEN: "test"},
+    )
+
+    assert rv.status_code == 404
+    assert rv.json == {"error": f"Model {model_name} doesn't exist"}
+    assert bugzilla_calls == []
+    assert not jobs
+
+
+@pytest.mark.parametrize("model_name", NON_ISSUE_MODELS)
+def test_model_predict_github_rejects_non_issue_model(
+    client, jobs, monkeypatch, model_name
+):
+    github_calls = []
+
+    def get_github_issues_update_time(owner, repo, issue_nums):
+        github_calls.append((owner, repo, issue_nums))
+        return {}
+
+    monkeypatch.setattr(
+        app, "get_github_issues_update_time", get_github_issues_update_time
+    )
+
+    rv = client.get(
+        f"/{model_name}/predict/github/webcompat/web-bugs/12345",
+        headers={API_TOKEN: "test"},
+    )
+
+    assert rv.status_code == 404
+    assert rv.json == {"error": f"Model {model_name} doesn't exist"}
+    assert github_calls == []
+    assert not jobs
+
+
+@pytest.mark.parametrize("model_name", NON_ISSUE_MODELS)
+def test_model_predict_broken_site_report_batch_rejects_non_issue_model(
+    client, jobs, model_name
+):
+    reports = [
+        {
+            "uuid": "954dbc23-91e6-4d6f-a10a-405f46663e31",
+            "title": "https://example.com",
+            "body": "Loads blank page.",
+        }
+    ]
+
+    rv = client.post(
+        f"/{model_name}/predict/broken_site_report/batch",
+        json={"reports": reports},
+        headers={API_TOKEN: "test"},
+    )
+
+    assert rv.status_code == 404
+    assert rv.json == {"error": f"Model {model_name} doesn't exist"}
+    assert not jobs
 
 
 def test_no_api_key(client):
