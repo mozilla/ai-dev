@@ -153,7 +153,9 @@ class Settings(BaseSettings):
     # API auth
     external_api_key: str = ""
     allowed_service_accounts: list[str] = []
-    auth_audience: str
+    # The audiences accepted in service account tokens. This service uses the first
+    # one when it calls its own API.
+    auth_audience: Annotated[list[str], Field(min_length=1)]
 
     # The REST API base of `bugzilla-proxy`. Setting it is what moves agents with a
     # `bugzilla_scope` onto the proxy: each of their runs then gets this URL and a token

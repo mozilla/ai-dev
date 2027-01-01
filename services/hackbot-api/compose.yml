@@ -47,7 +47,7 @@ services:
       SENDGRID_API_KEY: local
       NOTIFICATION_SENDER: hackbot@localhost
       AGENTS_SENTRY_DSN: ""
-      AUTH_AUDIENCE: local
+      AUTH_AUDIENCE: '["local"]'
     # Live-edit the source without rebuilding (cwd takes precedence on sys.path).
     volumes:
       - ./app:/app/app:ro
