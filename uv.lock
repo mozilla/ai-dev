@@ -2080,7 +2080,7 @@ wheels = [
 
 [[package]]
 name = "google-cloud-build"
-version = "3.43.0"
+version = "3.44.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "google-api-core", extra = ["grpc"] },
@@ -2090,9 +2090,9 @@ dependencies = [
     { name = "proto-plus" },
     { name = "protobuf" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/08/2e467ff540f0fdd1677b82d851314918e82db326c6d548accc1da4e7ecb6/google_cloud_build-3.43.0.tar.gz", hash = "sha256:0336503e6f83587f7a315ec39a6e9ed3c3279e72b40a37f0ce3bf9eaf8e3ce00", size = 241113, upload-time = "2026-11-05T18:39:49.514Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/e9/8f6ea0dfe900e0330410128a6559617ed2208a6f4c654084fcda94fca617/google_cloud_build-3.44.0.tar.gz", hash = "sha256:8c183105c9a14c6427a09b899ce02cfca4b097ef26e5053eb7af1c9bfa342a1e", size = 291094, upload-time = "2026-12-10T18:43:59.767Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8c/6c/c925a51bf9c70a84ee2d2095424c53c665c414123f5ee3ba5740efa820ba/google_cloud_build-3.43.0-py3-none-any.whl", hash = "sha256:a0f44bf7304041cedad6e4d3547de99279198584494e6690c1c5a81976ed926d", size = 188183, upload-time = "2026-11-05T18:39:09.746Z" },
+    { url = "https://files.pythonhosted.org/packages/22/66/3865dfb732b6a08d440a64d65903c9325a4b41f7b50e37bba91e90ca17b6/google_cloud_build-3.44.0-py3-none-any.whl", hash = "sha256:c548c89fdf4ad6090b584d218e548ceb1a8ff4413d234d219a5275032c0e1e83", size = 217964, upload-time = "2026-12-10T18:43:44.304Z" },
 ]
 
 [[package]]
