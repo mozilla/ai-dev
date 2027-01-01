@@ -72,7 +72,7 @@ nlp = [
 ]
 nn = [
     "torch==2.15.0",
-    "transformers==5.25.0",
+    "transformers==5.27.1",
 ]
 perf-simulation = [
     "optuna>=5.0.0",
