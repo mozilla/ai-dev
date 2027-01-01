@@ -13,6 +13,7 @@ import time
 
 from claude_agent_sdk import (
     AssistantMessage,
+    Message,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -28,7 +29,7 @@ from hackbot_runtime.transcript import TranscriptLog, _truncate
 class Reporter(TranscriptLog):
     """Routes streamed claude-agent-sdk messages to stdout and/or a log file."""
 
-    def message(self, msg) -> None:
+    def message(self, msg: Message) -> None:
         if isinstance(msg, AssistantMessage):
             is_main = msg.parent_tool_use_id is None
             label = "agent" if is_main else "subagent"

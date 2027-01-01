@@ -183,7 +183,7 @@ ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
 # Agents currently run sequentially, so blocking calls in async functions are harmless there; tracked in #7008.
 "agents/**" = ["ASYNC"]
 "libs/agent-tools/**" = ["ANN", "ASYNC"]
-"libs/hackbot-runtime/**" = ["ANN", "ASYNC"]
+"libs/hackbot-runtime/**" = ["ASYNC"]
 # Tests do not need type annotations.
 "**/tests/**" = ["ANN"]
 # ANN: directories not annotated yet, including the ANN entries above; tracked in #7782.

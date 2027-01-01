@@ -9,6 +9,7 @@ from pathlib import Path
 
 from agent_tools.claude_sdk import build_sdk_server
 from agent_tools.registry import tool_name_for
+from claude_agent_sdk import McpSdkServerConfig
 
 from hackbot_runtime.actions import ACTIONS_SERVER_NAME
 from hackbot_runtime.actions.recorder import ActionsRecorder
@@ -20,7 +21,7 @@ def actions_server_for(
     types: list[str] | None = None,
     *,
     fallback_artifacts_dir: Path = Path("artifacts"),
-):
+) -> tuple[ActionsRecorder, McpSdkServerConfig]:
     """Return ``(recorder, sdk_server)`` for the enabled recordable actions.
 
     ``recorder=None`` creates a local recorder that copies attachments under

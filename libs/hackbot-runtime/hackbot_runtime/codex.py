@@ -36,7 +36,7 @@ from openai_codex.generated.v2_all import (
     UserMessageThreadItem,
     WebSearchThreadItem,
 )
-from openai_codex.models import UnknownNotification
+from openai_codex.models import Notification, UnknownNotification
 
 from hackbot_runtime.transcript import TranscriptLog, _truncate
 
@@ -79,7 +79,7 @@ class CodexTurnResult:
 class Reporter(TranscriptLog):
     """Render Codex events into readable logs."""
 
-    def __init__(self, verbose: bool, log_path: Path | None):
+    def __init__(self, verbose: bool, log_path: Path | None) -> None:
         super().__init__(verbose, log_path)
         self._requests = 0
         self._tokens = {"input": 0, "cached": 0, "output": 0, "reasoning": 0}
@@ -94,7 +94,7 @@ class Reporter(TranscriptLog):
         info = (await thread.read()).thread
         self._emit(f"[system] session started (model={info.model or '?'})")
 
-    def message(self, event) -> None:
+    def message(self, event: Notification) -> None:
         payload = event.payload
 
         if isinstance(payload, TurnStartedNotification):

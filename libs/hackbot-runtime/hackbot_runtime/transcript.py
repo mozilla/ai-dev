@@ -6,6 +6,7 @@ messages to stdout and full records to the run log, with UTC timestamps.
 
 import time
 from pathlib import Path
+from typing import Self
 
 
 def _truncate(s: str, n: int = 500) -> str:
@@ -23,16 +24,16 @@ def _stamp() -> str:
 class TranscriptLog:
     """Writes transcript lines to stdout and/or a log file."""
 
-    def __init__(self, verbose: bool, log_path: Path | None):
+    def __init__(self, verbose: bool, log_path: Path | None) -> None:
         self.verbose = verbose
         self._log = log_path.open("a", encoding="utf-8") if log_path else None
         self._turn = 0
         self._started = time.monotonic()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         if self._log:
             self._log.close()
 
@@ -50,7 +51,7 @@ class TranscriptLog:
         always: bool = False,
         full: str | None = None,
         stamp: bool = True,
-    ):
+    ) -> None:
         if self._log:
             text = full if full is not None else line
             lead, text = ("\n", text[1:]) if text.startswith("\n") else ("", text)

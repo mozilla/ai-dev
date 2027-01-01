@@ -222,7 +222,7 @@ class TokenFileRefresher:
         audience: str,
         provider_id: str,
         name: str,
-    ):
+    ) -> None:
         self._token_file = token_file
         self._interval = interval
         self._audience = audience
