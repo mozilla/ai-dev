@@ -199,7 +199,6 @@ ignore = ["D100", "D101", "D102", "D103", "D104", "D105", "D107",
 "agents/uplift-resolve/**" = ["ANN"]
 "bugbug/**" = ["ANN"]
 "infra/**" = ["ANN"]
-"libs/hackbot-client/**" = ["ANN"]
 "notebooks/**" = ["ANN"]
 "scripts/**" = ["ANN"]
 "services/hackbot-api/**" = ["ANN"]

@@ -1,5 +1,6 @@
 """Typed models for the public Hackbot API contract."""
 
+from collections.abc import Iterator
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -101,7 +102,7 @@ class RunAction(BaseModel):
 class ApplyActionsResponse(RootModel[list[RunAction]]):
     """A run's actions and their apply state, as the API returns them."""
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[RunAction]:
         return iter(self.root)
 
     def __len__(self) -> int:
