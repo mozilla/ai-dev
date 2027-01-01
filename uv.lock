@@ -5755,14 +5755,14 @@ wheels = [
 
 [[package]]
 name = "prefpicker"
-version = "2.28.0"
+version = "2.30.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b3/e0/0d35af9518f2060a04f11c3df87588e09f7491ada5d2aaf9aa9eb6f60984/prefpicker-2.28.0.tar.gz", hash = "sha256:7f178a17c29a06b7f4af5216b0110dc99e081ba2b3162d37ef76da136f2c006d", size = 27673, upload-time = "2026-10-29T13:38:17.285Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/b7/faea42244b0a694ab839b370ed1adcda8f9d4d2f107dbb00a09fa39176d6/prefpicker-2.30.0.tar.gz", hash = "sha256:1cfa8e761b66b8cec94700bc87d1daf7aca643ce95b15dd50f87e5a745840100", size = 27556, upload-time = "2026-12-15T15:43:46.08Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a1/9e/97607cc24b61d496d64714a9996519a43d1c8d354e4ddf681b5ed201372f/prefpicker-2.28.0-py3-none-any.whl", hash = "sha256:dfb04bd236296c2914e945e8b91875756d48511b983978b34389f800f2c36a26", size = 25160, upload-time = "2026-10-29T13:38:16.001Z" },
+    { url = "https://files.pythonhosted.org/packages/93/e1/4899b7ac91491ac55b1ed2aabc7912c3b3572ec861e7047c40aabe1bdf74/prefpicker-2.30.0-py3-none-any.whl", hash = "sha256:ec78e104e43d00dd085036ad2d9d1381b10f179ca19531b29cac3c388a09c75c", size = 25013, upload-time = "2026-12-15T15:43:45.018Z" },
 ]
 
 [[package]]
