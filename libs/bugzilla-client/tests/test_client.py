@@ -239,6 +239,18 @@ async def test_comments_get_by_bugs_and_comment_ids_in_one_request(bugzilla):
     assert request.url.params.get_list("comment_ids") == ["30"]
 
 
+async def test_comments_add_tags(bugzilla):
+    # BMO's answer: all the tags the comment now has.
+    handler, requests = _recorder(httpx.Response(200, json=["bug-fix", "old"]))
+
+    await bugzilla(handler).comments.add_tags(10, ["bug-fix"])
+
+    (request,) = requests
+    assert request.method == "PUT"
+    assert request.url.path == "/rest/bug/comment/10/tags"
+    assert json.loads(request.content) == {"add": ["bug-fix"]}
+
+
 async def test_attachments_get_by_bugs_and_attachment_ids_in_one_request(bugzilla):
     body = {
         "bugs": {"1": [_attachment(10, 1)], "2": []},

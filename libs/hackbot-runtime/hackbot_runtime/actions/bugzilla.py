@@ -29,6 +29,10 @@ _COMMENT_FOOTER = (
 )
 
 
+def _with_footer(text: str) -> str:
+    return text.rstrip() + "\n\n---\n\n" + _COMMENT_FOOTER
+
+
 @tool
 async def update_bug(
     recorder: ActionsRecorder,
@@ -88,10 +92,9 @@ async def add_comment(
     Use is_private=true for security-sensitive notes. Recorded into the run
     summary for human review — does not post to Bugzilla.
     """
-    text_with_footer = text.rstrip() + "\n\n---\n\n" + _COMMENT_FOOTER
     action = recorder.record(
         ADD_COMMENT_ACTION_TYPE,
-        {"bug_id": bug_id, "text": text_with_footer, "is_private": is_private},
+        {"bug_id": bug_id, "text": _with_footer(text), "is_private": is_private},
         reasoning=reasoning,
     )
     return confirmation(action)
@@ -140,7 +143,9 @@ async def add_attachment(
     comment: Annotated[
         str | None,
         Field(
-            description="Optional comment to record alongside the attachment.",
+            description=(
+                "Optional comment to post with the attachment (Markdown supported)."
+            ),
         ),
     ] = None,
 ) -> str:
@@ -173,7 +178,7 @@ async def add_attachment(
         "size_bytes": size,
     }
     if comment:
-        params["comment"] = comment
+        params["comment"] = _with_footer(comment)
 
     action = recorder.record(
         ADD_ATTACHMENT_ACTION_TYPE,

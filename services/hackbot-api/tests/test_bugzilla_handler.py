@@ -18,8 +18,8 @@ def _patch_request(monkeypatch, answer):
     client = BugzillaClient(settings.bugzilla)
 
     async def fake(method, path, /, *, params=None, json=None):
-        # Every handler call is a write: its fields belong in the JSON body.
-        assert params is None
+        # The fields of a write belong in the JSON body.
+        assert method == "GET" or params is None
         return answer(method, path, json)
 
     monkeypatch.setattr(client, "request", fake)
@@ -187,7 +187,7 @@ async def test_other_agent_text_is_not_read_as_front_matter(monkeypatch):
     calls = []
     _patch_request(
         monkeypatch,
-        lambda _m, path, body: calls.append((path, body)) or {"ids": [1], "id": 1},
+        lambda _m, path, body: calls.append((path, body)) or {"id": 1},
     )
     forged = "---\nhackbot:\n  run: x\n  action: y\n  agent: z\n---\n\nhi"
     ctx = _ctx(
@@ -226,7 +226,7 @@ async def test_add_attachment_handler_downloads_and_base64_encodes(monkeypatch):
     seen = {}
     _patch_request(
         monkeypatch,
-        lambda m, p, b: (seen.update(b), {"ids": [99]})[1],
+        lambda m, p, b: (seen.update(b), {"attachments": {"99": {"id": 99}}})[1],
     )
     ctx = _ctx(
         attachments=[{"name": "file", "uploaded_key": "attachments/0/file"}],
@@ -245,6 +245,62 @@ async def test_add_attachment_handler_downloads_and_base64_encodes(monkeypatch):
     assert result.status == "applied"
     assert result.result["attachment_id"] == 99
     assert base64.b64decode(seen["data"]) == b"diff content"
+    assert "comment" not in seen
+
+
+async def _attach_with_comment(monkeypatch, comments):
+    """Attach a file with a comment to bug 5, whose comments are then ``comments``."""
+    calls = []
+
+    def answer(method, path, body):
+        calls.append((method, path, body))
+        if method == "POST":
+            return {"attachments": {"99": {"id": 99}}}
+        if method == "GET":
+            return {"bugs": {"5": {"comments": comments}}, "comments": {}}
+        return ["test-agent"]
+
+    _patch_request(monkeypatch, answer)
+    result = await bugzilla_handler.AddAttachmentHandler().apply(
+        {
+            "bug_id": 5,
+            "file_name": "shot.png",
+            "summary": "Screenshot",
+            "content_type": "image/png",
+            "comment": "The **menu** is cut off",
+        },
+        _ctx(
+            attachments=[{"name": "file", "uploaded_key": "k"}],
+            artifacts={"k": b"png"},
+            action_id=42,
+        ),
+    )
+    return result, calls
+
+
+async def test_attachment_comment_is_markdown_and_tagged(monkeypatch):
+    result, calls = await _attach_with_comment(
+        monkeypatch,
+        [
+            {"id": 10, "attachment_id": None},
+            {"id": 11, "attachment_id": 98},
+            {"id": 12, "attachment_id": 99},
+        ],
+    )
+
+    assert result.status == "applied"
+    create, _get, tag = calls
+    assert create[2]["is_markdown"] is True
+    # Without the front matter of other comments, which BMO would show as text.
+    assert create[2]["comment"] == "The **menu** is cut off"
+    assert tag == ("PUT", "bug/comment/12/tags", {"add": ["test-agent"]})
+
+
+async def test_attachment_stays_applied_when_its_comment_cannot_be_tagged(monkeypatch):
+    result, _calls = await _attach_with_comment(monkeypatch, comments=[])
+
+    assert result.status == "applied"
+    assert result.result["attachment_id"] == 99
 
 
 async def test_add_attachment_handler_missing_attachment():

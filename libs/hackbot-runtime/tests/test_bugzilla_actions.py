@@ -24,6 +24,7 @@ async def test_add_attachment_patch_forces_text_plain(tmp_path):
     assert params["content_type"] == "text/plain"
     assert params["is_patch"] is True
     assert params["file_name"] == "fix.patch"
+    assert params["comment"] == "fix\n\n---\n\n" + bugzilla._COMMENT_FOOTER
 
 
 async def test_add_attachment_guesses_mime(tmp_path):
@@ -31,7 +32,10 @@ async def test_add_attachment_guesses_mime(tmp_path):
     src.write_text("hi")
     rec = ActionsRecorder(artifacts_dir=tmp_path / "a")
     await bugzilla.add_attachment(rec, bug_id=1, file_path=str(src), reasoning="r")
-    assert rec.actions[0]["params"]["content_type"] == "text/plain"
+    params = rec.actions[0]["params"]
+    assert params["content_type"] == "text/plain"
+    # The footer asks about a comment, so there is none without one.
+    assert "comment" not in params
 
 
 async def test_add_attachment_missing_file_raises():

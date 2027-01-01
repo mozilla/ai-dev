@@ -124,6 +124,30 @@ class AddCommentHandler:
         return ActionResult.ok({"bug_id": bug_id, "url": _client().bug_url(bug_id)})
 
 
+async def _tag_attachment_comment(bug_id: int, attachment_id: int, tag: str) -> None:
+    """Tag the comment posted with a new attachment.
+
+    Bugzilla takes no tags when an attachment is created, and doesn't say which
+    comment it made. The attachment is already on the bug by now, so a failure is
+    only logged: a failed action could be applied again and attach the file twice.
+    """
+    try:
+        response = await _client().comments.get(
+            bug_ids=[bug_id], include_fields=["id", "attachment_id"]
+        )
+        comments = response.data["bugs"][str(bug_id)]["comments"]
+        comment_id = next(
+            c["id"] for c in comments if c["attachment_id"] == attachment_id
+        )
+        await _client().comments.add_tags(comment_id, [tag])
+    except Exception:
+        log.exception(
+            "Failed to tag the comment of attachment %s on bug %s",
+            attachment_id,
+            bug_id,
+        )
+
+
 class AddAttachmentHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
         bug_id = params["bug_id"]
@@ -144,7 +168,10 @@ class AddAttachmentHandler:
             "is_patch": params.get("is_patch", False),
         }
         if params.get("comment"):
+            # No front matter of our own: BMO doesn't read it from the comment of
+            # an attachment, and would show the block as text.
             fields["comment"] = _escape_front_matter(params["comment"])
+            fields["is_markdown"] = True
 
         try:
             response = await _client().attachments.create(bug_id, content, fields)
@@ -152,12 +179,16 @@ class AddAttachmentHandler:
             log.exception("Failed to attach file to bug %s", bug_id)
             return ActionResult.failed(str(exc))
 
-        attachment_ids = response.data.get("ids") or []
+        # Keyed by attachment ID, with the one attachment we created.
+        attachment_id = next(map(int, response.data.get("attachments", {})), None)
+        if attachment_id is not None and params.get("comment"):
+            await _tag_attachment_comment(bug_id, attachment_id, ctx.agent)
+
         return ActionResult.ok(
             {
                 "bug_id": bug_id,
                 "url": _client().bug_url(bug_id),
-                "attachment_id": attachment_ids[0] if attachment_ids else None,
+                "attachment_id": attachment_id,
             }
         )
 

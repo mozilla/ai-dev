@@ -155,8 +155,11 @@ class BugzillaClient:
         *,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
         """Call a REST endpoint (relative to ``api_url``) and return its JSON body.
+
+        That is an object, except for a few endpoints that answer with a list,
+        such as a comment's tags.
 
         Rate limits and gateway errors are retried with exponential backoff.
         Reads are also retried on network errors; writes only when the
@@ -272,6 +275,12 @@ class _Comments(_Resource):
         result = await self._client.request("GET", path, params=params)
         return BugzillaResponse(result)
 
+    async def add_tags(self, comment_id: int, tags: Collection[str]) -> None:
+        """Add tags to a comment, keeping the ones it has."""
+        await self._client.request(
+            "PUT", f"bug/comment/{comment_id}/tags", json={"add": list(tags)}
+        )
+
 
 class _Attachments(_Resource):
     """Bugzilla REST API: https://bmo.readthedocs.io/en/latest/api/core/v1/attachment.html."""
@@ -373,7 +382,7 @@ class _Users(_Resource):
         return BugzillaResponse(result)
 
 
-def _parse(response: httpx.Response) -> dict[str, Any]:
+def _parse(response: httpx.Response) -> dict[str, Any] | list[Any]:
     """Return the JSON body, raising :class:`BugzillaError` for any error.
 
     Bugzilla reports errors as ``{"error": true, "code": ..., "message": ...}``;
@@ -393,6 +402,6 @@ def _parse(response: httpx.Response) -> dict[str, Any]:
         raise BugzillaError(
             data["message"], code=data["code"], status=response.status_code
         )
-    if response.is_error or not isinstance(data, dict):
+    if response.is_error or not isinstance(data, dict | list):
         raise BugzillaError(unexpected, status=response.status_code)
     return data
