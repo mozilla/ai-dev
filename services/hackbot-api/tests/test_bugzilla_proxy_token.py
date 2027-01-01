@@ -120,14 +120,15 @@ class TestMint:
 
 
 class TestScopeTemplates:
+    @pytest.mark.parametrize("rule", ["static_bugs", "related_to"])
     def test_the_run_bug_is_substituted_into_the_anchor(
-        self, signing_account, fake_iam
+        self, signing_account, fake_iam, rule
     ):
         scope = BugzillaScope(
             grants=(
                 {
                     "tier": "full",
-                    "anchor": {"static_bugs": ["$bug_id"], "groups": ["core-security"]},
+                    "anchor": {rule: ["$bug_id"], "groups": ["core-security"]},
                     "endpoints": ["bug"],
                 },
             ),
@@ -143,17 +144,21 @@ class TestScopeTemplates:
                 account_id=None,
             )
         )["bugzilla"]
-        assert claim["grants"][0]["anchor"]["static_bugs"] == [1899123]
+        assert claim["grants"][0]["anchor"] == {
+            rule: [1899123],
+            "groups": ["core-security"],
+        }
 
+    @pytest.mark.parametrize("rule", ["static_bugs", "related_to"])
     def test_a_template_needing_a_bug_fails_loudly_without_one(
-        self, signing_account, fake_iam
+        self, signing_account, fake_iam, rule
     ):
         """Silently emptying the list would deny everything; dropping it would allow everything."""
         scope = BugzillaScope(
             grants=(
                 {
                     "tier": "full",
-                    "anchor": {"static_bugs": ["$bug_id"]},
+                    "anchor": {rule: ["$bug_id"]},
                     "endpoints": ["bug"],
                 },
             )

@@ -6,6 +6,7 @@ we cannot see is denied outright rather than assumed public.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -52,6 +53,9 @@ AUTH_FIELDS = frozenset(
         "keywords",
         "whiteboard",
         "blocks",
+        "see_also",
+        "dupe_of",
+        "duplicates",
         "creation_time",
     }
 )
@@ -59,7 +63,11 @@ AUTH_FIELDS = frozenset(
 # Rules that say where a grant applies. Any grant reaching private bugs needs
 # one: the others match bugs in every product, so on their own they would cover
 # far more than intended, and routine triage would keep changing which bugs.
-STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
+STRUCTURAL_RULES = frozenset({"static_bugs", "related_to", "product", "component"})
+
+# How `see_also` names a bug in the same Bugzilla. It can also hold links to
+# other trackers. The dev and stage instances use this address too.
+SEE_ALSO_BUG = re.compile(r"https://bugzilla\.mozilla\.org/show_bug\.cgi\?id=(\d+)")
 
 
 # What a grant may hold on the wire.
@@ -84,6 +92,24 @@ def _as_int_set(values: Iterable[Any] | None) -> frozenset[int]:
 
 def _as_lower_set(values: Iterable[Any] | None) -> frozenset[str]:
     return frozenset(str(v).lower() for v in values or ())
+
+
+def _with_linked_bugs(bug: Mapping[str, Any]) -> frozenset[int]:
+    """``bug`` itself, the bugs depending on it, its see-alsos and duplicates.
+
+    Read off ``bug`` alone, so a link counts only if it shows on this bug.
+    Bugzilla shows dependencies and duplicates on both bugs, but a `see_also`
+    can be on one side only.
+    """
+    see_also = map(SEE_ALSO_BUG.fullmatch, bug.get("see_also") or ())
+    linked = [
+        bug.get("id"),
+        bug.get("dupe_of"),
+        *(bug.get("blocks") or ()),
+        *(bug.get("duplicates") or ()),
+        *(match[1] for match in see_also if match),
+    ]
+    return _as_int_set(value for value in linked if value)
 
 
 def _parse_time(raw: str) -> datetime:
@@ -123,6 +149,9 @@ class Anchor:
     """
 
     static_bugs: frozenset[int] = frozenset()
+    # These bugs and the ones linked to them, one link away: what they depend
+    # on, their see-alsos and their duplicates.
+    related_to: frozenset[int] = frozenset()
     product: frozenset[str] = frozenset()
     component: frozenset[Component] = frozenset()
     status: frozenset[str] = frozenset()
@@ -138,6 +167,7 @@ class Anchor:
         reject_unknown_keys(raw, {*cls.__dataclass_fields__, "groups"}, "an anchor")
         return cls(
             static_bugs=_as_int_set(raw.get("static_bugs")),
+            related_to=_as_int_set(raw.get("related_to")),
             product=frozenset(str(p) for p in raw.get("product") or ()),
             component=frozenset(
                 Component.from_claim(c) for c in raw.get("component") or ()
@@ -154,6 +184,7 @@ class Anchor:
         """Names of the rules this anchor actually constrains."""
         present = {
             "static_bugs": self.static_bugs,
+            "related_to": self.related_to,
             "product": self.product,
             "component": self.component,
             "status": self.status,
@@ -171,6 +202,8 @@ class Anchor:
     def matches(self, bug: Mapping[str, Any]) -> bool:
         """True if every configured rule holds for ``bug``."""
         if self.static_bugs and int(bug.get("id", -1)) not in self.static_bugs:
+            return False
+        if self.related_to and not (_with_linked_bugs(bug) & self.related_to):
             return False
         if self.product and bug.get("product") not in self.product:
             return False

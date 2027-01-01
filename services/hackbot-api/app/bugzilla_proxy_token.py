@@ -33,7 +33,7 @@ MAX_TOKEN_LIFETIME_SECONDS = 12 * 60 * 60
 TOKEN_AUDIENCE = "hackbot-bugzilla-proxy"
 
 
-# Stands in for the run's bug in a template's `static_bugs`.
+# Stands in for the run's bug in a template's `static_bugs` and `related_to`.
 BUG_ID_PLACEHOLDER = "$bug_id"
 
 # What `bugzilla-proxy` accepts in a scope. Mirrored here so a template asking
@@ -51,7 +51,7 @@ Tier = Literal["metadata", "full"]
 FilterMode = Literal["off"]
 # Anchor rules that can carry a private grant, because they say where it applies.
 # The others match bugs in every product, so they may only narrow one of these.
-STRUCTURAL_RULES = frozenset({"static_bugs", "product", "component"})
+STRUCTURAL_RULES = frozenset({"static_bugs", "related_to", "product", "component"})
 # All a metadata grant may name: the others serve more than a bug's basic fields.
 METADATA_ENDPOINTS = frozenset({"bug"})
 
@@ -69,6 +69,9 @@ class Anchor(BaseModel):
     model_config = _STRICT
 
     static_bugs: tuple[int | Literal["$bug_id"], ...] = ()
+    # These bugs, what they depend on, their see-alsos and their duplicates. The
+    # link has to show on the other bug too, which a see-also's may not.
+    related_to: tuple[int | Literal["$bug_id"], ...] = ()
     # A ceiling on security groups, not a filter. Empty means public only.
     groups: tuple[str, ...] = ()
     product: tuple[str, ...] = ()
@@ -81,7 +84,7 @@ class Anchor(BaseModel):
     blocks: tuple[int, ...] = ()
 
     def substituted(self, bug_id: int | None) -> "Anchor":
-        if BUG_ID_PLACEHOLDER not in self.static_bugs:
+        if BUG_ID_PLACEHOLDER not in (*self.static_bugs, *self.related_to):
             return self
         if bug_id is None:
             raise ValueError(
@@ -89,10 +92,11 @@ class Anchor(BaseModel):
             )
         return self.model_copy(
             update={
-                "static_bugs": tuple(
+                rule: tuple(
                     bug_id if entry == BUG_ID_PLACEHOLDER else entry
-                    for entry in self.static_bugs
+                    for entry in getattr(self, rule)
                 )
+                for rule in ("static_bugs", "related_to")
             }
         )
 

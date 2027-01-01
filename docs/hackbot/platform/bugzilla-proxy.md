@@ -27,6 +27,9 @@ A scope can be written to include the run's own bug, and that number does come f
 
 - **It is a list of grants**, each saying which bugs, and how much of them. Rules inside a
   grant only ever narrow it.
+- **A grant can cover a bug and the ones related to it**: the bugs it depends on, its
+  see-alsos and its duplicates, but not theirs in turn. The proxy looks for the link on the
+  bug being read, so a see-also that only shows on the first bug doesn't count.
 - **A private grant must name a product, a component or specific bugs.** A keyword alone would
   match bugs everywhere, and ordinary triage could bring one in without anyone meaning to.
 - **Private bugs are opt-in.** A bug in a security group is refused unless the grant names that
