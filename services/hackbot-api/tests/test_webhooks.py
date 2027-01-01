@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 from app import main
 from app.auth import verify_phabricator_signature
+from app.bugzilla_authorization import BugzillaUser
 from app.bugzilla_webhook import detect_needinfo_request
 from app.config import settings
 from app.database.connection import get_db
@@ -608,6 +609,18 @@ class _FakeAuthorizer:
         return self.allowed
 
 
+class _FakeBugzillaAuthorizer:
+    def __init__(self, allowed: bool = True):
+        self.allowed = allowed
+        self.checked = []
+
+    async def get_user(self, login):
+        self.checked.append(login)
+        if not self.allowed:
+            return BugzillaUser(login=login, is_authorized=False)
+        return BugzillaUser(login=login, is_authorized=True, nick="sparky")
+
+
 @pytest.fixture
 def authorizer():
     return _FakeAuthorizer()
@@ -615,7 +628,7 @@ def authorizer():
 
 @pytest.fixture
 def bugzilla_authorizer():
-    return _FakeAuthorizer()
+    return _FakeBugzillaAuthorizer()
 
 
 @pytest.fixture
@@ -944,6 +957,7 @@ def test_bugzilla_route_triggers_run(client, bugzilla_authorizer):
             Identity(
                 provider=IdentityProvider.bugzilla,
                 id="560562",
+                nick="sparky",
                 name="Greg Mierzwinski [:sparky]",
                 email="gmierzwinski@mozilla.com",
             ),

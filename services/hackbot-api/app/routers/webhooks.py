@@ -228,7 +228,8 @@ async def bugzilla_webhook(
     if detected is None:
         return {"status": "ignored", "reason": "no actionable Hackbot needinfo"}
 
-    if not await authorizer.is_authorized(detected.user_login):
+    user = await authorizer.get_user(detected.user_login)
+    if not user.is_authorized:
         log.info(
             "Ignored Bugzilla needinfo webhook for bug %s: %s is not authorized",
             detected.bug_id,
@@ -248,6 +249,7 @@ async def bugzilla_webhook(
         identity=Identity(
             provider=IdentityProvider.bugzilla,
             id=str(detected.user_id),
+            nick=user.nick,
             name=detected.user_real_name,
             email=detected.user_login,
         ),

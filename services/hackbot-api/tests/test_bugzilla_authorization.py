@@ -1,49 +1,13 @@
 """Tests for Bugzilla webhook actor authorization."""
 
-from unittest.mock import AsyncMock
-
 import httpx
-from app.bugzilla_authorization import BugzillaAuthorizer
+import pytest
+from app.bugzilla_authorization import BugzillaAuthorizer, BugzillaUser
 from bugzilla_client import BugzillaClient, BugzillaSettings
 
 AUTHORIZED_GROUP_NAME = "authorized-group"
 
 BUGZILLA_API_KEY = "a" * 40
-
-
-def _authorizer(member: bool) -> tuple[BugzillaAuthorizer, AsyncMock]:
-    """An authorizer whose membership lookup is stubbed to ``member``."""
-    authorizer = BugzillaAuthorizer(object(), AUTHORIZED_GROUP_NAME)
-    lookup = AsyncMock(return_value=member)
-    authorizer._is_user_in_group = lookup
-    return authorizer, lookup
-
-
-async def test_is_authorized_caches_positive_lookup():
-    authorizer, lookup = _authorizer(member=True)
-
-    assert await authorizer.is_authorized("dev@mozilla.com") is True
-    assert await authorizer.is_authorized("dev@mozilla.com") is True
-    lookup.assert_awaited_once_with("dev@mozilla.com", AUTHORIZED_GROUP_NAME)
-
-
-async def test_is_authorized_caches_negative_lookup():
-    authorizer, lookup = _authorizer(member=False)
-
-    assert await authorizer.is_authorized("someone@example.com") is False
-    assert await authorizer.is_authorized("someone@example.com") is False
-    lookup.assert_awaited_once_with("someone@example.com", AUTHORIZED_GROUP_NAME)
-
-
-async def test_is_authorized_normalizes_login_case():
-    authorizer, lookup = _authorizer(member=True)
-
-    assert await authorizer.is_authorized("Dev@Mozilla.com") is True
-    assert await authorizer.is_authorized("dev@mozilla.com") is True
-    lookup.assert_awaited_once_with("dev@mozilla.com", AUTHORIZED_GROUP_NAME)
-
-
-# --- the membership lookup itself, on BMO's captured payload shapes ---
 
 
 def _http_authorizer(
@@ -72,12 +36,22 @@ def _http_authorizer(
     return BugzillaAuthorizer(client, AUTHORIZED_GROUP_NAME), requests
 
 
-async def test_lookup_authorizes_group_member(monkeypatch):
-    authorizer, requests = _http_authorizer(
-        monkeypatch, {"users": [{"name": "dev@mozilla.com"}], "faults": []}
-    )
+# BMO's answers for a login in the group and for an account outside it.
+MEMBER = {
+    "users": [
+        {"id": 1, "name": "dev@mozilla.com", "nick": "dev", "real_name": "Dev [:dev]"}
+    ],
+    "faults": [],
+}
+NOT_A_MEMBER = {"users": [], "faults": []}
 
-    assert await authorizer.is_authorized("dev@mozilla.com") is True
+
+async def test_get_user_authorizes_group_member(monkeypatch):
+    authorizer, requests = _http_authorizer(monkeypatch, MEMBER)
+
+    assert await authorizer.get_user("dev@mozilla.com") == BugzillaUser(
+        login="dev@mozilla.com", is_authorized=True, nick="dev"
+    )
 
     request = requests[0]
     assert request.url.host == "bugzilla.example.com"
@@ -88,14 +62,16 @@ async def test_lookup_authorizes_group_member(monkeypatch):
     assert request.headers["X-Bugzilla-API-Key"] == BUGZILLA_API_KEY
 
 
-async def test_lookup_rejects_non_member(monkeypatch):
+async def test_get_user_rejects_non_member(monkeypatch):
     # An existing account outside the group is filtered out server-side
     # (live BMO shape: empty ``users``, empty ``faults``).
-    authorizer, _ = _http_authorizer(monkeypatch, {"users": [], "faults": []})
-    assert await authorizer.is_authorized("outsider@example.com") is False
+    authorizer, _ = _http_authorizer(monkeypatch, NOT_A_MEMBER)
+    assert await authorizer.get_user("outsider@example.com") == BugzillaUser(
+        login="outsider@example.com", is_authorized=False
+    )
 
 
-async def test_lookup_rejects_unknown_user(monkeypatch):
+async def test_get_user_rejects_unknown_user(monkeypatch):
     # With permissive=1, BMO reports an unknown login as a 200 with the error
     # in ``faults`` and an empty ``users`` list (live BMO shape).
     authorizer, _ = _http_authorizer(
@@ -111,4 +87,15 @@ async def test_lookup_rejects_unknown_user(monkeypatch):
             ],
         },
     )
-    assert await authorizer.is_authorized("ghost@example.com") is False
+    user = await authorizer.get_user("ghost@example.com")
+    assert not user.is_authorized
+
+
+@pytest.mark.parametrize("answer", [MEMBER, NOT_A_MEMBER])
+async def test_get_user_looks_a_login_up_once_whatever_its_case(monkeypatch, answer):
+    authorizer, requests = _http_authorizer(monkeypatch, answer)
+
+    user = await authorizer.get_user("Dev@Mozilla.com")
+
+    assert await authorizer.get_user("dev@mozilla.com") is user
+    assert [r.url.params["names"] for r in requests] == ["dev@mozilla.com"]
