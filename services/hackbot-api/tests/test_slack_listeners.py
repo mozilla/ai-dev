@@ -18,6 +18,7 @@ from app.slack.listeners.actions.start_agent_run import (
     start_agent_run_callback,
 )
 from app.slack.listeners.events.app_mention import app_mention_callback
+from app.slack.listeners.events.direct_message import direct_message_callback
 from hackbot_client import (
     ApplyActionsResponse,
     Identity,
@@ -664,3 +665,48 @@ class TestAppMention:
         )
 
         assert hackbot_client.trigger_run.await_args.args[1]["bug_id"] == 1855526
+
+
+class TestDirectMessage:
+    async def test_a_direct_message_starts_a_run_like_a_mention(self):
+        hackbot_client = AsyncMock()
+        hackbot_client.trigger_run.return_value = TriggeredRun(
+            run_id=RUN_ID, agent="bug-fix", status=RunStatus.pending, is_new=True
+        )
+        client = AsyncMock(spec=AsyncWebClient)
+        client.conversations_replies.return_value = _pages(
+            {
+                "messages": [
+                    {"ts": "1700000000.000100", "user": "U0ASKER", "text": "1855526"}
+                ]
+            }
+        )
+
+        await direct_message_callback(
+            event={
+                "type": "message",
+                "channel": "D0ASKER",
+                "channel_type": "im",
+                "user": "U0ASKER",
+                "text": "1855526",
+                "ts": "1700000000.000100",
+                "event_ts": "1700000000.000100",
+            },
+            client=client,
+            context=AsyncBoltContext({"hackbot_client": hackbot_client}),
+            say=AsyncMock(spec=AsyncSay),
+            logger=test_logger,
+        )
+
+        hackbot_client.trigger_run.assert_awaited_once_with(
+            "bug-fix",
+            {
+                "bug_id": 1855526,
+                "comment": "Request:\nU0ASKER: 1855526",
+                "slack_channel": "D0ASKER",
+                "slack_thread_ts": "1700000000.000100",
+            },
+            dedupe_key="slack:D0ASKER:1700000000.000100",
+            source=Source.slack,
+            identity=Identity(provider=IdentityProvider.slack, id="U0ASKER"),
+        )

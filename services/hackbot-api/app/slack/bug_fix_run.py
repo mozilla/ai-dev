@@ -15,8 +15,8 @@ from app.config import settings
 _BUG_ID = re.compile(
     r"(?:\bbug\s*#?|show_bug\.cgi\?id=|bugzil\.la/)(\d+)", re.IGNORECASE
 )
-# A mention that is nothing but a number, as in an answer to "which bug?".
-_ONLY_BUG_ID = re.compile(r"(?:\s*<@\w+>)+\s*#?(\d+)\s*")
+# A message that is nothing but a number, as in an answer to "which bug?".
+_ONLY_BUG_ID = re.compile(r"(?:\s*<@\w+>)*\s*#?(\d+)\s*")
 
 
 class SlackMessage(BaseModel):
@@ -74,6 +74,8 @@ async def start_bug_fix_run(
     context: AsyncBoltContext,
     say: AsyncSay,
     logger: logging.Logger,
+    *,
+    ask_for_bug: str,
 ) -> None:
     """Start a bug-fix run for the bug a message names, and say so in its thread."""
     if not event.user:
@@ -104,10 +106,7 @@ async def start_bug_fix_run(
     messages = await _thread_messages(client, event.channel, thread_ts)
     bug_id = _bug_id(event, messages)
     if bug_id is None:
-        await say(
-            text="Please mention me again with the bug number or a Bugzilla link.",
-            thread_ts=thread_ts,
-        )
+        await say(text=ask_for_bug, thread_ts=thread_ts)
         return
 
     hackbot_client: HackbotClient = context["hackbot_client"]
