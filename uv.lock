@@ -1543,14 +1543,14 @@ wheels = [
 
 [[package]]
 name = "deepseek-harness-runtime-bin"
-version = "0.2.2rc2"
+version = "0.3.0rc2"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/3c/3af58301dc7a71e5deb7807fa7f084c82609feca777ee0c3696ce80f27f1/deepseek_harness_runtime_bin-0.2.2rc2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:76ac8fe84e6999e14a2229e20cbcaa819dc22b5bfaa40abb0fe810db8a31abc7", size = 91559131, upload-time = "2026-11-11T12:54:55.076Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/58/0b17819770412a9ef3ba2ee473d516d2819ff7bd6498a310b45740a82516/deepseek_harness_runtime_bin-0.2.2rc2-py3-none-macosx_14_0_x86_64.whl", hash = "sha256:3abb396390e34fc699119060302531d71ec0df6a79adf070572d77715ba1f395", size = 94953513, upload-time = "2026-11-11T12:54:58.72Z" },
-    { url = "https://files.pythonhosted.org/packages/52/7d/2e3718bd653d61f244d77ded9122efd924d45e03c5c74a035af26adb9285/deepseek_harness_runtime_bin-0.2.2rc2-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:dc8f6e2c463c9c174b8fbafa394ada62351ff16b9febde4b90dca6b57f1b4e84", size = 99239965, upload-time = "2026-11-11T12:55:02.487Z" },
-    { url = "https://files.pythonhosted.org/packages/95/37/ba779ea8e90daa84f9f1ea9982521e9e1f6d99223857efc6f9cf739b4b85/deepseek_harness_runtime_bin-0.2.2rc2-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:3c8f15a7a92b12857032995ec5dbcc105f192c36218e9b6bb2c5b54b4ee7db17", size = 97364370, upload-time = "2026-11-11T12:55:06.098Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/87/cc1080f32f3835637d93d265ff94d2b24a1ec6b96780894a7e7eeb0a0b5a/deepseek_harness_runtime_bin-0.2.2rc2-py3-none-win_amd64.whl", hash = "sha256:a791af95a97be205a73354c6819e95b5fe2ff40a57ef8a78d53c188ee33e9aea", size = 86959936, upload-time = "2026-11-11T12:55:11.67Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/6e/e0d1f82df04b39c37602639ce1bac535ac50af85ad170ebc958a3a99aaeb/deepseek_harness_runtime_bin-0.3.0rc2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:cbfe724a8e6a7a1e8b414cd9e92581e6b0810669642677f08cfaf698b8708bbd", size = 95847530, upload-time = "2026-12-15T14:54:05.456Z" },
+    { url = "https://files.pythonhosted.org/packages/9d/cb/d216240164ebf6cdfd89f8439c10f8e2520eadd86f947e30baaba08cc347/deepseek_harness_runtime_bin-0.3.0rc2-py3-none-macosx_14_0_x86_64.whl", hash = "sha256:2f37eb8bbefbf6a79a3ddbe40eb0304b800b4490125d149f96c8952a8d50bd78", size = 99242924, upload-time = "2026-12-15T14:54:10.826Z" },
+    { url = "https://files.pythonhosted.org/packages/00/31/da1da50dc43c6935ce659be36f25bdb8839db622559ac8abe1e95bf4ff5e/deepseek_harness_runtime_bin-0.3.0rc2-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:b6225ac93026a9ca7099cf0b16a14334d1204f22bf60c51b7424cf880d118361", size = 103499228, upload-time = "2026-12-15T14:54:16.757Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/8d/034bc821889eb3e968c095313e6328450337c910391fef5f91fcd2e13e57/deepseek_harness_runtime_bin-0.3.0rc2-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:3f51e90feff92d57b19ddc9a4efbd353c03fef077c4541cc7a6f51ae2c9d44a6", size = 101623730, upload-time = "2026-12-15T14:54:23.411Z" },
+    { url = "https://files.pythonhosted.org/packages/08/8b/14c50463b89eb3da57555e471ed0a1051a85d4bb48da967fe6538f5c1082/deepseek_harness_runtime_bin-0.3.0rc2-py3-none-win_amd64.whl", hash = "sha256:869fa6783aaf9034771276c6550729380be4cb2414c80a53f5443f076ee1884c", size = 91234085, upload-time = "2026-12-15T14:54:30.217Z" },
 ]
 
 [[package]]
@@ -2698,7 +2698,7 @@ a11y = [
 requires-dist = [
     { name = "anthropic" },
     { name = "claude-agent-sdk", specifier = ">=0.2.165" },
-    { name = "deepseek-harness-runtime-bin", specifier = "==0.2.2rc2" },
+    { name = "deepseek-harness-runtime-bin", specifier = "==0.3.0rc2" },
     { name = "hackbot-runtime", extras = ["claude-sdk"], editable = "libs/hackbot-runtime" },
     { name = "moz-agent-tools", extras = ["firefox"], editable = "libs/agent-tools" },
     { name = "openai-codex", specifier = ">=0.168.0" },

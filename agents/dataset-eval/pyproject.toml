@@ -10,7 +10,7 @@ dependencies = [
     "pydantic-settings",
     "anthropic",
     "openai-codex>=0.168.0",
-    "deepseek-harness-runtime-bin==0.2.2rc2",
+    "deepseek-harness-runtime-bin==0.3.0rc2",
     "starlette",
     "uvicorn",
 ]
