@@ -27,6 +27,19 @@ tasks:
       then: ${event.pull_request.head.repo.html_url}
       else: ${event.repository.html_url}
 
+    # Runs the Alembic checks of a PR again with the current state of its base
+    # branch merged in. The merge makes no commit, so HEAD stays the commit that
+    # the task is for, but git asks for an identity anyway.
+    check_alembic_on_base_branch:
+      $if: 'tasks_for[:19] == "github-pull-request"'
+      then: >-
+        git fetch --quiet ${event.repository.html_url} ${event.pull_request.base.ref} &&
+        git -c user.name=ci -c user.email=ci@localhost merge --no-commit --no-ff FETCH_HEAD &&
+        for config in services/*/alembic.ini; do
+        (cd $(dirname $config) && uv run --locked --extra dev pytest tests/test_alembic.py) || exit 1;
+        done
+      else: "true"
+
     pr_description:
       $if: 'tasks_for[:19] == "github-pull-request"'
       then: ${event.pull_request.body}
@@ -211,8 +224,11 @@ tasks:
                     uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../mcp &&
                     uv run --locked --extra dev pytest --cov=bugbug_mcp --cov-append tests/ &&
+                    cd ../reviewhelper-api &&
+                    uv run --locked --extra dev pytest --cov=app --cov-append tests/ &&
                     cd ../.. &&
-                    bash <(curl -s https://codecov.io/bash)"
+                    bash <(curl -s https://codecov.io/bash) &&
+                    ${check_alembic_on_base_branch}"
               metadata:
                 name: bugbug services tests
                 description: bugbug services tests
