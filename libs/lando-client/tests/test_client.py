@@ -63,6 +63,24 @@ def test_urls_are_built_from_the_configured_host():
     )
 
 
+@pytest.mark.parametrize("instance_id", [None, ""])
+def test_staging_host_uses_the_lando_job_page_without_a_treeherder_instance(
+    instance_id,
+):
+    client = _client(url="https://lando.allizom.org/", instance_id=instance_id)
+
+    assert client.treeherder_url(7) == "https://lando.allizom.org/landings/7"
+
+
+def test_staging_host_uses_explicit_treeherder_instance_override():
+    client = _client(url="https://lando.allizom.org/", instance_id="lando-stage")
+
+    assert client.treeherder_url(7) == (
+        "https://treeherder.mozilla.org/jobs?repo=try"
+        "&landoInstance=lando-stage&landoCommitID=7"
+    )
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
