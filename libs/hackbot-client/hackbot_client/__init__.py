@@ -2,6 +2,8 @@ from hackbot_client.client import (
     HackbotAPIError,
     HackbotClient,
     HackbotInvalidResponseError,
+    RunNotFoundError,
+    RunPermissionError,
 )
 from hackbot_client.models import (
     ApplyActionsResponse,
@@ -18,6 +20,8 @@ __all__ = [
     "HackbotAPIError",
     "HackbotClient",
     "HackbotInvalidResponseError",
+    "RunNotFoundError",
+    "RunPermissionError",
     "Identity",
     "IdentityProvider",
     "Source",

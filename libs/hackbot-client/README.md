@@ -92,3 +92,7 @@ if not actions.all_applied:
 - `HackbotAPIError`: the request failed or the API returned a non-2xx status.
 - `HackbotInvalidResponseError`: a subclass of `HackbotAPIError`, raised when
   the API answered successfully but with a body that cannot be parsed.
+- `RunNotFoundError`: a subclass of `HackbotAPIError`, raised by `apply_actions`
+  when the run doesn't exist.
+- `RunPermissionError`: a subclass of `HackbotAPIError`, raised by
+  `apply_actions` when access to the run is not allowed.

@@ -11,6 +11,8 @@ from hackbot_client import (
     HackbotInvalidResponseError,
     Identity,
     IdentityProvider,
+    RunNotFoundError,
+    RunPermissionError,
     RunStatus,
     Source,
 )
@@ -328,11 +330,22 @@ async def test_apply_actions_on_a_run_with_no_actions_is_all_applied(monkeypatch
     assert actions.all_applied is True
 
 
-async def test_apply_actions_raises_for_http_errors(monkeypatch):
-    _capture_post(monkeypatch, httpx.Response(404, json={"detail": "Run not found"}))
+@pytest.mark.parametrize(
+    "status_code, error_type",
+    [
+        (403, RunPermissionError),
+        (404, RunNotFoundError),
+        (500, HackbotAPIError),
+    ],
+)
+async def test_apply_actions_raises_for_http_errors(
+    monkeypatch, status_code, error_type
+):
+    _capture_post(monkeypatch, httpx.Response(status_code, json={"detail": "No"}))
 
-    with pytest.raises(HackbotAPIError, match="HTTP 404"):
+    with pytest.raises(HackbotAPIError, match=f"HTTP {status_code}") as exc:
         await _client().apply_actions(RUN_ID)
+    assert type(exc.value) is error_type
 
 
 async def test_apply_actions_raises_when_the_api_is_unreachable(monkeypatch):

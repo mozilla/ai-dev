@@ -4,7 +4,13 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from hackbot_client import HackbotClient, Identity, IdentityProvider, Source
+from hackbot_client import (
+    HackbotClient,
+    Identity,
+    IdentityProvider,
+    RunPermissionError,
+    Source,
+)
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, Json, validate_call
 from slack_bolt.context.ack.async_ack import AsyncAck
 from slack_bolt.context.async_context import AsyncBoltContext
@@ -157,19 +163,34 @@ async def start_agent_run_callback(
     value = action.value
 
     if value.apply_run_id:
-        actions = await client.apply_actions(value.apply_run_id)
-        if not actions.all_applied:
-            logger.error(
-                "Slack click by '%s' failed to apply run %s's actions: %s",
+        error_text = None
+        try:
+            actions = await client.apply_actions(value.apply_run_id)
+        except RunPermissionError:
+            logger.warning(
+                "Slack click by '%s' is not allowed to approve run %s",
                 user,
                 value.apply_run_id,
-                actions.failure_summary,
             )
-            await respond(
-                text=(
+            error_text = (
+                ":warning: You don't have permission to approve this run. "
+                "No new agent run was started."
+            )
+        else:
+            if not actions.all_applied:
+                logger.error(
+                    "Slack click by '%s' failed to apply run %s's actions: %s",
+                    user,
+                    value.apply_run_id,
+                    actions.failure_summary,
+                )
+                error_text = (
                     ":warning: Could not apply the actions of the run that was "
                     "supposed to be approved by this click. No new agent run was started."
-                ),
+                )
+        if error_text:
+            await respond(
+                text=error_text,
                 response_type="ephemeral",
                 replace_original=False,
             )

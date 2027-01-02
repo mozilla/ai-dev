@@ -28,6 +28,14 @@ class HackbotInvalidResponseError(HackbotAPIError):
     """The Hackbot API answered successfully, but with a body that is unusable."""
 
 
+class RunNotFoundError(HackbotAPIError):
+    """The run doesn't exist."""
+
+
+class RunPermissionError(HackbotAPIError):
+    """The run exists, but access to it is not allowed."""
+
+
 class HackbotClient:
     """Call the public Hackbot API with either API key or service account auth."""
 
@@ -181,6 +189,9 @@ class HackbotClient:
 
         Idempotent, because the API skips rows already marked applied: calling
         this on a run whose actions all landed is a no-op.
+
+        Raises `RunNotFoundError` if the run doesn't exist, and
+        `RunPermissionError` if access to it is not allowed.
         """
         try:
             response = await self._http.post(
@@ -190,6 +201,14 @@ class HackbotClient:
         except httpx.HTTPError as exc:
             raise HackbotAPIError(f"Hackbot API request failed: {exc}") from exc
 
+        if response.status_code == 403:
+            raise RunPermissionError(
+                f"Hackbot API returned HTTP 403: access to run {run_id} is not allowed"
+            )
+        if response.status_code == 404:
+            raise RunNotFoundError(
+                f"Hackbot API returned HTTP 404: run {run_id} doesn't exist"
+            )
         if not response.is_success:
             raise HackbotAPIError(
                 f"Hackbot API returned HTTP {response.status_code} "
