@@ -152,7 +152,7 @@ class Settings(BaseSettings):
 
     # API auth
     external_api_key: str = ""
-    allowed_service_accounts: list[str] = []
+    service_account_roles: dict[str, Literal["read", "write"]] = {}
     auth_audience: str
 
     # The REST API base of `bugzilla-proxy`. Setting it is what moves agents with a

@@ -3,7 +3,7 @@ import inspect
 import pytest
 from app import auth
 from cachecontrol.adapter import CacheControlAdapter
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from google.auth import exceptions as google_auth_exceptions
 from google.oauth2 import id_token
 
@@ -11,7 +11,13 @@ from google.oauth2 import id_token
 @pytest.mark.parametrize(
     "auth_function, kwargs",
     [
-        (auth.require_api_key, {"x_api_key": None}),
+        (
+            auth.require_api_key,
+            {
+                "request": Request({"type": "http", "method": "GET"}),
+                "x_api_key": None,
+            },
+        ),
         (auth.require_push_auth, {}),
     ],
     ids=["require_api_key", "require_push_auth"],
@@ -62,8 +68,8 @@ def test_google_token_verification_uses_cached_cert_session(monkeypatch):
     monkeypatch.setattr(id_token, "verify_oauth2_token", verify)
     monkeypatch.setattr(
         auth.settings,
-        "allowed_service_accounts",
-        ["listener@example.iam.gserviceaccount.com"],
+        "service_account_roles",
+        {"listener@example.iam.gserviceaccount.com": "write"},
     )
     monkeypatch.setattr(auth.settings, "push_auth_audience", "https://push.example")
     monkeypatch.setattr(
@@ -72,7 +78,11 @@ def test_google_token_verification_uses_cached_cert_session(monkeypatch):
         "listener@example.iam.gserviceaccount.com",
     )
 
-    auth.require_api_key(x_api_key=None, authorization="Bearer token")
+    auth.require_api_key(
+        Request({"type": "http", "method": "GET"}),
+        x_api_key=None,
+        authorization="Bearer token",
+    )
     auth.require_push_auth(authorization="Bearer token")
 
     assert seen == [auth._google_certs_request, auth._google_certs_request]
@@ -80,3 +90,30 @@ def test_google_token_verification_uses_cached_cert_session(monkeypatch):
         "https://www.googleapis.com/"
     )
     assert isinstance(adapter, CacheControlAdapter)
+
+
+def test_read_only_service_account_cannot_write(monkeypatch):
+    monkeypatch.setattr(
+        id_token,
+        "verify_oauth2_token",
+        lambda *_args, **_kwargs: {"email": "reader@example.iam.gserviceaccount.com"},
+    )
+    monkeypatch.setattr(
+        auth.settings,
+        "service_account_roles",
+        {"reader@example.iam.gserviceaccount.com": "read"},
+    )
+
+    def call(method):
+        auth.require_api_key(
+            Request({"type": "http", "method": method}),
+            x_api_key=None,
+            authorization="Bearer token",
+        )
+
+    call("GET")
+    call("HEAD")
+    with pytest.raises(HTTPException) as exc:
+        call("POST")
+
+    assert exc.value.status_code == 403
