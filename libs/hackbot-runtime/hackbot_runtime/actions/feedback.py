@@ -13,6 +13,15 @@ from pydantic import Field
 from hackbot_runtime.actions.recorder import ActionsRecorder, confirmation
 
 ACTION_TYPE = "feedback.report_problem"
+# Agents often work around a problem and mention it only in their final answer,
+# so ask once before they finish.
+REPORT_REMINDER = (
+    "Before you finish: if in this run you got stuck on a blocker, or had to fix or "
+    "work around a problem in your environment or tools yourself, record "
+    "`feedback_report_problem` for each one you have not reported yet. If there "
+    "were none, record nothing and don't mention it in your answer. Then give your "
+    "final answer again, without repeating any action you already recorded."
+)
 
 
 @tool

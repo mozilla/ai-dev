@@ -5,6 +5,7 @@ from hackbot_runtime.actions import ActionsRecorder
 from hackbot_runtime.actions.claude_sdk import (
     actions_server_for,
     actions_to_tool_names,
+    remind_before_stop,
 )
 from mcp.types import CallToolRequest, CallToolRequestParams, ListToolsRequest
 
@@ -174,3 +175,12 @@ def test_actions_to_tool_names_maps_exactly_the_selected_tools():
     assert actions_to_tool_names(["bugzilla.update_bug"]) == [
         "mcp__actions__bugzilla_update_bug"
     ]
+
+
+async def test_remind_before_stop_reminds_only_once():
+    hook = remind_before_stop("Report problems.")
+    assert await hook({"stop_hook_active": False}, None, None) == {
+        "decision": "block",
+        "reason": "Report problems.",
+    }
+    assert await hook({"stop_hook_active": True}, None, None) == {}
