@@ -22,7 +22,9 @@ def main() -> None:
         return
 
     executor = ThreadPoolExecutor(max_workers=settings.max_workers)
-    consumer_obj = consumer.build_consumer(executor)
+    consumer_obj = consumer.build_consumer(
+        executor, settings.pulse_user, settings.pulse_password
+    )
 
     def shutdown(signum, _frame):
         logger.info("Received signal %s; shutting down", signum)

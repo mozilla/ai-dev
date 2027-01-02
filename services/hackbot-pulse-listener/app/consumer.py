@@ -690,10 +690,8 @@ class BuildFailureConsumer(ConsumerMixin):
         return [Consumer(queues=self.queues, callbacks=[self.on_message])]
 
 
-def build_consumer(executor: Executor) -> BuildFailureConsumer:
-    connection = Connection(
-        CONNECTION_URL.format(settings.pulse_user, settings.pulse_password)
-    )
-    return BuildFailureConsumer(
-        connection, _build_queues(settings.pulse_user), make_handler(executor)
-    )
+def build_consumer(
+    executor: Executor, user: str, password: str
+) -> BuildFailureConsumer:
+    connection = Connection(CONNECTION_URL.format(user, password))
+    return BuildFailureConsumer(connection, _build_queues(user), make_handler(executor))

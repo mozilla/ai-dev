@@ -541,6 +541,14 @@ def test_every_failing_group_reaches_the_mozci_walk(env):
     assert env.new_test_failures.call_args.args[3] == groups
 
 
+def test_build_consumer_uses_pulse_credentials():
+    listener = consumer.build_consumer(MagicMock(), "test-user", "test-password")
+
+    assert listener.connection.userid == "test-user"
+    assert listener.connection.password == "test-password"
+    assert listener.queues[0].name.startswith("queue/test-user/")
+
+
 def test_queue_name_includes_non_production_environment():
     with patch.object(consumer.settings, "environment", "development"):
         (queue,) = consumer._build_queues("guest")

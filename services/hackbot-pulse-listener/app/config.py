@@ -3,13 +3,13 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     # Pulse (https://pulseguardian.mozilla.org)
-    pulse_user: str = ""
-    pulse_password: str = ""
+    pulse_user: str | None = None
+    pulse_password: str | None = None
     taskcluster_root_url: str = "https://firefox-ci-tc.services.mozilla.com"
 
     # hackbot-api
-    hackbot_api_url: str = ""
-    hackbot_api_key: str = ""
+    hackbot_api_url: str | None = None
+    hackbot_api_key: str | None = None
     agent_name: str = "build-repair"
     # Agent that analyzes test failures (separate Cloud Run Job from build-repair).
     test_repair_agent_name: str = "test-repair"
@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     @property
     def watched_repos_set(self) -> set[str]:
         return {r.strip() for r in self.watched_repos.split(",") if r.strip()}
+
+    def require_hackbot_api(self) -> tuple[str, str]:
+        if not self.hackbot_api_url or not self.hackbot_api_key:
+            raise RuntimeError("HACKBOT_API_URL and HACKBOT_API_KEY must be configured")
+        return self.hackbot_api_url, self.hackbot_api_key
 
 
 settings = Settings()
