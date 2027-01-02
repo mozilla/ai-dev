@@ -1,4 +1,4 @@
-"""Tests for the size guard on artifact downloads."""
+"""Tests for results bucket configuration and artifact download limits."""
 
 import pytest
 from app import gcs
@@ -52,3 +52,14 @@ async def test_download_defaults_to_the_configured_limit(blob, monkeypatch):
 async def test_a_custom_limit_overrides_the_default(blob, monkeypatch):
     monkeypatch.setattr(gcs.settings, "action_apply_max_bytes", 9)
     assert await gcs.download_artifact_bytes("run-1", "k", max_bytes=10) == b"x" * 10
+
+
+@pytest.mark.parametrize("bucket", [None, ""])
+async def test_missing_results_bucket(monkeypatch, bucket):
+    monkeypatch.setattr(gcs.settings, "results_bucket", bucket)
+    monkeypatch.setattr(gcs, "_client", lambda: pytest.fail("Unexpected GCS client"))
+
+    with pytest.raises(RuntimeError, match="results_bucket not configured"):
+        await gcs.read_summary("run-1")
+    with pytest.raises(RuntimeError, match="results_bucket not configured"):
+        await gcs.generate_results_policy("run-1", 60)

@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import pytest
 from app import jobs
 from app.jobs import ExecutionStatus
 from google.api_core.exceptions import NotFound
@@ -33,12 +34,21 @@ def test_completed_execution_still_maps_normally(monkeypatch):
     assert jobs._execution_status_sync("e") is ExecutionStatus.succeeded
 
 
-def test_job_names_carry_the_environment_suffix(monkeypatch):
+@pytest.mark.parametrize(
+    "suffix, expected",
+    [
+        (None, "agent"),
+        ("", "agent"),
+        ("-dev", "agent-dev"),
+        ("-stage", "agent-stage"),
+    ],
+)
+def test_job_names_carry_the_environment_suffix(monkeypatch, suffix, expected):
     monkeypatch.setattr(jobs.settings, "gcp_project", "p")
     monkeypatch.setattr(jobs.settings, "gcp_region", "us-west1")
-    monkeypatch.setattr(jobs.settings, "agent_job_suffix", "-dev")
+    monkeypatch.setattr(jobs.settings, "agent_job_suffix", suffix)
 
     assert (
-        jobs._job_resource_name("hackbot-agent-bug-fix")
-        == "projects/p/locations/us-west1/jobs/hackbot-agent-bug-fix-dev"
+        jobs._job_resource_name("agent")
+        == f"projects/p/locations/us-west1/jobs/{expected}"
     )

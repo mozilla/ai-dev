@@ -19,6 +19,13 @@ from app.schemas import ArtifactRef, RunSummary
 log = logging.getLogger(__name__)
 
 
+def results_bucket_name() -> str:
+    bucket_name = settings.results_bucket
+    if not bucket_name:
+        raise RuntimeError("results_bucket not configured")
+    return bucket_name
+
+
 def run_prefix(run_id: str) -> str:
     return f"runs/{run_id}/"
 
@@ -80,9 +87,7 @@ def _generate_post_policy_sync(run_id: str, timeout_seconds: int) -> dict[str, A
     the policy manually so only `starts-with $key, prefix` constrains the
     blob name.
     """
-    bucket_name = settings.results_bucket
-    if not bucket_name:
-        raise RuntimeError("results_bucket not configured")
+    bucket_name = results_bucket_name()
 
     prefix = run_prefix(run_id)
     expiration_seconds = timeout_seconds + settings.signed_policy_grace_seconds
@@ -131,7 +136,8 @@ async def generate_results_policy(run_id: str, timeout_seconds: int) -> dict[str
 
 
 def _read_summary_sync(run_id: str) -> RunSummary | None:
-    bucket = _client().bucket(settings.results_bucket)
+    bucket_name = results_bucket_name()
+    bucket = _client().bucket(bucket_name)
     blob = bucket.blob(summary_blob_name(run_id))
     if not blob.exists():
         return None
@@ -149,7 +155,8 @@ async def read_summary(run_id: str) -> RunSummary | None:
 
 
 def _download_artifact_bytes_sync(run_id: str, key: str, max_bytes: int) -> bytes:
-    bucket = _client().bucket(settings.results_bucket)
+    bucket_name = results_bucket_name()
+    bucket = _client().bucket(bucket_name)
     blob = bucket.blob(f"{run_prefix(run_id)}{key}")
     blob.reload()
     if blob.size is not None and blob.size > max_bytes:
@@ -173,7 +180,8 @@ async def download_artifact_bytes(
 
 
 def _list_artifacts_sync(run_id: str) -> list[ArtifactRef]:
-    bucket = _client().bucket(settings.results_bucket)
+    bucket_name = results_bucket_name()
+    bucket = _client().bucket(bucket_name)
     prefix = run_prefix(run_id)
     artifacts: list[ArtifactRef] = []
     for blob in _client().list_blobs(bucket, prefix=prefix):
@@ -203,7 +211,8 @@ def _generate_artifact_download_url_sync(
     upload POST policy), so the browser can download the object directly from
     GCS without the bucket being public.
     """
-    bucket = _client().bucket(settings.results_bucket)
+    bucket_name = results_bucket_name()
+    bucket = _client().bucket(bucket_name)
     blob = bucket.blob(f"{run_prefix(run_id)}{artifact_name}")
     if not blob.exists():
         return None
@@ -218,7 +227,8 @@ def _generate_artifact_download_url_sync(
 def _generate_artifact_download_urls_sync(
     run_id: str, artifact_names: list[str], expiration_seconds: int
 ) -> dict[str, str]:
-    bucket = _client().bucket(settings.results_bucket)
+    bucket_name = results_bucket_name()
+    bucket = _client().bucket(bucket_name)
     return {
         name: bucket.blob(f"{run_prefix(run_id)}{name}").generate_signed_url(
             version="v4",

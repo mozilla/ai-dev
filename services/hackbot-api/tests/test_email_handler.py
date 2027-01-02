@@ -90,6 +90,19 @@ async def test_a_report_with_no_recipients_still_reaches_the_team():
     assert _addresses(_FakeClient.sent) == ["team@mozilla.com"]
 
 
+@pytest.mark.parametrize("team", [None, "", "   "])
+async def test_no_team_address(monkeypatch, team):
+    if team is None:
+        monkeypatch.delenv("NOTIFICATION_TEAM_EMAIL")
+    else:
+        monkeypatch.setenv("NOTIFICATION_TEAM_EMAIL", team)
+
+    await email_handler.SendEmailHandler().apply(_params(), _ctx())
+
+    assert _addresses(_FakeClient.sent) == ["dev@mozilla.com"]
+    assert "reply_to" not in _FakeClient.sent.get()
+
+
 async def test_the_override_replaces_every_recipient(monkeypatch):
     monkeypatch.setenv("NOTIFICATION_OVERRIDE_EMAIL", "me@mozilla.com")
     await email_handler.SendEmailHandler().apply(_params(), _ctx())

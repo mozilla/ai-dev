@@ -20,7 +20,7 @@ _TIMEOUT_SECONDS = 30
 
 
 def _client() -> WebClient:
-    token = os.environ.get("SLACK_BOT_TOKEN", "")
+    token = os.environ.get("SLACK_BOT_TOKEN")
     if not token:
         raise RuntimeError("SLACK_BOT_TOKEN is not configured")
     # The synchronous client, called from an async handler as ``bugzilla_handler``

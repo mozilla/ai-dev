@@ -17,6 +17,8 @@ os.environ.setdefault("SLACK_SIGNING_SECRET", "test-signing-secret")
 os.environ.setdefault("SENDGRID_API_KEY", "test-sendgrid-api-key")
 os.environ.setdefault("NOTIFICATION_SENDER", "hackbot@mozilla.tld")
 os.environ.setdefault("AGENTS_SENTRY_DSN", "https://key@sentry.example/1")
+if not os.environ.get("RESULTS_BUCKET"):
+    os.environ["RESULTS_BUCKET"] = "test-results"
 os.environ.setdefault("AUTH_AUDIENCE", "https://hackbot.example")
 # Not a setting, so not validated above, but Bolt refuses to build an app without
 # one and every test that reaches the Slack receiver builds one.

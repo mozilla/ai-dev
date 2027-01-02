@@ -157,8 +157,9 @@ async def test_an_unusable_definition_only_affects_its_agent(records, definition
     assert "new-agent" in names
 
 
-async def test_a_local_api_has_only_the_registry(monkeypatch):
-    monkeypatch.setattr(settings, "registry_bucket", "")
+@pytest.mark.parametrize("bucket", [None, ""])
+async def test_a_local_api_has_only_the_registry(monkeypatch, bucket):
+    monkeypatch.setattr(settings, "registry_bucket", bucket)
     assert await agents.get_agent("new-agent") is None
     assert len(await agents.all_agents()) == len(agents.AGENT_REGISTRY)
 

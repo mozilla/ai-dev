@@ -75,7 +75,7 @@ def find_hackbot_mentions(
     transactions: list[dict],
     triggering_phids: set[str],
     *,
-    bot_phid: str,
+    bot_phid: str | None,
     token: str,
 ) -> list[HackbotMention]:
     """Return every triggering comment that mentions ``token``.

@@ -29,13 +29,20 @@ async def init_db():
         )
         get_connection = None
     else:
+        instance = settings.cloud_sql_instance
+        if not instance:
+            raise RuntimeError("db_host or cloud_sql_instance must be configured")
+        # Unlike SQLAlchemy, the connector forwards None to asyncpg, which
+        # would pick up credentials from the environment or a password file.
+        if settings.db_user is None or settings.db_pass is None:
+            raise RuntimeError("db_user and db_pass must be configured for Cloud SQL")
         url = "postgresql+asyncpg://"
         loop = asyncio.get_running_loop()
         connector = Connector(loop=loop)
 
         async def get_connection():
             return await connector.connect_async(
-                settings.cloud_sql_instance,
+                instance,
                 "asyncpg",
                 user=settings.db_user,
                 password=settings.db_pass,

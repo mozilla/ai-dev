@@ -40,12 +40,17 @@ PATCH_PLACEHOLDER = "{patch}"
 _MAX_PATCH_LINES = 400
 
 
+def _optional_email(name: str) -> str | None:
+    value = os.environ.get(name)
+    return value.strip() if value else None
+
+
 def _recipients(params: dict[str, Any]) -> list[str]:
-    override = os.environ.get("NOTIFICATION_OVERRIDE_EMAIL", "").strip()
+    override = _optional_email("NOTIFICATION_OVERRIDE_EMAIL")
     if override:
         return [override]
     recipients = list(params.get("to") or [])
-    team = os.environ.get("NOTIFICATION_TEAM_EMAIL", "").strip()
+    team = _optional_email("NOTIFICATION_TEAM_EMAIL")
     if team and team not in recipients:
         recipients.append(team)
     return recipients
@@ -77,8 +82,8 @@ def _truncated(patch: bytes) -> str:
 
 class SendEmailHandler:
     async def apply(self, params: dict[str, Any], ctx: ApplyContext) -> ActionResult:
-        api_key = os.environ.get("SENDGRID_API_KEY", "")
-        sender = os.environ.get("NOTIFICATION_SENDER", "")
+        api_key = os.environ.get("SENDGRID_API_KEY")
+        sender = os.environ.get("NOTIFICATION_SENDER")
         if not (api_key and sender):
             return ActionResult.failed(
                 "SENDGRID_API_KEY / NOTIFICATION_SENDER are not configured"
@@ -130,7 +135,7 @@ class SendEmailHandler:
                 )
             ),
         )
-        team = os.environ.get("NOTIFICATION_TEAM_EMAIL", "").strip()
+        team = _optional_email("NOTIFICATION_TEAM_EMAIL")
         if team:
             message.reply_to = ReplyTo(team)
         if attach and patch is not None:

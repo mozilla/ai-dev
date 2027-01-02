@@ -32,7 +32,7 @@ class WebhookSettings(BaseModel):
     # than silently accepting/rejecting deliveries with an empty secret.
     secret: str
     # The bot's own Phabricator user PHID, so its comments never re-trigger a run.
-    bot_phid: str = ""
+    bot_phid: str | None = None
     # The mention that triggers a bug-fix follow-up run.
     mention_token: str = "@hackbot"
     # Slug of the Phabricator project whose members may trigger a run with a
@@ -114,24 +114,24 @@ class GitHubAppSettings(BaseModel):
 
 class Settings(BaseSettings):
     # GCP
-    gcp_project: str = ""
+    gcp_project: str | None = None
     gcp_region: str = "us-central1"
-    results_bucket: str = ""
+    results_bucket: str | None = None
 
     # Cloud SQL Postgres
-    cloud_sql_instance: str = ""
+    cloud_sql_instance: str | None = None
     cloud_sql_ip_type: Literal["PUBLIC", "PRIVATE", "PSC"] = "PUBLIC"
     # Connect straight to this Postgres host instead of through the Cloud SQL
     # connector, for local development (see compose.yml).
-    db_host: str = ""
-    db_user: str = ""
-    db_pass: str = ""
+    db_host: str | None = None
+    db_user: str | None = None
+    db_pass: str | None = None
     db_name: str = "hackbot"
 
     # Cloud Run Jobs
     # Appended to every agent's Job name. Dev and stage share a project, so
     # their Jobs are named hackbot-agent-<agent>-dev / -stage; prod has none.
-    agent_job_suffix: str = ""
+    agent_job_suffix: str | None = None
     job_execution_timeout_seconds: int = 8 * 60 * 60
     signed_policy_max_bytes: int = 5 * 1024 * 1024 * 1024
     signed_policy_grace_seconds: int = 60 * 60
@@ -140,7 +140,7 @@ class Settings(BaseSettings):
     # deployments/agents/<agent>.json (the images deployed and the agent's
     # shape, its runners) and batch/<instance>.json (the static part of each
     # Cloud Batch runner's job). Read for runs on a non-default runner.
-    registry_bucket: str = ""
+    registry_bucket: str | None = None
     # How long a Cloud Batch job may wait for its VM and image before the
     # agent starts, on top of its run time, for the signed upload policy.
     batch_queue_allowance_seconds: int = 10 * 60
@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     action_apply_max_bytes: int = 100 * 1024 * 1024
 
     # API auth
-    external_api_key: str = ""
+    external_api_key: str | None = None
     allowed_service_accounts: list[str] = []
     auth_audience: str
 
@@ -191,8 +191,8 @@ class Settings(BaseSettings):
     # domain. New domains add their own topic + setting rather than overloading
     # this one (see app/pubsub.py).
     run_events_topic: str = "agent-run-events"
-    push_auth_audience: str = ""
-    push_auth_service_account: str = ""
+    push_auth_audience: str | None = None
+    push_auth_service_account: str | None = None
 
     # Run-completion email settings (see app/notifications.py).
     sendgrid_api_key: str

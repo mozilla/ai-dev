@@ -290,7 +290,7 @@ async def create_run(
             # First, so an input can't replace what the platform sets.
             **input_env,
             "RUN_ID": str(run_id),
-            "RESULTS_BUCKET": settings.results_bucket,
+            "RESULTS_BUCKET": gcs.results_bucket_name(),
             "RESULTS_PREFIX": results_prefix,
             "RESULTS_POLICY_URL": policy["url"],
             "RESULTS_POLICY_FIELDS": json.dumps(policy["fields"]),

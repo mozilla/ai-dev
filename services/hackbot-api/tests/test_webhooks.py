@@ -98,10 +98,11 @@ def _comment_txn(
     }
 
 
-def test_find_mention_matches():
+@pytest.mark.parametrize("bot_phid", ["PHID-USER-bot", None])
+def test_find_mention_matches(bot_phid):
     txns = [_comment_txn("PHID-XACT-1", "PHID-USER-a", "hey @hackbot please fix")]
     assert find_hackbot_mentions(
-        txns, {"PHID-XACT-1"}, bot_phid="PHID-USER-bot", token="@hackbot"
+        txns, {"PHID-XACT-1"}, bot_phid=bot_phid, token="@hackbot"
     ) == [
         HackbotMention(
             "hey @hackbot please fix", "PHID-USER-a", 1, "regular", "PHID-XACT-1"

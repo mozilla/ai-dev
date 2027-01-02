@@ -8,6 +8,37 @@ from google.auth import exceptions as google_auth_exceptions
 from google.oauth2 import id_token
 
 
+@pytest.mark.parametrize("configured_key", [None, ""])
+@pytest.mark.parametrize("provided_key", ["", "test-key"])
+def test_unconfigured_api_key_is_rejected(monkeypatch, configured_key, provided_key):
+    monkeypatch.setattr(auth.settings, "external_api_key", configured_key)
+
+    with pytest.raises(HTTPException) as exc:
+        auth.require_api_key(x_api_key=provided_key, authorization=None)
+
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "audience, account",
+    [
+        (None, "pusher@example.iam.gserviceaccount.com"),
+        ("", "pusher@example.iam.gserviceaccount.com"),
+        ("https://push.example", None),
+        ("https://push.example", ""),
+    ],
+)
+def test_incomplete_push_auth_returns_500(monkeypatch, audience, account):
+    monkeypatch.setattr(auth.settings, "push_auth_audience", audience)
+    monkeypatch.setattr(auth.settings, "push_auth_service_account", account)
+
+    with pytest.raises(HTTPException) as exc:
+        auth.require_push_auth(authorization=None)
+
+    assert exc.value.status_code == 500
+    assert exc.value.detail == "Push auth not configured"
+
+
 @pytest.mark.parametrize(
     "auth_function, kwargs",
     [
