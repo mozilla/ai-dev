@@ -55,6 +55,7 @@ settings:
     request_url: https://hackbot-api.moz.tools/webhooks/slack
     bot_events:
       - app_mention
+      - message.im
   interactivity:
     is_enabled: true
     request_url: https://hackbot-api.moz.tools/webhooks/slack

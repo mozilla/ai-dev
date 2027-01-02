@@ -25,4 +25,11 @@ async def app_mention_callback(
     say: AsyncSay,
     logger: logging.Logger,
 ) -> None:
-    await start_bug_fix_run(event, client, context, say, logger)
+    await start_bug_fix_run(
+        event,
+        client,
+        context,
+        say,
+        logger,
+        ask_for_bug="Please mention me again with the bug number or a Bugzilla link.",
+    )
